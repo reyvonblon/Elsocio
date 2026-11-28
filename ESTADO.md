@@ -12,8 +12,7 @@
 - `ig_auto_publish` está en **0**. Para publicar mañana hay que ponerlo en 1.
 - **El techo de originalidad no es el plan, es el repertorio visual**: 6 cromos y ~10 clases de vista. Cuando `reel_plan` avise de que relajó la cuota, lo que toca es añadir cromos/vistas, no bajar la regla.
 - Cola: 244 leads, cero interesados reales. Falta la 1ª venta. Cuello de botella: la PyME colombiana no publica a su gente en la web.
-- Insights contra Meta funcionando (alcance 3, seguidores 2). Faltan el puntaje y las 3 guardas. No archivar un reel antes de 7 días (sale de la API).
-- Contestar DMs/comentarios de IG no existe: el token no trae `instagram_manage_comments`. NZSTUDIO: buscado y no aparece, falta el enlace.
+- Insights contra Meta funcionando (alcance 3, seguidores 2); faltan el puntaje y las 3 guardas, y no archivar un reel antes de 7 días. Contestar DMs/comentarios de IG no existe: el token no trae `instagram_manage_comments`. NZSTUDIO: buscado y no aparece.
 
 ## Descartado
 - **Todos los formatos con personajes dibujados** (`ReelMundo`, `ReelCollage`, `ReelDuelo`, `ReelEscenaReal`, `ReelPixel`, `ReelLateral`): con código no se llega a una animación dibujada a mano. Siguen en el repo.
