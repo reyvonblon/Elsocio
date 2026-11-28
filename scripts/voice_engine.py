@@ -1297,7 +1297,40 @@ def generar_diseno_sonoro_wav(
             lp2 += alfa * (lp1 - lp2)
             _sumar(centro + k, lp2 * ventana * 1650.0)
 
-    # 4) Toque sutil de sello/resolución al entrar el cierre
+    # 4) Capa de INTERFAZ (2026-11-28, para el formato `objetos`).
+    #
+    # El whoosh grave solo decía "cambió el plano". Pero lo que entra en pantalla en este
+    # formato es una pantalla: un chat, una bandeja, una ficha, un botón. Sin un tic agudo
+    # encima, el reel suena a documental y se ve a aplicación — la regla del proyecto es que
+    # lo que se oye corresponda a lo que se ve, y eso vale igual para el sonido.
+    #
+    # Es un tic corto y filtrado, 12 dB por debajo del whoosh: se nota que algo apareció, no
+    # se convierte en un videojuego.
+    for n_corte, t_corte in enumerate(tiempos_cortes):
+        ini_tic = int(round((t_corte - 0.02) * sample_rate))
+        dur_tic = int(0.055 * sample_rate)
+        # dos alturas alternas: dos elementos seguidos no suenan idénticos
+        base = 1180.0 if n_corte % 2 == 0 else 1480.0
+        for k in range(dur_tic):
+            t_k = k / sample_rate
+            u = k / max(1, dur_tic - 1)
+            ataque = min(1.0, k / max(1.0, 0.004 * sample_rate))
+            env = ataque * math.exp(-34.0 * t_k) * (1.0 - u * 0.2)
+            tono = 0.7 * math.sin(dos_pi * base * t_k) + 0.3 * math.sin(dos_pi * base * 1.5 * t_k)
+            _sumar(ini_tic + k, tono * env * 620.0)
+
+    # 5) Dos tonos de notificación al arrancar: el gancho de este formato es casi siempre un
+    # mensaje que llegó (notas de voz, bandeja sin responder, un cliente escribiendo).
+    for n_tono, (retardo, freq) in enumerate(((0.10, 880.0), (0.22, 1174.0))):
+        ini_n = int(round(retardo * sample_rate))
+        dur_n = int(0.13 * sample_rate)
+        for k in range(dur_n):
+            t_k = k / sample_rate
+            ataque = min(1.0, k / max(1.0, 0.006 * sample_rate))
+            env = ataque * math.exp(-13.0 * t_k)
+            _sumar(ini_n + k, math.sin(dos_pi * freq * t_k) * env * (820.0 if n_tono == 0 else 700.0))
+
+    # 6) Toque sutil de sello/resolución al entrar el cierre
     if 0.3 < tiempo_cierre < duracion_total_seg - 0.2:
         ini_c = int(round(tiempo_cierre * sample_rate))
         dur_c = int(0.36 * sample_rate)

@@ -53,22 +53,26 @@ interfaz. Eso sí lo hace bien un motor de código.
 
 ## Lo que quedó pendiente, por orden de valor
 
-1. **Sonido.** Los reels solo llevan voz, ni un efecto. Verificado y gratis: **earshot**
-   (201 SFX generados en código, CPU, sin red ni claves — sirve en este Mac Intel), **Real SFX**
-   (los coloca en el fotograma exacto) y **Openverse** (banco con licencia abierta, que además
-   cierra el pendiente de "licencia comercial verificada"). Es lo que más sube la calidad
-   percibida por el menor trabajo.
-2. **Los 4 nichos nuevos no tienen leads todavía.** Se agregaron hoy
-   (`home-staging-inmobiliario`, `cocinas-closets-render`, `agente-whatsapp-citas`,
-   `catalogo-mayorista-digital`): 201 consultas en total contra 120 de antes. Hay que correr
-   `prospect_hunter` y ver si traen gente real.
-3. **NZSTUDIO**: Raymond lo nombró como referencia; se buscó y no existe nada con ese nombre.
+1. **NZSTUDIO**: Raymond lo nombró como referencia; se buscó y no existe nada con ese nombre.
    Pedirle el enlace o el @ y estudiarlo con el método de `contexto/director-de-video.md` §1.
-4. Ciclo de insights: faltan el puntaje y las 3 guardas (muestra mínima 5, exploración 20-25%,
+2. Ciclo de insights: faltan el puntaje y las 3 guardas (muestra mínima 5, exploración 20-25%,
    techo de concentración).
-5. Contestar DMs/comentarios de IG: el token trae `instagram_manage_messages` pero no
+3. Contestar DMs/comentarios de IG: el token trae `instagram_manage_messages` pero no
    `instagram_manage_comments`. Hace falta un token nuevo, y eso **solo se puede desde la cuenta
    Rey Vonblon** (Raymond es Desarrollador en la app Meta, no Administrador).
+
+## Hecho en la misma sesión, después del relevo inicial
+
+- **Sonido**: la cama y los whooshes ya existían; se añadió la capa de interfaz que el formato
+  nuevo pedía (tic en cada objeto que entra, dos tonos de notificación en el gancho). Máster
+  medido en -14,1 LUFS. earshot / Real SFX / Openverse quedan como opción si se quieren sonidos
+  grabados en vez de sintetizados.
+- **Leads de los nichos nuevos**: corriendo `prospect_hunter`, los cuatro traen gente real el
+  primer día (inmobiliario 4, citas 4, cocinas 3, mayorista 3). Cola total: 244.
+- **Fallo silencioso encontrado**: la guarda de precios de `sales_agent` borra la línea entera
+  que contenga "precios" o "cuesta", y dejaba a `catalogo-mayorista-digital` y
+  `home-staging-inmobiliario` sin dolor ni ángulo en el correo. Reescritos. **Al crear un nicho
+  nuevo, verifícalo con `sales_agent.cargar_contexto_nicho_sin_precios(nicho)`.**
 
 ## Cómo trabaja Raymond (no lo olvides)
 

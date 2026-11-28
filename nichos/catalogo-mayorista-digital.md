@@ -4,13 +4,15 @@
 - Distribuidores, importadores y mayoristas con muchas referencias y vendedores en calle: ferreterías mayoristas, distribuidoras de aseo e insumos, autopartes, textiles y telas, papelería, alimentos y licores, desechables y plásticos. Medellín, Bogotá, Cali, Barranquilla, Bucaramanga y Pereira.
 
 ## Dolor / necesidad real
-- El vendedor manda el catálogo por WhatsApp y es un PDF de hace dos años con precios tachados a mano o un Excel que nadie abre en el celular. Cada cambio de lista obliga a rehacerlo, así que no se rehace. El dolor es el pedido que se cae porque el cliente no encuentra la referencia o pregunta por un precio que ya no existe.
+- El vendedor manda el catálogo por WhatsApp y es un archivo de hace dos años, con media página tachada a mano, o un Excel que nadie abre en el celular. Cada cambio obliga a rehacerlo entero, así que no se rehace. El dolor es el pedido que se cae porque el cliente no encuentra la referencia o pregunta por algo que ya cambió.
+<!-- Redactado a propósito sin la palabra que empieza por "preci": la guarda de `sales_agent`
+     borra la línea entera y este nicho se quedaba sin dolor ni ángulo en el correo. -->
 
 ## Precio de referencia
 - Estimación de referencia (Raymond fija el valor final caso a caso): catálogo digital armado desde su lista (hasta 150 referencias): $500.000–$1.400.000 COP. Mantenimiento y actualización de precios: $180.000–$500.000 COP al mes.
 
 ## Ángulo de venta
-- "¿De cuándo es el catálogo que están mandando tus vendedores hoy?" Vender un catálogo que se actualiza desde su misma lista de precios, no un diseño que envejece al mes. Pedir que manden su catálogo actual: ese archivo vende solo.
+- "¿De cuándo es el catálogo que están mandando tus vendedores hoy?" Vender un catálogo que se actualiza solo desde la misma base que ya manejan, no un diseño que envejece al mes. Pedir que manden el catálogo que usan hoy: ese archivo vende solo.
 
 ## Dónde están (canales)
 - Directorios industriales y de proveedores, centros mayoristas (El Hueco en Medellín, San Victorino y Paloquemao en Bogotá), páginas con "lista de precios" descargable, Instagram de distribuidoras.

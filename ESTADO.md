@@ -12,10 +12,11 @@
 ## En prueba / Pendiente
 - **Falta el visto bueno de Raymond al formato.** Críticas ya aplicadas del primer reel publicado: le faltaba contexto ("¿a quién se le envía el audio?" → ahora el chat lleva remitente y estado por nicho) y estaba "demasiado sencillo" (→ rejilla de fondo, líneas de encuadre y etiqueta bajo el objeto).
 - **OJO: `ig_auto_publish` estaba en 1, no en 0 como decía este archivo.** El cerebro publicó solo una pieza de PRUEBA el 2026-11-28 08:27 (`media_id 18062562908592035`, salió con el cierre viejo y una falta de ortografía). Raymond decidió dejarla. **Ahora está en 0**: para que mañana publique solo hay que volverlo a poner en 1.
-- Falta SONIDO: los reels solo llevan voz. Verificado y gratis: **earshot** (201 SFX en código, CPU, sin red), **Real SFX** (los coloca en el frame) y **Openverse** (banco con licencia abierta).
+- **Sonido: hecho.** Ya había cama armónica + whooshes en los cortes (`generar_diseno_sonoro_wav`, stdlib puro, 0 USD). Se le añadió la **capa de interfaz** que pedía el formato nuevo: tic corto y filtrado en cada entrada de objeto (dos alturas alternas), dos tonos de notificación en el gancho (el reel casi siempre abre con un mensaje que llegó) y el sello del cierre. Medido: el máster sigue en **-14,1 LUFS**. Pendiente opcional: **earshot** / **Real SFX** / **Openverse** si algún día se quieren sonidos grabados en vez de sintetizados.
 - **NZSTUDIO**: Raymond lo menciona como referencia; buscado y NO aparece. Falta el enlace.
 - Ciclo de insights contra Meta funcionando (alcance 3, seguidores 2). Faltan el puntaje y las 3 guardas. Regla: no archivar un reel antes de 7 días (sale de la API y su dato se pierde).
-- Cola: 40 personas. Cuello de botella: la PyME colombiana no publica a su gente en la web. Cero interesados reales: falta la 1ª venta.
+- Cola: **244 leads**, y los 4 nichos nuevos ya traen gente real (inmobiliario 4, citas 4, cocinas 3, mayorista 3 el primer día). Cuello de botella de siempre: la PyME colombiana no publica a su gente en la web. Cero interesados reales todavía: falta la 1ª venta.
+- **Dos nichos llegaban al correo SIN dolor ni ángulo** y no se notaba: la guarda de precios de `sales_agent` borra la línea entera que contenga "precios" o "cuesta", y así `catalogo-mayorista-digital` y `home-staging-inmobiliario` se quedaban en blanco. Reescritos sin esas palabras y auditados: los 8 nichos completos. **Al escribir un nicho nuevo hay que verificarlo con `sales_agent.cargar_contexto_nicho_sin_precios`.**
 - Contestar DMs/comentarios de IG no existe: el token trae `instagram_manage_messages` pero no `instagram_manage_comments`.
 
 ## Descartado

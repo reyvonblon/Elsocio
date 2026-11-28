@@ -4,7 +4,9 @@
 - Agentes inmobiliarios independientes, inmobiliarias pequeñas y constructoras con apartamentos sobre planos o usados vacíos en Medellín, Bogotá, Cali, Barranquilla, Bucaramanga y Pereira. Publican en Fincaraíz, Metrocuadrado y su propio Instagram.
 
 ## Dolor / necesidad real
-- Un apartamento vacío se publica con fotos de paredes blancas y piso desnudo, y el comprador no se imagina viviendo ahí: la publicación recibe clics pero no visitas. Amoblar de verdad para fotografiarlo cuesta y es inviable por cada inmueble. El dolor es el inmueble que lleva meses publicado sin una sola oferta.
+- Un apartamento vacío se publica con fotos de paredes blancas y piso desnudo, y el comprador no se imagina viviendo ahí: la publicación recibe clics pero no visitas. Amoblarlo de verdad para la sesión de fotos es inviable inmueble por inmueble. El dolor es el apartamento que lleva meses publicado sin una sola oferta.
+<!-- Sin la palabra "cuesta": la guarda de `sales_agent` la lee como precio y borraba la línea
+     entera, así que este nicho llegaba al correo sin dolor. -->
 
 ## Precio de referencia
 - Estimación de referencia (Raymond fija el valor final caso a caso): amoblado virtual por ambiente: $60.000–$150.000 COP. Paquete de inmueble completo (5-7 ambientes): $280.000–$700.000 COP.
