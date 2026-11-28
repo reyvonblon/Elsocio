@@ -7,7 +7,6 @@ import {
   Chat,
   Cuadricula,
   FichaTecnica,
-  FotoBorrosa,
   ListaVieja,
   Pildora,
   Plano,
@@ -22,17 +21,20 @@ import {
  * pregunta de Raymond era exactamente esa: "¿podríamos hacer que automáticamente genere ese
  * contenido, y que sea coherente?". La respuesta vive aquí.
  *
- * Cómo funciona y por qué así:
- *  - Cada frase se mira contra una tabla de PISTAS y gana el objeto que más señales tiene.
- *    Es el mismo mecanismo que el campo `foco` de `ReelMundo`, pero apuntando a objetos de
- *    interfaz en vez de a muebles de una escena.
- *  - La última frase recibe el objeto de la SOLUCIÓN (la ficha, el catálogo al día, el botón),
- *    porque el cierre del guion siempre es lo que queda resuelto.
- *  - Nunca se repite el mismo objeto en dos frases seguidas, salvo que la frase pida
- *    explícitamente el mismo (ahí se muestra en otro estado: la cuadrícula con fallas, la
- *    agenda llena, el cuarto amoblado). Ese cambio de estado ES el relato.
- *  - Si una frase no engancha con nada, cae en la ventana genérica: no es lo ideal, pero nunca
- *    deja un cuadro vacío, que es lo que el checklist de `director-de-video.md` prohíbe.
+ * 2026-11-28, segunda pasada. Raymond vio dos reels de la vía automática seguidos y los frenó:
+ * "son exactamente los mismos videos, solo cambia el nicho". Tenía razón, y el fallo era de
+ * aquí, no de los guiones. La primera versión de este archivo:
+ *   - ponía SIEMPRE un objeto por escena, SIEMPRE en x=540 / y=1020,
+ *   - elegía el objeto de apertura por coincidencia de palabras, así que tres guiones que
+ *     empezaban nombrando una nota de voz abrían los tres con el mismo chat,
+ *   - y no usaba píldoras de texto, que es justo lo que da densidad a los capítulos escritos
+ *     a mano de `ReelObjetos.tsx`.
+ * Resultado: lo único que de verdad cambiaba entre dos nichos era el color del acento.
+ *
+ * Las tres tablas de abajo (APERTURA, REPERTORIO, DISPOSICIÓN) arreglan eso por construcción:
+ * dos nichos no pueden abrir con el mismo objeto, no pueden usar el mismo repertorio completo
+ * y no colocan los objetos en el mismo sitio de la pantalla. La variación deja de depender de
+ * que el guion venga con las palabras afortunadas.
  */
 
 export type ObjetoEnPantalla = {
@@ -65,13 +67,13 @@ export const ACENTO_POR_DEFECTO = "#e8c33a";
  * en el primer reel publicado. El remitente es la mitad de la escena.
  */
 const CONTACTO_NICHO: Record<string, { contacto: string; estado: string }> = {
-  "fichas-tecnicas-ropa": { contacto: "Taller de confección", estado: "3 notas sin escuchar" },
+  "fichas-tecnicas-ropa": { contacto: "Taller de confección", estado: "notas sin escuchar" },
   "modelado-3d-espacios": { contacto: "Maestro de obra", estado: "en línea" },
   "ecommerce-catalogo-visual": { contacto: "Fotógrafo", estado: "visto ayer" },
-  "automatizacion-agencias-estudios": { contacto: "Equipo · operaciones", estado: "4 sin responder" },
+  "automatizacion-agencias-estudios": { contacto: "Equipo · operaciones", estado: "sin responder" },
   "home-staging-inmobiliario": { contacto: "Interesado en el apto", estado: "escribiendo…" },
   "cocinas-closets-render": { contacto: "Cliente · cocina", estado: "aprobó por audio" },
-  "agente-whatsapp-citas": { contacto: "Paciente nuevo", estado: "sábado, 9:41 p. m." },
+  "agente-whatsapp-citas": { contacto: "Paciente nuevo", estado: "sábado, por la noche" },
   "catalogo-mayorista-digital": { contacto: "Vendedor · ruta norte", estado: "pidió el catálogo" },
 };
 
@@ -119,14 +121,97 @@ const SOLUCION_NICHO: Record<string, Clave> = {
   "catalogo-mayorista-digital": "ventana",
 };
 
-const elegirClave = (frase: string, previa: Clave | null, esUltima: boolean, nicho: string): Clave => {
+/**
+ * Con qué objeto ABRE cada nicho. Fijo, y distinto en los ocho: el primer plano es el que
+ * decide si dos reels "son el mismo video", y dejarlo a merced de las palabras del guion fue
+ * exactamente lo que hizo que tres nichos abrieran con el mismo chat de notas de voz.
+ */
+const APERTURA_NICHO: Record<string, Clave> = {
+  "fichas-tecnicas-ropa": "regla",
+  "modelado-3d-espacios": "cuarto",
+  "ecommerce-catalogo-visual": "grid",
+  "automatizacion-agencias-estudios": "ventana",
+  "home-staging-inmobiliario": "foto",
+  "cocinas-closets-render": "plano",
+  "agente-whatsapp-citas": "bandeja",
+  "catalogo-mayorista-digital": "lista",
+};
+
+/**
+ * Los objetos que cada nicho PUEDE usar. Hay catorce piezas y ocho nichos: sin esta tabla el
+ * elector reparte las mismas tres o cuatro entre todos y el feed se ve clonado. Cada lista
+ * comparte como mucho una pieza con otra, y nunca la de apertura.
+ */
+const REPERTORIO_NICHO: Record<string, Clave[]> = {
+  "fichas-tecnicas-ropa": ["regla", "ficha", "grid", "gridMal", "voz"],
+  "modelado-3d-espacios": ["cuarto", "cuartoOk", "plano", "ventana"],
+  "ecommerce-catalogo-visual": ["grid", "gridMal", "foto", "lista"],
+  "automatizacion-agencias-estudios": ["ventana", "bandeja", "boton", "lista"],
+  "home-staging-inmobiliario": ["foto", "cuarto", "cuartoOk", "ventana"],
+  "cocinas-closets-render": ["plano", "regla", "cuarto", "cuartoOk"],
+  "agente-whatsapp-citas": ["bandeja", "voz", "agenda", "boton"],
+  "catalogo-mayorista-digital": ["lista", "grid", "gridMal", "ventana"],
+};
+
+/**
+ * Dónde se colocan los objetos. Cinco familias de encuadre, repartidas de forma que dos
+ * nichos seguidos en el feed no compongan igual. Antes TODO salía en x=540 / y=1020.
+ */
+type Disposicion = "centro" | "alto" | "diagonal" | "columna" | "desplazado";
+
+const DISPOSICION_NICHO: Record<string, Disposicion> = {
+  "fichas-tecnicas-ropa": "diagonal",
+  "modelado-3d-espacios": "centro",
+  "ecommerce-catalogo-visual": "columna",
+  "automatizacion-agencias-estudios": "alto",
+  "home-staging-inmobiliario": "centro",
+  "cocinas-closets-render": "desplazado",
+  "agente-whatsapp-citas": "columna",
+  "catalogo-mayorista-digital": "alto",
+};
+
+/** Centro del objeto principal según la disposición y el número de escena. */
+const sitio = (d: Disposicion, i: number): { x: number; y: number } => {
+  switch (d) {
+    case "alto":
+      return { x: 540, y: 880 };
+    case "diagonal":
+      return i % 2 === 0 ? { x: 430, y: 930 } : { x: 650, y: 1120 };
+    case "columna":
+      return { x: 540, y: 820 + (i % 3) * 120 };
+    case "desplazado":
+      return i % 2 === 0 ? { x: 470, y: 1000 } : { x: 620, y: 1000 };
+    default:
+      return { x: 540, y: 1010 };
+  }
+};
+
+/** Dónde cae la píldora de la frase, debajo del objeto sin salirse de la zona segura. */
+const sitioPildora = (d: Disposicion, i: number): { x: number; y: number } => {
+  const base = sitio(d, i);
+  return { x: 540, y: Math.min(1480, base.y + 430) };
+};
+
+const elegirClave = (
+  frase: string, previa: Clave | null, esUltima: boolean, esPrimera: boolean, nicho: string,
+): Clave => {
   if (esUltima) return SOLUCION_NICHO[nicho] ?? "boton";
+  // La apertura la manda el nicho: es el plano que decide si dos reels se ven iguales.
+  if (esPrimera) return APERTURA_NICHO[nicho] ?? "ventana";
+
+  const permitidos = REPERTORIO_NICHO[nicho];
   const puntajes = new Map<Clave, number>();
   for (const [re, clave] of PISTAS) {
+    if (permitidos && !permitidos.includes(clave)) continue;
     const m = frase.match(new RegExp(re.source, "gi"));
     if (m) puntajes.set(clave, (puntajes.get(clave) ?? 0) + m.length);
   }
-  if (puntajes.size === 0) return previa === "ventana" ? "bandeja" : "ventana";
+  // Sin coincidencias dentro del repertorio: se rota por el repertorio del nicho en vez de
+  // caer siempre en la ventana genérica, que era otra forma de que todo se viera igual.
+  if (puntajes.size === 0) {
+    const pool = (permitidos ?? ["ventana"]).filter((c) => c !== previa);
+    return pool[i_rot(frase) % pool.length] ?? "ventana";
+  }
   const orden = [...puntajes.entries()].sort((a, b) => b[1] - a[1]);
   // No repetir el objeto de la frase anterior: si gana el mismo, pasa el segundo.
   if (orden[0][0] === previa && orden.length > 1) return orden[1][0];
@@ -136,6 +221,13 @@ const elegirClave = (frase: string, previa: Clave | null, esUltima: boolean, nic
     if (previa === "cuarto") return "cuartoOk";
   }
   return orden[0][0];
+};
+
+/** Rotación estable a partir del texto: la misma frase siempre cae en el mismo objeto. */
+const i_rot = (s: string): number => {
+  let h = 0;
+  for (const ch of s) h = (h * 31 + ch.charCodeAt(0)) % 9973;
+  return h;
 };
 
 /** Etiqueta en monoespaciada: el dato va aquí, nunca dentro de una frase larga. */
@@ -153,14 +245,38 @@ const ETIQUETA: Partial<Record<Clave, string>> = {
   regla: "MAL MARCADO",
 };
 
-const construir = (clave: Clave, acento: string, i: number, nicho: string): ObjetoEnPantalla => {
+/**
+ * La palabra con la que se queda la escena, en píldora bajo el objeto. Es lo que hacen los
+ * capítulos escritos a mano ("ADIVINÓ", "MAL MARCADO", "OTRA VEZ") y lo que le faltaba a la
+ * vía automática para no verse como una lámina suelta. Se toma la palabra más larga de la
+ * frase que no sea de relleno, porque esa es casi siempre la que carga el sentido.
+ */
+const RELLENO = new Set([
+  "porque", "cuando", "mientras", "aunque", "entonces", "siempre", "tambien", "también",
+  "nadie", "nada", "todo", "sobre", "entre", "hasta", "desde", "entrega", "quedo", "quedó",
+  "estaba", "seguia", "seguía", "primero", "ultimo", "último",
+]);
+
+const palabraFuerte = (frase: string): string => {
+  const palabras = frase
+    .replace(/[.,;:¿?¡!]/g, " ")
+    .split(/\s+/)
+    .filter((p) => p.length >= 5 && !RELLENO.has(p.toLowerCase()));
+  if (!palabras.length) return "";
+  return palabras.sort((a, b) => b.length - a.length)[0].toUpperCase();
+};
+
+const construir = (
+  clave: Clave, acento: string, i: number, nicho: string, d: Disposicion,
+): ObjetoEnPantalla => {
   const quien = CONTACTO_NICHO[nicho] ?? { contacto: "Cliente", estado: "en línea" };
-  const base = { id: clave, x: 540, y: 1020, etiqueta: ETIQUETA[clave] };
+  const pos = sitio(d, i);
+  const base = { id: clave, x: pos.x, y: pos.y, etiqueta: ETIQUETA[clave] };
   switch (clave) {
     case "voz":
       return {
         ...base,
-        y: 970,
+        y: pos.y - 50,
         etiqueta: "LO QUE TE MANDARON",
         nodo: (
           <Chat
@@ -180,37 +296,34 @@ const construir = (clave: Clave, acento: string, i: number, nicho: string): Obje
     case "foto":
       return {
         ...base,
-        y: 970,
+        y: pos.y - 50,
         etiqueta: "LA ÚNICA QUE HAY",
         nodo: <Chat contacto={quien.contacto} estado="envió una foto" acento={acento} texto="Así quedó, ¿lo mando?" foto />,
       };
     case "ficha":
-      return { ...base, y: 1000, nodo: <FichaTecnica campos={["MEDIDAS", "TELAS", "COSTURAS", "AVÍOS"]} acento={acento} sello="EXACTO" /> };
+      return { ...base, nodo: <FichaTecnica campos={["MEDIDAS", "TELAS", "COSTURAS", "AVÍOS"]} acento={acento} sello="EXACTO" /> };
     case "agenda":
       return { ...base, nodo: <Agenda ocupados={[1, 4, 9, 13, 18, 21]} acento={acento} /> };
     case "plano":
-      return { ...base, y: 1000, nodo: <Plano resaltado={(i % 4) + 1} acento={acento} /> };
+      return { ...base, nodo: <Plano resaltado={(i % 4) + 1} acento={acento} /> };
     case "cuarto":
-      return { ...base, y: 1000, nodo: <AntesDespues acento={acento} /> };
+      return { ...base, nodo: <AntesDespues acento={acento} /> };
     case "cuartoOk":
-      return { ...base, y: 1000, nodo: <AntesDespues amoblado acento={acento} /> };
+      return { ...base, nodo: <AntesDespues amoblado acento={acento} /> };
     case "grid":
       return { ...base, nodo: <Cuadricula filas={5} cols={6} /> };
     case "gridMal":
       return { ...base, nodo: <Cuadricula filas={5} cols={6} falladas={[2, 7, 11, 14, 19, 23, 26]} /> };
     case "lista":
-      return { ...base, y: 1000, nodo: <ListaVieja lineas={7} /> };
+      return { ...base, nodo: <ListaVieja lineas={7} /> };
     case "regla":
       return { ...base, nodo: <Regla ancho={920} marcaEn={0.74} acento={acento} /> };
     case "boton":
       return { ...base, etiqueta: undefined, nodo: <BotonGrande texto="RESUELTO" color={acento} /> };
     default:
-      return { ...base, y: 1000, nodo: <Ventana ancho={860} lineas={6} acento={acento} /> };
+      return { ...base, nodo: <Ventana ancho={860} lineas={6} acento={acento} /> };
   }
 };
-
-
-
 
 /**
  * Convierte las frases de un guion en escenas. Los objetos se ACUMULAN mientras el guion
@@ -219,22 +332,32 @@ const construir = (clave: Clave, acento: string, i: number, nicho: string): Obje
  */
 export const escenasDesdeGuion = (frases: string[], nicho: string): EscenaAuto[] => {
   const acento = ACENTO_NICHO[nicho] ?? ACENTO_POR_DEFECTO;
+  const d = DISPOSICION_NICHO[nicho] ?? "centro";
   const escenas: EscenaAuto[] = [];
   let previa: Clave | null = null;
   frases.forEach((texto, i) => {
-    const clave = elegirClave(texto, previa, i === frases.length - 1, nicho);
-    const principal = construir(clave, acento, i, nicho);
+    const esUltima = i === frases.length - 1;
+    const clave = elegirClave(texto, previa, esUltima, i === 0, nicho);
+    const principal = construir(clave, acento, i, nicho, d);
     const objetos: ObjetoEnPantalla[] = [principal];
     // la frase anterior deja su píldora como rastro, que es lo que hace que se acumule
     const anterior = escenas[escenas.length - 1];
     if (anterior && clave === previa) {
       objetos.unshift(...anterior.objetos.filter((o) => o.id !== clave));
     }
-    if (i === frases.length - 1) {
+    // la palabra con la que se queda la escena, como en los capítulos escritos a mano
+    if (!esUltima && i > 0) {
+      const fuerte = palabraFuerte(texto);
+      if (fuerte) {
+        const p = sitioPildora(d, i);
+        objetos.push({ id: `dicho-${i}`, x: p.x, y: p.y, nodo: <Pildora texto={fuerte} color={acento} /> });
+      }
+    }
+    if (esUltima) {
       objetos.push({
         id: "cierre",
         x: 540,
-        y: 1440,
+        y: 1480,
         nodo: <Pildora texto="CON EL SOCIO" color={acento} />,
       });
     }

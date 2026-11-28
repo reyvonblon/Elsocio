@@ -675,14 +675,31 @@ export const ReelObjetos: React.FC<PropsObjetos> = (props) => {
  * muestra una escena de cada uno, que es como se revisa de un vistazo que los ocho nichos
  * tengan contenido y que dos capítulos no se vean iguales.
  */
-export const ContactoObjetos: React.FC<{ capitulo?: string; capitulos?: string[]; escena?: number }> = ({
+export const ContactoObjetos: React.FC<{
+  capitulo?: string;
+  capitulos?: string[];
+  escena?: number;
+  /** Vía automática: un guion del cerebro, para revisar sus escenas sin renderizar el mp4. */
+  guion?: { gancho?: string; bloques?: string[]; cierre?: string; nicho?: string };
+}> = ({
   capitulo = "taller",
   capitulos,
   escena = 2,
+  guion,
 }) => {
   const esc = 1 / 4;
-  const celdas: { clave: string; cap: string; frame: number }[] = [];
-  if (capitulos?.length) {
+  const celdas: { clave: string; cap: string; frame: number; guion?: PropsObjetos }[] = [];
+  // Un guion de la vía automática: todas sus escenas, que es como se ve de un vistazo si dos
+  // nichos distintos están produciendo el mismo video (lo que Raymond frenó el 2026-11-28).
+  if (guion) {
+    const cp = capituloDesdeGuion(guion);
+    for (const t of linea(cp).tramos) {
+      celdas.push({
+        clave: `g-${t.i}`, cap: "", guion,
+        frame: Math.round((t.inicio + (t.fin - t.inicio) * 0.75) * FPS),
+      });
+    }
+  } else if (capitulos?.length) {
     for (const c of capitulos) {
       const cp = CAPITULOS_OBJ[c];
       if (!cp) continue;
@@ -701,7 +718,11 @@ export const ContactoObjetos: React.FC<{ capitulo?: string; capitulos?: string[]
       {celdas.map((c) => (
         <div key={c.clave} style={{ position: "relative", width: LIENZO.w * esc, height: LIENZO.h * esc, overflow: "hidden", outline: "2px solid #22222a" }}>
           <div style={{ width: LIENZO.w, height: LIENZO.h, transform: `scale(${esc})`, transformOrigin: "top left" }}>
-            <CuadroObjetos frame={c.frame} capitulo={c.cap} />
+            {c.guion ? (
+              <CuadroObjetos frame={c.frame} {...c.guion} />
+            ) : (
+              <CuadroObjetos frame={c.frame} capitulo={c.cap} />
+            )}
           </div>
         </div>
       ))}
