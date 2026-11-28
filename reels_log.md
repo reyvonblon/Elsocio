@@ -13,3 +13,6 @@ Reglas que se comprueban antes de crear un reel:
 
 | # | Fecha | Formato | Público | Estructura | Narrador | Gancho | Visual | Ritmo | Cierre | Nicho | Gancho usado |
 |---|-------|---------|---------|------------|----------|--------|--------|-------|--------|-------|--------------|
+| 1 | 2026-11-28 | b2b | empresa | resultado-primero | tercera | numero | datos | pausado | resumen | automatizacion-agencias-estudios | Cuarenta y ocho horas. |
+| 2 | 2026-11-28 | primera | local | cronologica | primera | confesion | tipografia | rapido | giro | fichas-tecnicas-ropa | Le mandé catorce notas de voz a un taller. |
+| 3 | 2026-11-28 | demo | independiente | pregunta-respuesta | segunda | en-accion | interfaz | medio | pregunta-flotando | agente-whatsapp-citas | Once y media de la noche. A tu consultorio le acaba de entrar esto. |

@@ -209,7 +209,9 @@ export const Regla: React.FC<{ ancho?: number; marcaEn?: number; acento?: string
   marcaEn = 0.72,
   acento = PALETA.acento,
 }) => (
-  <div style={{ width: ancho, position: "relative" }}>
+  // `paddingBottom` para que la etiqueta FALTA entre en la caja del componente: sin él la
+  // etiqueta se salía por abajo y chocaba con la píldora que va debajo de la pieza.
+  <div style={{ width: ancho, position: "relative", paddingBottom: 64 }}>
     <div style={{ height: 104, backgroundColor: "#d9d2c2", borderRadius: 8, position: "relative", overflow: "hidden" }}>
       {Array.from({ length: 24 }).map((_, i) => (
         <div
