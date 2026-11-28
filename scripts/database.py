@@ -1321,3 +1321,50 @@ def resumen_ventas() -> dict:
         return {"cantidad": 0, "total_cop": 0, "total_usd": 0.0, "ultima_fecha": ""}
 
 
+def resumen_ventas_mes(mes: str | None = None) -> dict:
+    """Ingresos reales del mes indicado ('YYYY-MM'; por defecto el mes calendario actual)."""
+    mes_val = (mes or datetime.now().strftime("%Y-%m")).strip()
+    try:
+        with _conn() as conn:
+            row = conn.execute(
+                "SELECT COUNT(*) AS cantidad, COALESCE(SUM(monto_cop), 0) AS total_cop, "
+                "COALESCE(SUM(monto_usd), 0.0) AS total_usd "
+                "FROM ventas WHERE substr(fecha, 1, 7) = ?",
+                (mes_val,),
+            ).fetchone()
+            return {
+                "mes": mes_val,
+                "cantidad": int(row["cantidad"] or 0),
+                "total_cop": int(row["total_cop"] or 0),
+                "total_usd": round(float(row["total_usd"] or 0.0), 2),
+            }
+    except sqlite3.OperationalError:
+        return {"mes": mes_val, "cantidad": 0, "total_cop": 0, "total_usd": 0.0}
+
+
+def historial_ventas_mensual(limit: int = 24) -> list[dict]:
+    """Historial agrupado por mes ('YYYY-MM'), del más reciente al más antiguo."""
+    try:
+        with _conn() as conn:
+            rows = conn.execute(
+                "SELECT substr(fecha, 1, 7) AS mes, COUNT(*) AS cantidad, "
+                "COALESCE(SUM(monto_cop), 0) AS total_cop, "
+                "COALESCE(SUM(monto_usd), 0.0) AS total_usd "
+                "FROM ventas GROUP BY substr(fecha, 1, 7) "
+                "ORDER BY mes DESC LIMIT ?",
+                (max(1, int(limit)),),
+            ).fetchall()
+            return [
+                {
+                    "mes": str(r["mes"] or ""),
+                    "cantidad": int(r["cantidad"] or 0),
+                    "total_cop": int(r["total_cop"] or 0),
+                    "total_usd": round(float(r["total_usd"] or 0.0), 2),
+                }
+                for r in rows
+            ]
+    except sqlite3.OperationalError:
+        return []
+
+
+

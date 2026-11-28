@@ -377,13 +377,36 @@ def construir_pendientes(limite: int = 30) -> dict:
             "publicado_hoy": hechos_hoy}
 
 
-def construir_ventas(limite: int = 50) -> dict:
+_MESES_ES = (
+    "", "Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio",
+    "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre",
+)
+
+
+def _etiqueta_mes(ym: str) -> str:
+    """'2026-11' -> 'Noviembre 2026' (independiente del locale del sistema)."""
+    partes = str(ym or "").strip().split("-")
+    if len(partes) == 2 and partes[0].isdigit() and partes[1].isdigit():
+        m = int(partes[1])
+        if 1 <= m <= 12:
+            return f"{_MESES_ES[m]} {partes[0]}"
+    return str(ym or "")
+
+
+def construir_ventas(limite: int = 100) -> dict:
     resumen = database.resumen_ventas()
+    mes_actual = database.resumen_ventas_mes()
+    mes_actual["etiqueta"] = _etiqueta_mes(mes_actual["mes"])
+    por_mes = [
+        {**m, "etiqueta": _etiqueta_mes(m["mes"])}
+        for m in database.historial_ventas_mensual(limit=24)
+    ]
     lista = []
     for v in database.list_ventas(limit=limite):
         lista.append({
             "id": int(v["id"]),
             "fecha": str(v.get("fecha") or ""),
+            "mes": str(v.get("fecha") or "")[:7],
             "cliente": str(v.get("cliente") or ""),
             "proyecto": str(v.get("proyecto") or ""),
             "concepto": str(v.get("concepto") or ""),
@@ -393,7 +416,12 @@ def construir_ventas(limite: int = 50) -> dict:
             "canal": str(v.get("canal") or ""),
             "notas": str(v.get("notas") or ""),
         })
-    return {"resumen": resumen, "lista": lista}
+    return {
+        "mes_actual": mes_actual,
+        "por_mes": por_mes,
+        "resumen": resumen,
+        "lista": lista,
+    }
 
 
 def construir_estado_monitor() -> dict:

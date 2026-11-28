@@ -107,15 +107,53 @@
     <div class="text-[13px] font-semibold mb-3 flex items-center gap-1.5">
       <i data-lucide="trending-up" class="w-4 h-4" style="color:var(--wine);"></i> Negocio hoy
     </div>
-    <button @click="ventasAbierto=true" class="w-full mb-3 p-3 rounded-xl text-left flex items-center justify-between"
-            style="background:var(--ok-soft); border:1px solid rgba(63,174,106,.28);">
-      <div class="min-w-0">
-        <div class="text-[11px]" style="color:var(--ok);">Ventas cobradas</div>
-        <div class="text-xl font-bold mt-0.5" style="color:var(--ok);" x-text="formatoCOP(ventas.resumen.total_cop)">—</div>
-        <div class="text-[11px] mt-0.5" style="color:var(--muted);" x-text="resumenVentasSub()">—</div>
+    <div class="mb-3 rounded-xl overflow-hidden" style="background:var(--ok-soft); border:1px solid rgba(63,174,106,.28);">
+      <!-- Ingresos del mes en curso (se reinicia automático al cambiar de mes) -->
+      <button @click="abrirVentasMes(ventas.mes_actual)" class="w-full p-3 text-left flex items-center justify-between">
+        <div class="min-w-0">
+          <div class="text-[11px]" style="color:var(--ok);" x-text="'Ingresos del mes · ' + (ventas.mes_actual?.etiqueta || 'Mes actual')">Ingresos del mes</div>
+          <div class="text-xl font-bold mt-0.5" style="color:var(--ok);" x-text="formatoCOP(ventas.mes_actual?.total_cop)">—</div>
+          <div class="text-[11px] mt-0.5" style="color:var(--muted);" x-text="resumenMesSub(ventas.mes_actual)">—</div>
+        </div>
+        <i data-lucide="chevron-right" class="w-4 h-4 shrink-0" style="color:var(--ok);"></i>
+      </button>
+
+      <!-- Historial mensual expandible (abre y cierra con un toque) -->
+      <div style="border-top:1px solid rgba(63,174,106,.18);">
+        <button @click="alternarHistorialMeses()" class="w-full px-3 py-2 flex items-center justify-between text-[11.5px]"
+                :aria-expanded="historialMesesAbierto ? 'true' : 'false'">
+          <span class="flex items-center gap-1.5 font-medium" style="color:var(--muted);">
+            <i data-lucide="calendar" class="w-3.5 h-3.5" style="color:var(--ok);"></i>
+            <span>Historial mensual</span>
+            <span style="color:var(--faint);" x-text="'(' + ((ventas.por_mes || []).length) + ')'"></span>
+          </span>
+          <span class="inline-flex transition-transform" :class="historialMesesAbierto ? 'rotate-180' : ''">
+            <i data-lucide="chevron-down" class="w-3.5 h-3.5" style="color:var(--ok);"></i>
+          </span>
+        </button>
+
+        <div x-show="historialMesesAbierto" x-cloak class="px-3 pb-2.5 space-y-1.5">
+          <template x-for="m in (ventas.por_mes || [])" :key="m.mes">
+            <button @click="abrirVentasMes(m)" class="w-full px-2.5 py-2 rounded-lg text-left flex items-center justify-between gap-2"
+                    style="background:rgba(10,10,10,.45); border:1px solid rgba(63,174,106,.16);">
+              <div class="min-w-0">
+                <div class="text-[12px] font-medium" x-text="m.etiqueta || m.mes"></div>
+                <div class="text-[10.5px]" style="color:var(--faint);" x-text="resumenMesSub(m)"></div>
+              </div>
+              <div class="text-[12.5px] font-bold shrink-0" style="color:var(--ok);" x-text="formatoCOP(m.total_cop)"></div>
+            </button>
+          </template>
+          <div x-show="!(ventas.por_mes || []).length" class="text-[11px] py-1.5 text-center" style="color:var(--faint);">
+            Sin meses registrados todavía.
+          </div>
+          <div x-show="(ventas.por_mes || []).length > 1" x-cloak class="pt-1.5 flex items-center justify-between text-[11px]"
+               style="border-top:1px solid rgba(63,174,106,.16); color:var(--muted);">
+            <span>Acumulado total</span>
+            <span class="font-semibold" style="color:var(--text);" x-text="formatoCOP(ventas.resumen?.total_cop)"></span>
+          </div>
+        </div>
       </div>
-      <i data-lucide="chevron-right" class="w-4 h-4 shrink-0" style="color:var(--ok);"></i>
-    </button>
+    </div>
     <div class="grid grid-cols-2 gap-3">
       <div>
         <div class="text-[11px]" style="color:var(--faint);">Correos activos</div>
@@ -504,15 +542,15 @@
        :class="ventasAbierto ? '' : 'sheet-enter'" style="background:var(--panel); border:1px solid var(--border); padding-bottom: calc(env(safe-area-inset-bottom) + 16px);">
     <div class="sticky top-0 px-4 pt-3 pb-3 border-b flex items-center justify-between" style="background:var(--panel); border-color:var(--border);">
       <div>
-        <div class="text-[14px] font-semibold">Ventas cobradas</div>
-        <div class="text-[11px]" style="color:var(--faint);" x-text="resumenVentasSub()"></div>
+        <div class="text-[14px] font-semibold" x-text="'Ingresos · ' + (mesVentasSel?.etiqueta || ventas.mes_actual?.etiqueta || 'Historial')">Ingresos</div>
+        <div class="text-[11px]" style="color:var(--faint);" x-text="resumenMesSub(mesVentasSel || ventas.mes_actual)"></div>
       </div>
       <button @click="ventasAbierto=false" class="chip w-8 h-8 flex items-center justify-center" style="background:var(--card);">
         <i data-lucide="x" class="w-4 h-4"></i>
       </button>
     </div>
     <div class="px-4 py-4 space-y-2.5">
-      <template x-for="v in (ventas.lista || [])" :key="v.id">
+      <template x-for="v in ventasFiltradas()" :key="v.id">
         <div class="card p-3">
           <div class="flex items-start justify-between gap-2">
             <div class="min-w-0">
@@ -528,7 +566,7 @@
           <div x-show="v.notas" class="text-[11.5px] mt-1.5 leading-snug" style="color:var(--muted);" x-text="v.notas"></div>
         </div>
       </template>
-      <div x-show="!(ventas.lista || []).length" class="text-center text-[12px] py-6" style="color:var(--faint);">Sin ventas registradas todavía.</div>
+      <div x-show="!ventasFiltradas().length" class="text-center text-[12px] py-6" style="color:var(--faint);">Sin ventas registradas en este mes.</div>
     </div>
   </div>
 </div>
@@ -751,8 +789,10 @@ function app(){
     conexion: { ok:false },
     estado: { color:'amarillo', etiqueta:'—', accion_actual:'Cargando…', actualizado: new Date().toISOString() },
     metricas: { tareas_ok:0, tareas_fail:0, chats_activos:0, leads_hoy:0, seguimientos_pendientes:0 },
-    ventas: { resumen: { cantidad:0, total_cop:0, total_usd:0, ultima_fecha:'' }, lista: [] },
+    ventas: { mes_actual: { mes:'', etiqueta:'', cantidad:0, total_cop:0, total_usd:0 }, por_mes: [], resumen: { cantidad:0, total_cop:0, total_usd:0, ultima_fecha:'' }, lista: [] },
     ventasAbierto: false,
+    historialMesesAbierto: false,
+    mesVentasSel: null,
     diaConversion: 'hoy',
     conversion: { hoy: { correos_enviados:0, interesados:0, comentarios_ig:0 }, ayer: { correos_enviados:0, interesados:0, comentarios_ig:0 } },
     conversionDetalle: { hoy: { correos_enviados:[], interesados:[], comentarios_ig:[] }, ayer: { correos_enviados:[], interesados:[], comentarios_ig:[] } },
@@ -775,6 +815,7 @@ function app(){
     init(){
       this.logsAbierto = localStorage.getItem('elsocio_logs_abierto') === '1';
       this.colaAbierta = localStorage.getItem('elsocio_cola_abierta') !== '0';
+      this.historialMesesAbierto = localStorage.getItem('elsocio_historial_meses') === '1';
       this.endpointInput = localStorage.getItem('elsocio_endpoint') || '';
       this.chatEndpointInput = localStorage.getItem('elsocio_chat_endpoint') || '';
       this.chatConectado = !!this.chatEndpointInput;
@@ -790,6 +831,7 @@ function app(){
       this.$watch('correoAbierto', () => this.$nextTick(() => lucide.createIcons()));
       this.$watch('correoEnviadoAbierto', () => this.$nextTick(() => lucide.createIcons()));
       this.$watch('ventasAbierto', () => this.$nextTick(() => lucide.createIcons()));
+      this.$watch('historialMesesAbierto', () => this.$nextTick(() => lucide.createIcons()));
       this.$watch('configAbierto', () => this.$nextTick(() => lucide.createIcons()));
       this.$watch('chatAbierto', () => this.$nextTick(() => lucide.createIcons()));
       this.$watch('mensajesChat', () => this.$nextTick(() => lucide.createIcons()));
@@ -864,12 +906,27 @@ function app(){
       if (valor === undefined || valor === null) return '—';
       return '$' + Math.round(Number(valor) || 0).toLocaleString('es-CO') + ' COP';
     },
-    resumenVentasSub(){
-      const r = (this.ventas && this.ventas.resumen) || { cantidad:0, total_usd:0 };
+    resumenMesSub(m){
+      const r = m || { cantidad:0, total_usd:0 };
       const n = Number(r.cantidad || 0);
       const usd = Number(r.total_usd || 0);
-      if (!n) return 'Sin cierres registrados todavía';
+      if (!n) return 'Sin cobros en este mes todavía';
       return n + (n === 1 ? ' venta' : ' ventas') + ' · $' + usd.toLocaleString('en-US') + ' USD';
+    },
+    alternarHistorialMeses(){
+      this.historialMesesAbierto = !this.historialMesesAbierto;
+      try { localStorage.setItem('elsocio_historial_meses', this.historialMesesAbierto ? '1' : '0'); } catch (e) {}
+      this.$nextTick(() => lucide.createIcons());
+    },
+    abrirVentasMes(m){
+      this.mesVentasSel = m || this.ventas.mes_actual || null;
+      this.ventasAbierto = true;
+    },
+    ventasFiltradas(){
+      const lista = (this.ventas && this.ventas.lista) || [];
+      const mes = this.mesVentasSel && this.mesVentasSel.mes;
+      if (!mes) return lista;
+      return lista.filter(v => (v.mes || String(v.fecha || '').slice(0, 7)) === mes);
     },
     formatoGastoIA(){
       const g = this.metricas.gasto_ia_hoy_usd, t = this.metricas.gasto_ia_tope_usd;

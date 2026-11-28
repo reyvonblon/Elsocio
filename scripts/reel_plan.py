@@ -312,9 +312,20 @@ def _palabras(texto: str) -> set[str]:
 
 def ya_registrado(texto: str, previas: list[dict]) -> dict | None:
     """La entrada del log que es ESTE mismo reel (no uno parecido), o None."""
+    # El log guarda el gancho recortado a 70 caracteres, así que comparar los conjuntos de
+    # palabras completos daba falso negativo en los ganchos largos y el mismo reel parecía uno
+    # nuevo que rompía todas las reglas. Basta con que lo guardado esté contenido en lo nuevo.
     nuevas = _palabras(texto)
+    if not nuevas:
+        return None
     for previa in previas:
-        if nuevas and _palabras(previa.get("texto_gancho", "")) == nuevas:
+        guardado = previa.get("texto_gancho", "")
+        viejas = _palabras(guardado)
+        # La última palabra de lo guardado puede venir partida por el recorte de 70 caracteres
+        # ("terminan" quedó en "termina"), así que no cuenta para la comparación.
+        if guardado and not guardado.endswith((" ", ".", "?", "!")):
+            viejas -= {_palabras(guardado.split()[-1]).pop()} if guardado.split() and _palabras(guardado.split()[-1]) else set()
+        if viejas and viejas <= nuevas:
             return previa
     return None
 
