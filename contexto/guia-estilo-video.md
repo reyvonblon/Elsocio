@@ -375,3 +375,45 @@ seguras y la paleta garantizadas por construcción y no por el pulso de nadie.
 `npx remotion still ContactoObjetos hoja.png` saca todas las escenas del capítulo en una imagen
 (25 s). Con `--props='{"capitulos":["taller","obra",...]}'` saca una escena de cada nicho, que es
 como se revisa de un vistazo que ninguno se vea igual que otro.
+
+---
+
+## §17 EL MOTOR QUE MANDA: `ReelSocio` + plan de 6 ejes (2026-11-28, tarde)
+
+§16 ("objeto en pantalla") sigue siendo una estética válida, pero como **motor** falló por dos
+motivos que Raymond señaló el mismo día: *"todos los reels salen iguales (solo cambia el nicho)
+y la animación no coincide con lo que dice la voz"*. Las dos cosas tenían la misma causa.
+
+### Lo que estaba mal (y por qué no era un problema de guion)
+1. **Toda la variación estaba indexada por nicho.** `objetos/elector.tsx` tenía `APERTURA_NICHO`,
+   `REPERTORIO_NICHO`, `DISPOSICION_NICHO`, `ACENTO_NICHO`, `SOLUCION_NICHO`. El único eje capaz
+   de cambiar entre dos reels era justo el que la regla dice que **no cuenta**.
+2. **El visual se adivinaba con expresiones regulares** sobre la frase ya escrita (`PISTAS`). Por
+   eso "el pedido se cae ahí, no en el precio" sacaba una lista de precios: la palabra estaba, el
+   sentido era el contrario. Y sin coincidencias rotaba por el repertorio: un objeto al azar.
+3. **Una sola animación para todo**: opacidad + escala 0,34 s y flotación de seno. Daba igual que
+   la frase dijera "volvió el lote completo" o "la agenda se llena sola".
+4. El karaoke repartía el tiempo entre palabras por partes iguales y acababa resaltando "en",
+   "por", "la". En las hojas de contacto se leía como un error de render.
+
+### Lo que manda ahora
+- **El guion trae el visual escrito**: `src/socio/guiones.json`, un bloque por frase con
+  `{voz, ve, anim, marca}` — exactamente el Paso 4 de la skill `reel-del-socio`. Si un bloque no
+  tiene qué mostrar **se reescribe la frase**; no hay nada que adivinar.
+- **El `plan` de 6 ejes** (estructura, narrador, gancho, visual, ritmo, cierre) decide el cromo
+  (`socio/cromo.tsx`: fondo, dónde va el subtítulo, rótulo) y el cierre. Mínimo 3 cambian entre
+  un reel y el anterior; **el nicho no es un eje**. Lo vigila `scripts/reel_plan.py` + `reels_log.md`.
+- **Verbos de animación** (`socio/anim.ts`): `cuenta` solo sobre un número, `tacha` sobre algo que
+  se desmiente, `apila` sobre algo que se acumula, `barre`, `empuja`, `parte`, `cae`, `golpe`, `late`.
+- **El tiempo lo sigue mandando la voz** (`voice_engine.py --reel-props`). Cada bloque dura lo que
+  dura su frase medida sobre el audio real.
+- **El énfasis del subtítulo lo escribe el guion** (`marca`), como tramo contiguo y en una sola caja.
+
+### Cómo se revisa (nunca renderizar a ciegas: 30 min por reel en este Mac)
+```bash
+cd redes/video-logo && npx remotion still ContactoSocio /tmp/hoja.png \
+  --props='{"clave":"demo"}' \
+  --browser-executable="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --gl=swiftshader
+```
+Y antes de nada: `python3 scripts/reel_plan.py --revisar` (escenas vacías, "link en bio", guarda de
+precios sobre voz **y** sobre lo que se lee en pantalla, y las dos reglas anti-repetición).

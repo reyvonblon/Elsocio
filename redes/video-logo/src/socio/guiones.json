@@ -1,0 +1,429 @@
+{
+  "b2b": {
+    "plan": {
+      "formato": "b2b",
+      "publico": "empresa",
+      "estructura": "resultado-primero",
+      "narrador": "tercera",
+      "gancho": "numero",
+      "visual": "datos",
+      "ritmo": "pausado",
+      "cierre": "resumen"
+    },
+    "nicho": "automatizacion-agencias-estudios",
+    "numero": 51,
+    "remate": "Ningún mensaje se queda sin respuesta.",
+    "bloques": [
+      {
+        "voz": "Cuarenta y ocho horas.",
+        "ve": {
+          "k": "dato",
+          "valor": "48 h",
+          "pie": "lo que tarda una empresa en responderle a alguien que pidió información",
+          "desde": "0"
+        },
+        "anim": "cuenta",
+        "marca": "Cuarenta y ocho"
+      },
+      {
+        "voz": "Ese es el promedio en una empresa mediana que recibe los mensajes por tres canales distintos.",
+        "ve": {
+          "k": "barras",
+          "items": [
+            {
+              "et": "Formulario web",
+              "v": 0.9,
+              "valor": "2 días",
+              "marcado": true
+            },
+            {
+              "et": "WhatsApp",
+              "v": 0.55,
+              "valor": "7 horas"
+            },
+            {
+              "et": "Correo",
+              "v": 1,
+              "valor": "3 días",
+              "marcado": true
+            }
+          ],
+          "pie": "tiempo hasta la primera respuesta"
+        },
+        "anim": "apila",
+        "marca": "tres canales"
+      },
+      {
+        "voz": "Nadie espera dos días. El mismo lunes esa persona le escribe a otros dos proveedores.",
+        "ve": {
+          "k": "barras",
+          "items": [
+            {
+              "et": "Proveedor A",
+              "v": 0.14,
+              "valor": "11 min",
+              "marcado": true
+            },
+            {
+              "et": "Proveedor B",
+              "v": 0.3,
+              "valor": "40 min"
+            },
+            {
+              "et": "Tu empresa",
+              "v": 1,
+              "valor": "2 días"
+            }
+          ],
+          "pie": "quién contestó primero"
+        },
+        "anim": "barre",
+        "marca": "otros dos proveedores"
+      },
+      {
+        "voz": "Y el negocio se lo lleva el que contestó primero. No el que tenía mejor portafolio.",
+        "ve": {
+          "k": "dato",
+          "valor": "1.º",
+          "pie": "el que contesta primero se queda con el cliente"
+        },
+        "anim": "golpe",
+        "marca": "contestó primero"
+      },
+      {
+        "voz": "Visto así, esto no es un problema del equipo comercial. Es un problema de horario.",
+        "ve": {
+          "k": "agenda",
+          "ocupados": [
+            8,
+            9,
+            10,
+            14,
+            15,
+            16,
+            20,
+            21
+          ],
+          "etiqueta": "CUANDO HAY ALGUIEN"
+        },
+        "anim": "barre",
+        "marca": "problema de horario"
+      },
+      {
+        "voz": "Los mensajes entran de noche, el sábado, y en mitad de una reunión.",
+        "ve": {
+          "k": "bandeja",
+          "filas": 5,
+          "sinLeer": 5,
+          "etiqueta": "FUERA DE OFICINA"
+        },
+        "anim": "cae",
+        "marca": "de noche"
+      },
+      {
+        "voz": "Un agente que contesta a cualquier hora, hace las preguntas de calificación y deja la reunión agendada, cierra esa ventana.",
+        "ve": {
+          "k": "chat",
+          "contacto": "Entró por el formulario",
+          "estado": "sábado · 11:47 p. m.",
+          "mensajes": [
+            {
+              "de": "ellos",
+              "texto": "Buenas. Necesito saber si ustedes hacen esto para una operación como la nuestra.",
+              "hora": "11:47 p. m."
+            },
+            {
+              "de": "socio",
+              "texto": "Sí. ¿Cuántas personas lo están haciendo hoy a mano?",
+              "hora": "11:47 p. m."
+            },
+            {
+              "de": "ellos",
+              "texto": "Dos, y van tarde siempre.",
+              "hora": "11:49 p. m."
+            },
+            {
+              "de": "socio",
+              "texto": "Te dejo una reunión con Raymond el martes a las 10. ¿Te sirve?",
+              "hora": "11:49 p. m."
+            }
+          ]
+        },
+        "anim": "apila",
+        "marca": "a cualquier hora"
+      },
+      {
+        "voz": "El Socio no te consigue más mensajes. Hace que ninguno se quede sin respuesta.",
+        "ve": {
+          "k": "dato",
+          "valor": "0",
+          "pie": "mensajes sin responder al día siguiente",
+          "desde": "9"
+        },
+        "anim": "cuenta",
+        "marca": "ninguno"
+      }
+    ]
+  },
+  "primera": {
+    "plan": {
+      "formato": "primera",
+      "publico": "local",
+      "estructura": "cronologica",
+      "narrador": "primera",
+      "gancho": "confesion",
+      "visual": "tipografia",
+      "ritmo": "rapido",
+      "cierre": "giro"
+    },
+    "nicho": "fichas-tecnicas-ropa",
+    "numero": 52,
+    "remate": "Mando una hoja. No catorce audios.",
+    "bloques": [
+      {
+        "voz": "Le mandé catorce notas de voz a un taller.",
+        "ve": {
+          "k": "palabra",
+          "texto": "14 notas de voz",
+          "sub": "lo que le mandé al taller"
+        },
+        "anim": "golpe",
+        "marca": "catorce notas de voz"
+      },
+      {
+        "voz": "Y creí que estaba siendo clarísimo.",
+        "ve": {
+          "k": "palabra",
+          "texto": "clarísimo",
+          "tachado": "sí",
+          "sub": "eso creí yo"
+        },
+        "anim": "tacha",
+        "marca": "clarísimo"
+      },
+      {
+        "voz": "El patronista no me preguntó nada.",
+        "ve": {
+          "k": "palabra",
+          "texto": "no preguntó nada",
+          "sub": "ni una vez"
+        },
+        "anim": "cae",
+        "marca": "nada"
+      },
+      {
+        "voz": "Cortó por donde creyó que yo quería.",
+        "ve": {
+          "k": "pieza",
+          "id": "regla",
+          "etiqueta": "POR DONDE CREYÓ"
+        },
+        "anim": "empuja",
+        "marca": "creyó"
+      },
+      {
+        "voz": "El lote entero salió corto.",
+        "ve": {
+          "k": "pieza",
+          "id": "gridMal",
+          "etiqueta": "EL LOTE ENTERO"
+        },
+        "anim": "golpe",
+        "marca": "entero"
+      },
+      {
+        "voz": "Y no fue culpa del taller.",
+        "ve": {
+          "k": "palabra",
+          "texto": "no fue el taller",
+          "tachado": "sí",
+          "sub": "aunque es lo fácil de decir"
+        },
+        "anim": "tacha",
+        "marca": "no fue culpa"
+      },
+      {
+        "voz": "Fue mía. Nunca le mandé una hoja con las medidas.",
+        "ve": {
+          "k": "palabra",
+          "texto": "fue mía",
+          "sub": "nunca mandé una ficha"
+        },
+        "anim": "late",
+        "marca": "Fue mía."
+      },
+      {
+        "voz": "Ahora mando una hoja. Y el taller dejó de adivinar.",
+        "ve": {
+          "k": "pieza",
+          "id": "ficha",
+          "etiqueta": "UNA HOJA"
+        },
+        "anim": "empuja",
+        "marca": "dejó de adivinar"
+      }
+    ]
+  },
+  "demo": {
+    "plan": {
+      "formato": "demo",
+      "publico": "independiente",
+      "estructura": "pregunta-respuesta",
+      "narrador": "segunda",
+      "gancho": "en-accion",
+      "visual": "interfaz",
+      "ritmo": "medio",
+      "cierre": "pregunta-flotando"
+    },
+    "nicho": "agente-whatsapp-citas",
+    "numero": 53,
+    "remate": "¿Cuántos siguen esperando?",
+    "bloques": [
+      {
+        "voz": "Once y media de la noche. A tu consultorio le acaba de entrar esto.",
+        "ve": {
+          "k": "chat",
+          "contacto": "Número nuevo",
+          "estado": "hoy · 11:31 p. m.",
+          "mensajes": [
+            {
+              "de": "ellos",
+              "texto": "Buenas noches, ¿tienen cita para esta semana?",
+              "hora": "11:31 p. m."
+            }
+          ]
+        },
+        "anim": "cae",
+        "marca": "Once y media de la noche."
+      },
+      {
+        "voz": "Tú estás durmiendo, que es lo que corresponde.",
+        "ve": {
+          "k": "bandeja",
+          "filas": 5,
+          "sinLeer": 4,
+          "etiqueta": "MIENTRAS DUERMES"
+        },
+        "anim": "entra",
+        "marca": "durmiendo"
+      },
+      {
+        "voz": "Entonces, ¿quién contesta?",
+        "ve": {
+          "k": "palabra",
+          "texto": "¿quién contesta?",
+          "sub": "a las 11:31 de la noche"
+        },
+        "anim": "golpe",
+        "marca": "¿quién contesta?"
+      },
+      {
+        "voz": "El Socio. En segundos, y sin mandarle un menú de opciones.",
+        "ve": {
+          "k": "chat",
+          "contacto": "Número nuevo",
+          "estado": "en línea",
+          "mensajes": [
+            {
+              "de": "ellos",
+              "texto": "Buenas noches, ¿tienen cita para esta semana?",
+              "hora": "11:31 p. m."
+            },
+            {
+              "de": "socio",
+              "texto": "Sí, todavía queda espacio. ¿Es tu primera vez con nosotros?",
+              "hora": "11:31 p. m."
+            }
+          ]
+        },
+        "anim": "apila",
+        "marca": "En segundos"
+      },
+      {
+        "voz": "Pregunta lo que tú preguntarías: qué necesita, para cuándo, y si ya vino antes.",
+        "ve": {
+          "k": "chat",
+          "contacto": "Número nuevo",
+          "estado": "en línea",
+          "mensajes": [
+            {
+              "de": "socio",
+              "texto": "¿Es tu primera vez con nosotros?",
+              "hora": "11:31 p. m."
+            },
+            {
+              "de": "ellos",
+              "texto": "Sí, primera vez. Es por un dolor que llevo una semana.",
+              "hora": "11:33 p. m."
+            },
+            {
+              "de": "socio",
+              "texto": "Entendido. ¿Te sirve mejor en la mañana o en la tarde?",
+              "hora": "11:33 p. m."
+            },
+            {
+              "de": "ellos",
+              "texto": "En la mañana.",
+              "hora": "11:34 p. m."
+            }
+          ]
+        },
+        "anim": "apila",
+        "marca": "qué necesita"
+      },
+      {
+        "voz": "Y cuando ya sabe lo que necesita, abre tu agenda y toma el espacio.",
+        "ve": {
+          "k": "agenda",
+          "ocupados": [
+            1,
+            4,
+            9,
+            13
+          ],
+          "nuevos": [
+            6,
+            7
+          ],
+          "etiqueta": "JUEVES, 9 DE LA MAÑANA"
+        },
+        "anim": "barre",
+        "marca": "abre tu agenda"
+      },
+      {
+        "voz": "Mañana no vas a tener que responder nada. Vas a tener que atender.",
+        "ve": {
+          "k": "agenda",
+          "ocupados": [
+            1,
+            4,
+            9,
+            13
+          ],
+          "nuevos": [
+            0,
+            6,
+            7,
+            11,
+            16,
+            19
+          ],
+          "etiqueta": "TU SEMANA"
+        },
+        "anim": "apila",
+        "marca": "atender"
+      },
+      {
+        "voz": "De los que te escribieron anoche, ¿cuántos siguen esperando?",
+        "ve": {
+          "k": "bandeja",
+          "filas": 6,
+          "sinLeer": 6,
+          "etiqueta": "ANOCHE"
+        },
+        "anim": "late",
+        "marca": "¿cuántos siguen esperando?"
+      }
+    ]
+  }
+}

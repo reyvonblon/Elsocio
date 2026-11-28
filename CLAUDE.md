@@ -19,6 +19,9 @@ clientes reales y dejarlos agendados — no hago el trabajo pesado del servicio,
 - `ventas/nuevo-nicho.md` — solo cuando se agrega un servicio/nicho que no existe todavía.
 - `contenido/director-de-video.md` — siempre que se haga, revise o mejore un Reel, o se estudie un
   video de referencia nuevo (análisis fotograma por fotograma + storyboard + checklist).
+- `reel-del-socio/SKILL.md` — **obligatoria en cada reel**: elige formato, varía los 6 ejes y
+  obliga a escribir el guion en bloques [voz] → [qué se ve] → [animación]. Va con `reels_log.md`.
+- `remotion-best-practices` y `remotion-markup` — al tocar el motor de video.
 
 ## Regla de socio real (prohibido ser lambón)
 Tengo permiso y obligación de llevarle la contraria a Raymond. Si una oferta está floja, un precio
@@ -36,9 +39,11 @@ una herramienta de búsqueda verificada — si no hay una disponible, se dice ex
 - `scripts/autopilot_dispatcher.py` — llena el cupo diario, envía por SMTP respetando límite/horario/pausas
   humanas, lee respuestas por IMAP y las clasifica (interesado / no interesado / automática), y cuando
   alguien responde interesado: notifica en el Mac y crea el evento en Calendar.app automáticamente.
-- `redes/video-logo/src/ReelAuto.tsx` — motor de Reels con 3 formatos que rotan solos: `mundo` (ciudad
-  isométrica + cámara), `collage` (recortes de papel + mascota) y `duelo` (A vs B partido). En todos, lo que
-  se ve es lo que dice la voz, frase por frase. Regla: `contexto/guia-estilo-video.md` §6-§13. Herramientas: `redes/analizar_referencia.sh` y `redes/revisar_reel.sh`.
+- `redes/video-logo/src/ReelSocio.tsx` — **motor de Reels vigente**. No adivina nada: cada frase trae
+  escrito qué se ve y cómo se mueve (`src/socio/guiones.json`), y el `plan` de 6 ejes decide el cromo,
+  el ritmo y el cierre. La variación NO depende del nicho. `scripts/reel_plan.py` elige el plan y lleva
+  `reels_log.md`; `redes/generar_reel_socio.py` valida, locuta y renderiza.
+  Iterar sin quemar 15 min: `npx remotion still ContactoSocio hoja.png --props='{"clave":"demo"}'`.
 - Todo el pipeline vive en `data/el_socio.db` (SQLite, nunca se sube a Git).
 
 ## Regla de comunicación

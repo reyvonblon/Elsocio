@@ -5,6 +5,8 @@ import { ReelPixel, duracionCapitulo } from "./ReelPixel";
 import { ReelLateral, duracionLateral } from "./ReelLateral";
 import { ContactoLateral } from "./ContactoLateral";
 import { ReelObjetos, ContactoObjetos, duracionObjetos } from "./ReelObjetos";
+import { ReelSocio, ContactoSocio, duracionSocio, altoContacto } from "./ReelSocio";
+import { GUION_DEMO } from "./socio/guiones";
 import { ReelEscenaReal } from "./ReelEscenaReal";
 import { HistoriaVertical, historiaVerticalSchema } from "./HistoriaVertical";
 import { CarruselLaminas, carruselLaminasSchema, duracionCarrusel } from "./CarruselLaminas";
@@ -140,6 +142,32 @@ export const MyComposition = () => {
         defaultProps={{ capitulo: "taller" }}
       />
       {/* FORMATO "objeto en pantalla" (@algoncyx.labs). Sin personajes. */}
+      {/*
+        EL MOTOR NUEVO (2026-11-28). `ReelSocio` recibe el guion ya escrito en bloques
+        [voz] -> [qué se ve] -> [animación] y un `plan` de seis ejes. Es lo que impide que
+        dos reels sean el mismo video con otro nicho. `ReelObjetos` queda de referencia.
+      */}
+      <Composition
+        id="ReelSocio"
+        component={ReelSocio}
+        durationInFrames={duracionSocio(GUION_DEMO)}
+        fps={30}
+        calculateMetadata={({ props }) => ({ durationInFrames: duracionSocio(props) })}
+        width={1080}
+        height={1920}
+        defaultProps={GUION_DEMO}
+      />
+      {/* Hoja de contacto del motor nuevo: todas las escenas en una imagen, 25 s en vez de 15 min. */}
+      <Composition
+        id="ContactoSocio"
+        component={ContactoSocio}
+        durationInFrames={1}
+        fps={30}
+        calculateMetadata={({ props }) => ({ height: altoContacto(props) })}
+        width={1080}
+        height={altoContacto({ clave: "b2b" })}
+        defaultProps={{ clave: "b2b" }}
+      />
       <Composition
         id="ReelObjetos"
         component={ReelObjetos}

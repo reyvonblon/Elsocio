@@ -1,0 +1,370 @@
+import React from "react";
+import {
+  Agenda, AntesDespues, Bandeja, BotonGrande, Cuadricula, FichaTecnica, FotoBorrosa,
+  FUENTE_UI, ListaVieja, NotaDeVoz, PALETA, Plano, Regla, Ventana,
+} from "../objetos/piezas";
+import type { MensajeChat, PiezaId, Ve } from "./tipos";
+
+/**
+ * LO QUE SE VE. Una vista por cada `Ve` del guion.
+ *
+ * Regla de la skill: "si la voz habla de un número, se ve el número; si habla de un cliente
+ * que no contesta, se ve ese momento". Por eso hay vistas que antes no existían — un número
+ * grande, barras comparadas, una conversación con respuesta — y no solo el catálogo de
+ * objetos quietos. Con catorce objetos ilustrados y ninguna forma de mostrar una cifra, toda
+ * frase con un dato acababa sobre una ventana genérica.
+ *
+ * `revelado` (0..1) viene del verbo de animación: las vistas lo usan para destapar su propio
+ * contenido escalonado (mensajes que llegan uno a uno, barras que crecen, números que suben).
+ */
+
+export const TEXTO_CLARO = PALETA.texto;
+
+// ------------------------------------------------------------------ tipografía cinética
+
+export const PalabraGigante: React.FC<{
+  texto: string; sub?: string; tachado?: string; acento: string; trazo: number;
+}> = ({ texto, sub, tachado, acento, trazo }) => {
+  const tipo: React.CSSProperties = {
+    fontSize: texto.length > 18 ? 128 : 170,
+    fontWeight: 900,
+    lineHeight: 0.96,
+    letterSpacing: "-0.045em",
+    textTransform: "uppercase",
+  };
+  return (
+    <div style={{ width: 920, display: "flex", flexDirection: "column", alignItems: "center", gap: 28 }}>
+      <div style={{ position: "relative", textAlign: "center" }}>
+        <div style={{ ...tipo, color: TEXTO_CLARO }}>{texto}</div>
+        {/*
+          El tachado se dibuja con una COPIA encima, con line-through, descubierta de
+          izquierda a derecha. Una barra absoluta solo cruzaba la primera línea: en
+          "NO FUE EL TALLER", que ocupa dos, la frase quedaba medio tachada.
+        */}
+        {tachado && (
+          <div
+            style={{
+              ...tipo,
+              position: "absolute",
+              inset: 0,
+              color: TEXTO_CLARO,
+              textDecoration: "line-through",
+              textDecorationColor: PALETA.marca,
+              textDecorationThickness: 12,
+              clipPath: `inset(0 ${(1 - trazo) * 100}% 0 0)`,
+            }}
+          >
+            {texto}
+          </div>
+        )}
+      </div>
+      {sub && (
+        <div style={{ fontFamily: FUENTE_UI, fontSize: 38, letterSpacing: "0.1em", color: acento, textTransform: "uppercase", textAlign: "center" }}>
+          {sub}
+        </div>
+      )}
+    </div>
+  );
+};
+
+// ------------------------------------------------------------------ datos
+
+/** Saca la parte numérica de "48 h" o "3 de cada 4" para poder contarla. */
+const cuentaHasta = (valor: string, desde: string | undefined, revelado: number): string => {
+  const m = valor.match(/^(\D*)([\d.,]+)(.*)$/);
+  if (!m) return valor;
+  const fin = parseFloat(m[2].replace(/\./g, "").replace(",", "."));
+  if (!isFinite(fin)) return valor;
+  const ini = desde ? parseFloat(desde.replace(/[^\d.,]/g, "").replace(",", ".")) || 0 : 0;
+  const v = ini + (fin - ini) * revelado;
+  const dec = m[2].includes(",") ? 1 : 0;
+  return `${m[1]}${v.toFixed(dec).replace(".", ",")}${m[3]}`;
+};
+
+export const DatoGrande: React.FC<{ valor: string; pie: string; desde?: string; acento: string; revelado: number }> = ({
+  valor, pie, desde, acento, revelado,
+}) => (
+  <div style={{ width: 920, display: "flex", flexDirection: "column", alignItems: "center", gap: 10 }}>
+    <div
+      style={{
+        fontSize: 250,
+        fontWeight: 900,
+        lineHeight: 0.86,
+        letterSpacing: "-0.055em",
+        color: acento,
+        fontVariantNumeric: "tabular-nums",
+      }}
+    >
+      {cuentaHasta(valor, desde, revelado)}
+    </div>
+    <div style={{ width: 150, height: 7, backgroundColor: acento, marginTop: 20, marginBottom: 16 }} />
+    <div style={{ fontSize: 46, fontWeight: 700, lineHeight: 1.18, color: TEXTO_CLARO, textAlign: "center", maxWidth: 820 }}>
+      {pie}
+    </div>
+  </div>
+);
+
+export const Barras: React.FC<{
+  items: { et: string; v: number; marcado?: boolean; valor?: string }[]; pie?: string; acento: string; revelado: number;
+}> = ({ items, pie, acento, revelado }) => (
+  <div style={{ width: 900, display: "flex", flexDirection: "column", gap: 30 }}>
+    {items.map((it, i) => {
+      // cada barra arranca un poco después de la anterior: se leen en orden, no de golpe
+      const paso = Math.min(1, Math.max(0, (revelado - i * 0.16) / 0.5));
+      return (
+        <div key={it.et} style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
+            <span style={{ fontFamily: FUENTE_UI, fontSize: 32, letterSpacing: "0.08em", color: it.marcado ? acento : PALETA.textoApagado, textTransform: "uppercase" }}>
+              {it.et}
+            </span>
+            {it.valor && (
+              <span style={{ fontSize: 44, fontWeight: 900, color: it.marcado ? acento : PALETA.textoApagado, fontVariantNumeric: "tabular-nums" }}>
+                {it.valor}
+              </span>
+            )}
+          </div>
+          <div style={{ height: 46, backgroundColor: "#15151c", border: `2px solid ${PALETA.linea}`, borderRadius: 6, overflow: "hidden" }}>
+            <div
+              style={{
+                height: "100%",
+                width: `${Math.max(0, Math.min(1, it.v)) * paso * 100}%`,
+                backgroundColor: it.marcado ? acento : "#3a3a46",
+              }}
+            />
+          </div>
+        </div>
+      );
+    })}
+    {pie && (
+      <div style={{ marginTop: 10, fontFamily: FUENTE_UI, fontSize: 30, letterSpacing: "0.08em", color: PALETA.textoApagado, textTransform: "uppercase" }}>
+        {pie}
+      </div>
+    )}
+  </div>
+);
+
+// ------------------------------------------------------------------ interfaz
+
+const Burbuja: React.FC<{ m: MensajeChat; acento: string }> = ({ m, acento }) => {
+  const mio = m.de !== "ellos";
+  const fondo = m.de === "socio" ? acento : mio ? "#243028" : "#1e1e28";
+  const color = m.de === "socio" ? "#11130f" : TEXTO_CLARO;
+  return (
+    <div style={{ alignSelf: mio ? "flex-end" : "flex-start", maxWidth: "80%", display: "flex", flexDirection: "column", alignItems: mio ? "flex-end" : "flex-start", gap: 6 }}>
+      {m.audio ? (
+        <div style={{ width: 560 }}>
+          <NotaDeVoz segundos={m.audio} acento={acento} semilla={m.audio.length * 3} />
+        </div>
+      ) : m.foto ? (
+        <div style={{ width: 300, height: 360, borderRadius: 18, border: `2px solid ${PALETA.linea}`, background: "linear-gradient(145deg,#4a4038,#2a2520 46%,#3a3f44)", filter: "blur(4px)" }} />
+      ) : (
+        <div
+          style={{
+            padding: "20px 28px",
+            borderRadius: mio ? "22px 22px 6px 22px" : "22px 22px 22px 6px",
+            backgroundColor: fondo,
+            color,
+            fontSize: 33,
+            lineHeight: 1.3,
+            fontWeight: m.de === "socio" ? 700 : 400,
+          }}
+        >
+          {m.texto}
+        </div>
+      )}
+      {m.hora && <div style={{ fontFamily: FUENTE_UI, fontSize: 22, color: PALETA.textoApagado }}>{m.hora}</div>}
+    </div>
+  );
+};
+
+export const ChatVivo: React.FC<{
+  contacto: string; estado: string; mensajes: MensajeChat[]; escribiendo?: boolean; acento: string; revelado: number;
+}> = ({ contacto, estado, mensajes, escribiendo, acento, revelado }) => {
+  // los mensajes LLEGAN durante la frase, no están todos puestos desde el frame 0:
+  // es la diferencia entre "una captura de pantalla" y "ver que alguien contesta"
+  const visibles = Math.max(1, Math.ceil(revelado * mensajes.length));
+  return (
+    <div style={{ width: 900, backgroundColor: "#101016", border: `3px solid ${PALETA.linea}`, borderRadius: 28, overflow: "hidden", boxShadow: "0 36px 80px rgba(0,0,0,0.85)" }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 20, padding: "24px 28px", backgroundColor: "#1a1a22", borderBottom: `2px solid ${PALETA.linea}` }}>
+        <div style={{ width: 70, height: 70, borderRadius: 35, backgroundColor: acento, display: "flex", alignItems: "center", justifyContent: "center", color: "#14110a", fontSize: 34, fontWeight: 900 }}>
+          {contacto.trim().charAt(0).toUpperCase()}
+        </div>
+        <div style={{ flex: 1 }}>
+          <div style={{ color: TEXTO_CLARO, fontSize: 38, fontWeight: 800 }}>{contacto}</div>
+          <div style={{ color: PALETA.textoApagado, fontFamily: FUENTE_UI, fontSize: 24, marginTop: 4 }}>{estado}</div>
+        </div>
+      </div>
+      <div style={{ padding: "28px", display: "flex", flexDirection: "column", gap: 20, backgroundColor: "#0d0d12", minHeight: 420 }}>
+        {mensajes.slice(0, visibles).map((m, i) => (
+          <Burbuja key={i} m={m} acento={acento} />
+        ))}
+        {escribiendo && visibles >= mensajes.length && (
+          <div style={{ alignSelf: "flex-start", padding: "22px 30px", borderRadius: "22px 22px 22px 6px", backgroundColor: "#1e1e28", display: "flex", gap: 12 }}>
+            {[0, 1, 2].map((k) => (
+              <div
+                key={k}
+                style={{
+                  width: 16, height: 16, borderRadius: 8, backgroundColor: PALETA.textoApagado,
+                  opacity: 0.35 + 0.65 * Math.abs(Math.sin((revelado * 10 + k * 0.5) * Math.PI)),
+                }}
+              />
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};
+
+export const AgendaViva: React.FC<{ ocupados: number[]; nuevos?: number[]; acento: string; revelado: number }> = ({
+  ocupados, nuevos = [], acento, revelado,
+}) => {
+  // las casillas nuevas se encienden una a una mientras la voz lo cuenta
+  const encendidos = nuevos.slice(0, Math.ceil(revelado * nuevos.length));
+  return <Agenda ocupados={[...ocupados, ...encendidos]} acento={acento} />;
+};
+
+// ------------------------------------------------------------------ partido A | B
+
+export const Partido: React.FC<{
+  a: { titulo: string; pie?: string }; b: { titulo: string; pie?: string }; gana?: "a" | "b"; acento: string; revelado: number;
+}> = ({ a, b, gana, acento, revelado }) => {
+  const lado = (l: { titulo: string; pie?: string }, esGanador: boolean, signo: number) => (
+    <div
+      style={{
+        flex: 1,
+        padding: "46px 34px",
+        backgroundColor: esGanador ? "#14160f" : "#131318",
+        border: `3px solid ${esGanador ? acento : PALETA.linea}`,
+        borderRadius: 20,
+        display: "flex",
+        flexDirection: "column",
+        gap: 20,
+        translate: `${signo * (1 - revelado) * 60}px 0px`,
+      }}
+    >
+      <div style={{ fontFamily: FUENTE_UI, fontSize: 30, letterSpacing: "0.14em", color: esGanador ? acento : PALETA.textoApagado }}>
+        {signo < 0 ? "A" : "B"}
+      </div>
+      <div style={{ fontSize: 56, fontWeight: 900, lineHeight: 1.05, color: TEXTO_CLARO, letterSpacing: "-0.02em" }}>{l.titulo}</div>
+      {l.pie && <div style={{ fontSize: 34, lineHeight: 1.25, color: PALETA.textoApagado }}>{l.pie}</div>}
+    </div>
+  );
+  return (
+    <div style={{ width: 940, display: "flex", gap: 26, alignItems: "stretch" }}>
+      {lado(a, gana === "a", -1)}
+      {lado(b, gana === "b", 1)}
+    </div>
+  );
+};
+
+// ------------------------------------------------------------------ lista
+
+export const ListaNumerada: React.FC<{ titulo?: string; items: string[]; marcado?: number; acento: string; revelado: number }> = ({
+  titulo, items, marcado, acento, revelado,
+}) => (
+  <div style={{ width: 900, display: "flex", flexDirection: "column", gap: 22 }}>
+    {titulo && (
+      <div style={{ fontFamily: FUENTE_UI, fontSize: 32, letterSpacing: "0.12em", color: PALETA.textoApagado, textTransform: "uppercase", marginBottom: 6 }}>
+        {titulo}
+      </div>
+    )}
+    {items.map((it, i) => {
+      const puesto = revelado >= (i + 0.4) / items.length;
+      const esElActual = marcado === i;
+      return (
+        <div
+          key={it}
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 26,
+            padding: "26px 30px",
+            borderRadius: 16,
+            backgroundColor: esElActual ? "#17170f" : "#121218",
+            border: `3px solid ${esElActual ? acento : PALETA.linea}`,
+            opacity: puesto ? 1 : 0.18,
+          }}
+        >
+          <div style={{ fontFamily: FUENTE_UI, fontSize: 40, fontWeight: 800, color: esElActual ? acento : PALETA.textoApagado, width: 52 }}>
+            {String(i + 1).padStart(2, "0")}
+          </div>
+          <div style={{ flex: 1, fontSize: 42, fontWeight: 700, lineHeight: 1.15, color: TEXTO_CLARO }}>{it}</div>
+        </div>
+      );
+    })}
+  </div>
+);
+
+export const Sello: React.FC<{ texto: string; pie?: string; acento: string }> = ({ texto, pie, acento }) => (
+  <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 24 }}>
+    <div
+      style={{
+        padding: "26px 54px",
+        border: `6px solid ${acento}`,
+        borderRadius: 14,
+        rotate: "-4deg",
+        fontFamily: FUENTE_UI,
+        fontSize: 68,
+        fontWeight: 900,
+        letterSpacing: "0.08em",
+        color: acento,
+        textTransform: "uppercase",
+      }}
+    >
+      {texto}
+    </div>
+    {pie && <div style={{ fontSize: 40, color: PALETA.textoApagado, textAlign: "center", maxWidth: 780 }}>{pie}</div>}
+  </div>
+);
+
+// ------------------------------------------------------------------ piezas ya dibujadas
+
+const PIEZA: Record<PiezaId, (acento: string) => React.ReactNode> = {
+  ficha: (a) => <FichaTecnica campos={["MEDIDAS", "TELAS", "COSTURAS", "AVÍOS"]} acento={a} sello="EXACTO" />,
+  agenda: (a) => <Agenda ocupados={[1, 4, 9, 13, 18, 21]} acento={a} />,
+  plano: (a) => <Plano resaltado={2} acento={a} />,
+  cuarto: (a) => <AntesDespues acento={a} />,
+  cuartoOk: (a) => <AntesDespues amoblado acento={a} />,
+  grid: () => <Cuadricula filas={5} cols={6} />,
+  gridMal: () => <Cuadricula filas={5} cols={6} falladas={[2, 7, 11, 14, 19, 23, 26]} />,
+  lista: () => <ListaVieja lineas={7} />,
+  regla: (a) => <Regla ancho={880} marcaEn={0.74} acento={a} />,
+  boton: (a) => <BotonGrande texto="RESUELTO" color={a} />,
+  ventana: (a) => <Ventana ancho={860} lineas={6} acento={a} />,
+  foto: () => <FotoBorrosa ancho={470} />,
+  bandeja: (a) => <Bandeja filas={5} sinLeer={4} acento={a} />,
+};
+
+// ------------------------------------------------------------------ el despachador
+
+export const Vista: React.FC<{ ve: Ve; acento: string; revelado: number; trazo: number }> = ({
+  ve, acento, revelado, trazo,
+}) => {
+  switch (ve.k) {
+    case "palabra":
+      return <PalabraGigante texto={ve.texto} sub={ve.sub} tachado={ve.tachado} acento={acento} trazo={trazo} />;
+    case "dato":
+      return <DatoGrande valor={ve.valor} pie={ve.pie} desde={ve.desde} acento={acento} revelado={revelado} />;
+    case "barras":
+      return <Barras items={ve.items} pie={ve.pie} acento={acento} revelado={revelado} />;
+    case "chat":
+      return <ChatVivo contacto={ve.contacto} estado={ve.estado} mensajes={ve.mensajes} escribiendo={ve.escribiendo} acento={acento} revelado={revelado} />;
+    case "bandeja":
+      return <Bandeja filas={ve.filas} sinLeer={ve.sinLeer} acento={acento} />;
+    case "agenda":
+      return <AgendaViva ocupados={ve.ocupados} nuevos={ve.nuevos} acento={acento} revelado={revelado} />;
+    case "partido":
+      return <Partido a={ve.a} b={ve.b} gana={ve.gana} acento={acento} revelado={revelado} />;
+    case "lista":
+      return <ListaNumerada titulo={ve.titulo} items={ve.items} marcado={ve.marcado} acento={acento} revelado={revelado} />;
+    case "sello":
+      return <Sello texto={ve.texto} pie={ve.pie} acento={acento} />;
+    default:
+      return <>{PIEZA[ve.id](acento)}</>;
+  }
+};
+
+/** La etiqueta en monoespaciada bajo la vista, si el bloque la pidió. */
+export const etiquetaDe = (ve: Ve): string | undefined =>
+  "etiqueta" in ve ? ve.etiqueta : undefined;
