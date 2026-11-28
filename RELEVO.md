@@ -40,16 +40,51 @@ interfaz. Eso sí lo hace bien un motor de código.
 (`python3 scripts/test_autonomous_brain.py`, `test_content_manager.py`, `test_sales_agent.py`,
 `test_insights.py`; no hay pytest).
 
-## Lo PRIMERO que hay que hacer
+## Lo PRIMERO que hay que hacer: las 5 muestras
 
-1. **Preguntarle a Raymond si aprueba el formato** mirando `out/content_0017.mp4`. Todo lo demás
-   depende de eso. Si lo aprueba:
-2. **Volver a encender la publicación automática**: está en 0 porque se pausó a propósito.
-   `python3 -c "import sys;sys.path.insert(0,'scripts');import database;database.update_settings({'ig_auto_publish':'1'})"`
-   **Está apagada por una razón**: el 2026-11-28 a las 08:27 el cerebro publicó solo una pieza de
-   PRUEBA mía (`media_id 18062562908592035`) con el cierre viejo y una falta de ortografía.
-   Raymond decidió dejarla publicada. Mientras esté en 1, cualquier pieza que generes para probar
-   SE PUBLICA SOLA — genera pruebas solo con `remotion still`, no por la cola.
+Raymond no aprueba el formato con un solo video. Quiere **4 o 5 reels completos de nichos
+distintos**, verlos juntos, y recién ahí decidir. Hasta que apruebe, NO se activa nada.
+
+**Haz esto antes que cualquier otra cosa:**
+
+1. Genera **5 reels completos con voz**, uno por nicho, por la **vía automática** (props de
+   guion, no los capítulos escritos a mano): es lo que el motor hará solo cuando corra, y es lo
+   que Raymond tiene que juzgar. Nichos sugeridos, por color y objeto distintos:
+   `fichas-tecnicas-ropa` (amarillo, ficha) · `agente-whatsapp-citas` (rojo, bandeja + agenda) ·
+   `home-staging-inmobiliario` (morado, antes/después) · `catalogo-mayorista-digital` (lima,
+   lista + ventana) · `cocinas-closets-render` (cian, plano).
+2. **Escribe guiones nuevos**, no reuses los de prueba. Cada frase tiene que nombrar un objeto
+   que se pueda mostrar ("tres notas de voz", "la foto borrosa", "la agenda del jueves"), porque
+   de ahí sale lo que se ve. Nada de cifras, ni en pantalla ni en la voz.
+3. **Uno a uno, no en paralelo**: el render tarda ~12 min y hay un lock de carpeta. Son ~1 hora.
+   Lánzalos en segundo plano y mientras tanto adelanta otra cosa.
+4. **Mándaselos con SendUserFile a medida que salgan**, no todos al final.
+5. Antes de empezar, **confirma que `ig_auto_publish` está en 0**. Si estuviera en 1, cualquier
+   pieza que encoles SE PUBLICA SOLA (ya pasó el 2026-11-28 a las 08:27: el cerebro publicó una
+   pieza de prueba, `media_id 18062562908592035`, con el cierre viejo y una falta de ortografía;
+   Raymond decidió dejarla).
+
+Cómo generar cada uno (ejemplo; cambia guion y nicho en cada llamada):
+
+```python
+import sys; sys.path.insert(0, "scripts")
+import content_manager as cm
+r = cm.encolar(
+    tipo="video",
+    gancho="Alguien te escribio el sabado por la noche para pedir una cita.",
+    guion="Lo leiste el lunes.\nYa habia reservado en otro lado.\nNo te faltan clientes, te falta quien conteste.",
+    nicho="agente-whatsapp-citas",
+)
+print(cm.generar(r["id"]))   # ~12 min
+```
+
+**Solo cuando Raymond diga que los aprueba:**
+
+```bash
+python3 -c "import sys;sys.path.insert(0,'scripts');import database;database.update_settings({'ig_auto_publish':'1'})"
+```
+
+Y avísale de la cuota: 2 videos + 2 historias al día, publicación en pausa hasta ese momento.
 
 ## Lo que quedó pendiente, por orden de valor
 
