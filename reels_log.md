@@ -11,8 +11,10 @@ Reglas que se comprueban antes de crear un reel:
 2. Si la combinación coincide en **6 o más campos** con alguno de los últimos 10 reels, se
    descarta y se elige otra.
 
-| # | Fecha | Formato | Público | Estructura | Narrador | Gancho | Visual | Ritmo | Cierre | Nicho | Gancho usado |
-|---|-------|---------|---------|------------|----------|--------|--------|-------|--------|-------|--------------|
-| 1 | 2026-11-28 | b2b | empresa | resultado-primero | tercera | numero | datos | pausado | resumen | automatizacion-agencias-estudios | Cuarenta y ocho horas. |
-| 2 | 2026-11-28 | primera | local | cronologica | primera | confesion | tipografia | rapido | giro | fichas-tecnicas-ropa | Le mandé catorce notas de voz a un taller. |
-| 3 | 2026-11-28 | demo | independiente | pregunta-respuesta | segunda | en-accion | interfaz | medio | pregunta-flotando | agente-whatsapp-citas | Once y media de la noche. A tu consultorio le acaba de entrar esto. |
+| # | Fecha | Formato | Público | Estructura | Narrador | Gancho | Visual | Ritmo | Cierre | Nicho | Pieza | Gancho usado |
+|---|-------|---------|---------|------------|----------|--------|--------|-------|--------|-------|-------|--------------|
+| 1 | 2026-11-28 | b2b | empresa | resultado-primero | tercera | numero | datos | pausado | resumen | automatizacion-agencias-estudios | — | Cuarenta y ocho horas. |
+| 2 | 2026-11-28 | primera | local | cronologica | primera | confesion | tipografia | rapido | giro | fichas-tecnicas-ropa | — | Le mandé catorce notas de voz a un taller. |
+| 3 | 2026-11-28 | demo | independiente | pregunta-respuesta | segunda | en-accion | interfaz | medio | pregunta-flotando | agente-whatsapp-citas | — | Once y media de la noche. A tu consultorio le acaba de entrar esto. |
+| 4 | 2026-11-28 | comparativo | independiente | comparacion | tercera | pregunta | partido | pausado | pregunta-flotando | cocinas-closets-render | — | ¿Por qué dos carpinteros con la misma madera y el mismo taller termina |
+| 5 | 2026-11-28 | caso | empresa | problema-solucion | primera | polemica | zoom | rapido | marca | ecommerce-catalogo-visual | — | Tu catálogo no necesita más fotos. |

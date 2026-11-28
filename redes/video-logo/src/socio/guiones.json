@@ -425,5 +425,345 @@
         "marca": "¿cuántos siguen esperando?"
       }
     ]
+  },
+  "comparativo": {
+    "plan": {
+      "formato": "comparativo",
+      "publico": "independiente",
+      "estructura": "comparacion",
+      "narrador": "tercera",
+      "gancho": "pregunta",
+      "visual": "partido",
+      "ritmo": "pausado",
+      "cierre": "pregunta-flotando"
+    },
+    "nicho": "cocinas-closets-render",
+    "numero": 54,
+    "remate": "¿Cuántas rehiciste este año?",
+    "bloques": [
+      {
+        "voz": "¿Por qué dos carpinteros con la misma madera y el mismo taller terminan el mes tan distinto?",
+        "ve": {
+          "k": "partido",
+          "a": {
+            "titulo": "Carpintero A",
+            "pie": "misma madera"
+          },
+          "b": {
+            "titulo": "Carpintero B",
+            "pie": "mismo taller"
+          }
+        },
+        "anim": "parte",
+        "marca": "tan distinto"
+      },
+      {
+        "voz": "El primero manda un dibujo a mano. El segundo, una imagen de la cocina terminada.",
+        "ve": {
+          "k": "partido",
+          "a": {
+            "titulo": "Un dibujo a mano",
+            "pie": "«más o menos así»"
+          },
+          "b": {
+            "titulo": "La cocina, vista",
+            "pie": "antes de cortar nada"
+          }
+        },
+        "anim": "parte",
+        "marca": "una imagen de la cocina terminada"
+      },
+      {
+        "voz": "Los dos clientes dicen que sí. Solo uno sabe a qué.",
+        "ve": {
+          "k": "partido",
+          "a": {
+            "titulo": "Dijo que sí",
+            "pie": "sin saber a qué"
+          },
+          "b": {
+            "titulo": "Dijo que sí",
+            "pie": "a lo que estaba viendo"
+          },
+          "gana": "b"
+        },
+        "anim": "barre",
+        "marca": "Solo uno sabe a qué."
+      },
+      {
+        "voz": "Al montarla, el primero oye que el tirador no era ese.",
+        "ve": {
+          "k": "partido",
+          "a": {
+            "titulo": "«No era ese tirador»",
+            "pie": "ni ese color"
+          },
+          "b": {
+            "titulo": "«Quedó igual»",
+            "pie": "a lo que aprobó"
+          },
+          "gana": "b"
+        },
+        "anim": "golpe",
+        "marca": "no era ese"
+      },
+      {
+        "voz": "Rehace la puerta, y la madera sale de su bolsillo.",
+        "ve": {
+          "k": "partido",
+          "a": {
+            "titulo": "Rehace la puerta",
+            "pie": "la madera sale de su bolsillo"
+          },
+          "b": {
+            "titulo": "Entrega el día que dijo",
+            "pie": "y no vuelve"
+          },
+          "gana": "b"
+        },
+        "anim": "cae",
+        "marca": "de su bolsillo"
+      },
+      {
+        "voz": "El segundo ya está midiendo la cocina siguiente.",
+        "ve": {
+          "k": "partido",
+          "a": {
+            "titulo": "Tercera semana",
+            "pie": "en la misma cocina"
+          },
+          "b": {
+            "titulo": "Midiendo la siguiente",
+            "pie": "el mismo mes"
+          },
+          "gana": "b"
+        },
+        "anim": "barre",
+        "marca": "la cocina siguiente"
+      },
+      {
+        "voz": "No es que uno trabaje mejor. Es que uno enseña lo que va a entregar.",
+        "ve": {
+          "k": "partido",
+          "a": {
+            "titulo": "Trabaja igual de bien",
+            "pie": "nadie lo discute"
+          },
+          "b": {
+            "titulo": "Enseña lo que va a entregar",
+            "pie": "esa es toda la diferencia"
+          },
+          "gana": "b"
+        },
+        "anim": "late",
+        "marca": "enseña lo que va a entregar"
+      },
+      {
+        "voz": "¿Cuántas puertas rehiciste este año por algo que nadie vio antes?",
+        "ve": {
+          "k": "partido",
+          "a": {
+            "titulo": "Las que rehiciste",
+            "pie": "este año"
+          },
+          "b": {
+            "titulo": "Las que aprobaron viendo",
+            "pie": "ninguna"
+          },
+          "gana": "b"
+        },
+        "anim": "empuja",
+        "marca": "¿Cuántas puertas rehiciste"
+      }
+    ]
+  },
+  "caso": {
+    "plan": {
+      "formato": "caso",
+      "publico": "empresa",
+      "estructura": "problema-solucion",
+      "narrador": "primera",
+      "gancho": "polemica",
+      "visual": "zoom",
+      "ritmo": "rapido",
+      "cierre": "marca"
+    },
+    "nicho": "ecommerce-catalogo-visual",
+    "numero": 55,
+    "remate": "El mismo inventario. Otro catálogo.",
+    "bloques": [
+      {
+        "voz": "Tu catálogo no necesita más fotos.",
+        "ve": {
+          "k": "pieza",
+          "id": "foto",
+          "etiqueta": "LA QUE YA TIENES"
+        },
+        "anim": "empuja",
+        "marca": "más fotos"
+      },
+      {
+        "voz": "A una tienda se lo armé con las que ya tenía.",
+        "ve": {
+          "k": "pieza",
+          "id": "gridMal",
+          "etiqueta": "LO QUE HABÍA"
+        },
+        "anim": "entra",
+        "marca": "las que ya tenía"
+      },
+      {
+        "voz": "El problema no era la cámara.",
+        "ve": {
+          "k": "palabra",
+          "texto": "no era la cámara",
+          "sub": "eso lo pensaba yo también"
+        },
+        "anim": "golpe",
+        "marca": "no era la cámara"
+      },
+      {
+        "voz": "Era que cada producto estaba sobre un fondo distinto.",
+        "ve": {
+          "k": "pieza",
+          "id": "gridMal",
+          "etiqueta": "CADA UNO A SU AIRE"
+        },
+        "anim": "barre",
+        "marca": "un fondo distinto"
+      },
+      {
+        "voz": "Los puse todos en el mismo plano, con la misma luz.",
+        "ve": {
+          "k": "pieza",
+          "id": "grid",
+          "etiqueta": "MISMO PLANO"
+        },
+        "anim": "empuja",
+        "marca": "el mismo plano"
+      },
+      {
+        "voz": "Y de golpe se ve una marca, no veinte fotos sueltas.",
+        "ve": {
+          "k": "palabra",
+          "texto": "una marca",
+          "sub": "no veinte fotos sueltas"
+        },
+        "anim": "late",
+        "marca": "una marca"
+      },
+      {
+        "voz": "El catálogo no se arregla fotografiando más. Se arregla ordenando.",
+        "ve": {
+          "k": "sello",
+          "texto": "ordenado",
+          "pie": "el mismo inventario, otro catálogo"
+        },
+        "anim": "golpe",
+        "marca": "Se arregla ordenando."
+      }
+    ]
+  },
+  "errores": {
+    "plan": {
+      "formato": "errores",
+      "publico": "local",
+      "estructura": "problema-solucion",
+      "narrador": "segunda",
+      "gancho": "numero",
+      "visual": "objeto",
+      "ritmo": "medio",
+      "cierre": "marca"
+    },
+    "nicho": "catalogo-mayorista-digital",
+    "numero": 56,
+    "remate": "Un catálogo que no envejece.",
+    "bloques": [
+      {
+        "voz": "Tres cosas hacen que pierdas el pedido en el mensaje, no en la visita.",
+        "ve": {
+          "k": "lista",
+          "titulo": "DONDE SE PIERDE",
+          "items": [
+            "El archivo viejo",
+            "La respuesta tarde",
+            "El pedido a mano"
+          ]
+        },
+        "anim": "apila",
+        "marca": "en el mensaje"
+      },
+      {
+        "voz": "La primera: tu vendedor manda un archivo del año pasado.",
+        "ve": {
+          "k": "pieza",
+          "id": "lista",
+          "etiqueta": "DEL AÑO PASADO"
+        },
+        "anim": "cae",
+        "marca": "del año pasado"
+      },
+      {
+        "voz": "Preguntan por una referencia y nadie la encuentra ahí dentro.",
+        "ve": {
+          "k": "pieza",
+          "id": "ventana",
+          "etiqueta": "NO ESTÁ"
+        },
+        "anim": "empuja",
+        "marca": "nadie la encuentra"
+      },
+      {
+        "voz": "La segunda: contestas cuando puedes, no cuando preguntan.",
+        "ve": {
+          "k": "bandeja",
+          "filas": 5,
+          "sinLeer": 4,
+          "etiqueta": "CUANDO PUEDES"
+        },
+        "anim": "entra",
+        "marca": "no cuando preguntan"
+      },
+      {
+        "voz": "Para entonces ya le compraron a otro.",
+        "ve": {
+          "k": "palabra",
+          "texto": "ya compraron",
+          "sub": "a otro"
+        },
+        "anim": "golpe",
+        "marca": "ya le compraron a otro"
+      },
+      {
+        "voz": "La tercera: el pedido se arma a mano y llega con una referencia cambiada.",
+        "ve": {
+          "k": "pieza",
+          "id": "gridMal",
+          "etiqueta": "UNA CAMBIADA"
+        },
+        "anim": "barre",
+        "marca": "una referencia cambiada"
+      },
+      {
+        "voz": "Las tres son la misma cosa: tu catálogo no está vivo.",
+        "ve": {
+          "k": "palabra",
+          "texto": "no está vivo",
+          "sub": "las tres salen de ahí"
+        },
+        "anim": "late",
+        "marca": "la misma cosa"
+      },
+      {
+        "voz": "Si se actualiza solo desde tu propia lista, las tres se caen de una vez.",
+        "ve": {
+          "k": "pieza",
+          "id": "ventana",
+          "etiqueta": "AL DÍA"
+        },
+        "anim": "empuja",
+        "marca": "se caen de una vez"
+      }
+    ]
   }
 }

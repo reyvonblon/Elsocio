@@ -1,0 +1,326 @@
+#!/usr/bin/env python3
+"""El vocabulario visual del reel, compartido entre el cerebro y el motor.
+
+Esto es el puente que faltaba para que la vía automática use `ReelSocio`. El cerebro ya
+escribía un storyboard (`planos`), pero era el del motor viejo: toma, foco, lado, tarjeta.
+Aquí está el del motor nuevo — **qué se ve** y **cómo se mueve**, una entrada por frase.
+
+Dos cosas que este archivo hace cumplir, y que no se pueden dejar al prompt:
+
+  1. **Nada se adivina.** Si un plano no dice qué se ve, o le falta el campo que esa vista
+     necesita, la pieza se rechaza con el motivo exacto. La versión anterior del motor
+     adivinaba el objeto con expresiones regulares sobre la frase y por eso ponía una lista
+     de precios sobre "no es el precio". Mejor una pieza rechazada que una escena mentirosa.
+  2. **El plan manda sobre el cerebro.** El eje `visual` del plan lo elige `reel_plan.py`, no
+     el modelo. Si el plan dice `datos` y el cerebro devuelve ocho chats, la pieza se rechaza:
+     si no, el plan sería decorativo y volveríamos a que todos los reels se parecen.
+
+El vocabulario es un espejo de `redes/video-logo/src/socio/tipos.ts`. Si se agrega una vista
+allá, se agrega aquí (y `test_reel_visual.py` comprueba que no se desincronicen).
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+
+RAIZ = Path(__file__).resolve().parent.parent
+TIPOS_TS = RAIZ / "redes" / "video-logo" / "src" / "socio" / "tipos.ts"
+
+# ------------------------------------------------------------------ vocabulario
+
+VISTAS = ("palabra", "dato", "barras", "chat", "bandeja", "agenda", "partido", "lista", "pieza", "sello")
+ANIMACIONES = ("entra", "golpe", "apila", "cuenta", "barre", "tacha", "empuja", "cae", "late", "escribe", "parte")
+PIEZAS = ("ficha", "agenda", "plano", "cuarto", "cuartoOk", "grid", "gridMal",
+          "lista", "regla", "boton", "ventana", "foto", "bandeja")
+
+# Qué vistas pertenecen a cada visual dominante del plan. Al menos la mitad de los bloques
+# tiene que salir de la familia que pidió el plan; el resto puede respirar.
+FAMILIA_VISUAL: dict[str, tuple[str, ...]] = {
+    "tipografia": ("palabra", "sello"),
+    "datos": ("dato", "barras"),
+    "interfaz": ("chat", "bandeja", "agenda"),
+    "partido": ("partido",),
+    "objeto": ("pieza", "lista"),
+    "zoom": ("pieza", "palabra"),
+}
+
+# Campos que cada vista NECESITA. Lo que no está aquí es opcional.
+OBLIGATORIOS: dict[str, tuple[str, ...]] = {
+    "palabra": ("texto",),
+    "dato": ("valor", "pie"),
+    "barras": ("items",),
+    "chat": ("contacto", "mensajes"),
+    "bandeja": (),
+    "agenda": (),
+    "partido": ("a_titulo", "b_titulo"),
+    "lista": ("puntos",),
+    "pieza": ("pieza",),
+    "sello": ("texto",),
+}
+
+MAX_TEXTO = 46        # la palabra gigante no puede ser una frase
+MAX_ETIQUETA = 22
+MAX_PIE = 90
+
+
+class VisualInvalido(ValueError):
+    """El storyboard no se puede renderizar. Lleva los motivos exactos."""
+
+
+# ------------------------------------------------------------------ esquema para el cerebro
+
+def esquema_plano() -> dict:
+    """El esquema JSON de UN plano, tal como lo pide la herramienta del cerebro.
+
+    Es plano (sin uniones) a propósito: la API exige `additionalProperties: false` en cada
+    objeto anidado, y una unión discriminada ahí dentro es una fuente de HTTP 400. El
+    discriminador es `ve`, y `normalizar_plano` comprueba que vengan los campos de esa vista.
+    """
+    txt = {"type": "string"}
+    return {
+        "type": "object",
+        "additionalProperties": False,
+        "properties": {
+            "ve": {"type": "string", "enum": list(VISTAS),
+                   "description": (
+                       "QUÉ SE VE mientras suena esta frase. palabra = la frase en tipografía gigante · "
+                       "dato = un número grande con su pie · barras = dos o tres barras comparadas · "
+                       "chat = una conversación real con quien escribe y qué se contesta · "
+                       "bandeja = mensajes sin responder · agenda = la semana con sus huecos · "
+                       "partido = pantalla partida A contra B · lista = puntos numerados · "
+                       "pieza = uno de los objetos ya dibujados · sello = una estampa de cierre.")},
+            "anim": {"type": "string", "enum": list(ANIMACIONES),
+                     "description": (
+                         "CÓMO SE MUEVE. Un verbo con intención, no un efecto: cuenta (solo sobre un "
+                         "número) · tacha (sobre algo que se desmiente) · apila (sobre algo que se "
+                         "acumula: mensajes que llegan, puntos de una lista) · barre (se descubre de "
+                         "izquierda a derecha) · empuja (acercamiento lento) · parte (se abre en dos) · "
+                         "cae · golpe · late · entra · escribe.")},
+            "marca": {**txt, "description": (
+                "El trozo EXACTO y SEGUIDO de la frase que va resaltado en el subtítulo "
+                "(cópialo literal de la frase, 1 a 5 palabras). Si no copias literal, no se resalta nada.")},
+            "texto": {**txt, "description": f"palabra/sello: la palabra o frase corta en grande (máx {MAX_TEXTO} caracteres)."},
+            "sub": {**txt, "description": "palabra: línea pequeña debajo, en mayúsculas cortas."},
+            "tachado": {"type": "boolean", "description": "palabra: la frase se tacha (úsalo con anim 'tacha')."},
+            "valor": {**txt, "description": "dato: el número tal como se lee ('48 h', '3 de cada 4'). Sin moneda ni porcentajes."},
+            "desde": {**txt, "description": "dato: desde qué número sube la cuenta (con anim 'cuenta')."},
+            "pie": {**txt, "description": f"dato/barras/sello: la línea explicativa de abajo (máx {MAX_PIE})."},
+            "etiqueta": {**txt, "description": f"pieza/bandeja/agenda: la píldora bajo el objeto, mayúsculas, máx {MAX_ETIQUETA}."},
+            "pieza": {"type": "string", "enum": list(PIEZAS),
+                      "description": (
+                          "pieza: cuál. ficha = ficha técnica · agenda = semana · plano = planta · "
+                          "cuarto = espacio vacío · cuartoOk = espacio amoblado · grid = lote correcto · "
+                          "gridMal = lote con fallas · lista = archivo viejo · regla = medida mal marcada · "
+                          "boton = resuelto · ventana = una aplicación · foto = foto borrosa · bandeja = bandeja.")},
+            "items": {"type": "array", "description": "barras: 2 o 3 barras comparadas.",
+                      "items": {"type": "object", "additionalProperties": False, "properties": {
+                          "et": {**txt, "description": "Nombre de la barra, corto."},
+                          "valor": {**txt, "description": "Lo que se lee a la derecha ('2 días'). Sin moneda."},
+                          "v": {"type": "number", "description": "Largo de la barra, de 0 a 1."},
+                          "marcado": {"type": "boolean", "description": "true = va en el color de acento."},
+                      }}},
+            "puntos": {"type": "array", "items": txt, "description": "lista: los puntos, de 2 a 4, cortos."},
+            "marcado": {"type": "integer", "description": "lista: cuál punto está encendido (empezando en 0)."},
+            "contacto": {**txt, "description": "chat: quién está del otro lado ('Taller de confección', 'Número nuevo')."},
+            "estado": {**txt, "description": "chat: la línea bajo el nombre ('en línea', 'sábado · 11:47 p. m.')."},
+            "mensajes": {"type": "array", "description": "chat: de 1 a 4 mensajes, en orden.",
+                         "items": {"type": "object", "additionalProperties": False, "properties": {
+                             "de": {"type": "string", "enum": ["ellos", "tu", "socio"],
+                                    "description": "ellos = el cliente · tu = el dueño · socio = El Socio contestando."},
+                             "texto": {**txt, "description": "Lo que dice la burbuja."},
+                             "audio": {**txt, "description": "Si es nota de voz, su duración ('1:12') en vez de texto."},
+                             "hora": {**txt, "description": "Marca de hora pequeña."},
+                         }}},
+            "escribiendo": {"type": "boolean", "description": "chat: se ven los tres puntos de 'escribiendo'."},
+            "filas": {"type": "integer", "description": "bandeja: cuántas filas (3 a 6)."},
+            "sinLeer": {"type": "integer", "description": "bandeja: cuántas sin responder."},
+            "ocupados": {"type": "array", "items": {"type": "integer"}, "description": "agenda: casillas ya ocupadas (0 a 23)."},
+            "nuevos": {"type": "array", "items": {"type": "integer"}, "description": "agenda: casillas que se encienden en esta frase."},
+            "a_titulo": {**txt, "description": "partido: título del lado A (el negocio sin resolver)."},
+            "a_pie": {**txt, "description": "partido: línea pequeña del lado A."},
+            "b_titulo": {**txt, "description": "partido: título del lado B (el que sí lo resolvió)."},
+            "b_pie": {**txt, "description": "partido: línea pequeña del lado B."},
+            "gana": {"type": "string", "enum": ["a", "b"], "description": "partido: qué lado se resalta."},
+        },
+    }
+
+
+# ------------------------------------------------------------------ normalización
+
+def _texto(v, limite: int) -> str:
+    return " ".join(str(v or "").split())[:limite]
+
+
+def normalizar_plano(bruto: dict, i: int) -> tuple[dict, str, str]:
+    """Un plano del cerebro -> (ve, anim, marca). Lanza `VisualInvalido` si no se puede pintar."""
+    if not isinstance(bruto, dict):
+        raise VisualInvalido(f"bloque {i}: el plano no es un objeto")
+    vista = str(bruto.get("ve") or "").strip()
+    if vista not in VISTAS:
+        raise VisualInvalido(f"bloque {i}: ESCENA VACÍA — 've' es {vista!r} y tiene que ser una de {', '.join(VISTAS)}")
+    anim = str(bruto.get("anim") or "").strip()
+    if anim not in ANIMACIONES:
+        raise VisualInvalido(f"bloque {i}: 'anim' es {anim!r} y tiene que ser una de {', '.join(ANIMACIONES)}")
+    for campo in OBLIGATORIOS[vista]:
+        if not bruto.get(campo):
+            raise VisualInvalido(f"bloque {i}: la vista {vista!r} necesita {campo!r} y vino vacío")
+
+    ve: dict = {"k": vista}
+    if vista == "palabra":
+        ve["texto"] = _texto(bruto["texto"], MAX_TEXTO)
+        if bruto.get("sub"):
+            ve["sub"] = _texto(bruto["sub"], MAX_ETIQUETA * 2)
+        if bruto.get("tachado"):
+            ve["tachado"] = "si"
+    elif vista == "sello":
+        ve["texto"] = _texto(bruto["texto"], MAX_ETIQUETA)
+        if bruto.get("pie"):
+            ve["pie"] = _texto(bruto["pie"], MAX_PIE)
+    elif vista == "dato":
+        ve["valor"] = _texto(bruto["valor"], 14)
+        ve["pie"] = _texto(bruto["pie"], MAX_PIE)
+        if bruto.get("desde"):
+            ve["desde"] = _texto(bruto["desde"], 14)
+    elif vista == "barras":
+        items = []
+        for it in list(bruto["items"])[:3]:
+            if not isinstance(it, dict) or not it.get("et"):
+                continue
+            fila = {"et": _texto(it["et"], 24), "v": max(0.0, min(1.0, float(it.get("v") or 0.5)))}
+            if it.get("valor"):
+                fila["valor"] = _texto(it["valor"], 12)
+            if it.get("marcado"):
+                fila["marcado"] = True
+            items.append(fila)
+        if len(items) < 2:
+            raise VisualInvalido(f"bloque {i}: 'barras' necesita al menos dos barras con nombre")
+        ve["items"] = items
+        if bruto.get("pie"):
+            ve["pie"] = _texto(bruto["pie"], MAX_PIE)
+    elif vista == "chat":
+        mensajes = []
+        for m in list(bruto["mensajes"])[:4]:
+            if not isinstance(m, dict):
+                continue
+            quien = str(m.get("de") or "ellos").strip()
+            burbuja: dict = {"de": quien if quien in ("ellos", "tu", "socio") else "ellos"}
+            if m.get("audio"):
+                burbuja["audio"] = _texto(m["audio"], 6)
+            elif m.get("texto"):
+                burbuja["texto"] = _texto(m["texto"], 120)
+            else:
+                continue
+            if m.get("hora"):
+                burbuja["hora"] = _texto(m["hora"], 14)
+            mensajes.append(burbuja)
+        if not mensajes:
+            raise VisualInvalido(f"bloque {i}: 'chat' sin ningún mensaje que mostrar")
+        ve["contacto"] = _texto(bruto["contacto"], 28)
+        ve["estado"] = _texto(bruto.get("estado") or "en línea", 28)
+        ve["mensajes"] = mensajes
+        if bruto.get("escribiendo"):
+            ve["escribiendo"] = True
+    elif vista == "bandeja":
+        ve["filas"] = max(3, min(6, int(bruto.get("filas") or 5)))
+        ve["sinLeer"] = max(0, min(ve["filas"], int(bruto.get("sinLeer") or ve["filas"] - 1)))
+    elif vista == "agenda":
+        ve["ocupados"] = [int(x) for x in (bruto.get("ocupados") or []) if 0 <= int(x) <= 23][:14]
+        nuevos = [int(x) for x in (bruto.get("nuevos") or []) if 0 <= int(x) <= 23][:10]
+        if nuevos:
+            ve["nuevos"] = nuevos
+    elif vista == "partido":
+        ve["a"] = {"titulo": _texto(bruto["a_titulo"], 40)}
+        ve["b"] = {"titulo": _texto(bruto["b_titulo"], 40)}
+        if bruto.get("a_pie"):
+            ve["a"]["pie"] = _texto(bruto["a_pie"], 48)
+        if bruto.get("b_pie"):
+            ve["b"]["pie"] = _texto(bruto["b_pie"], 48)
+        if bruto.get("gana") in ("a", "b"):
+            ve["gana"] = bruto["gana"]
+    elif vista == "lista":
+        puntos = [_texto(x, 36) for x in list(bruto["puntos"])[:4] if str(x).strip()]
+        if len(puntos) < 2:
+            raise VisualInvalido(f"bloque {i}: 'lista' necesita al menos dos puntos")
+        ve["items"] = puntos
+        if bruto.get("marcado") is not None and 0 <= int(bruto["marcado"]) < len(puntos):
+            ve["marcado"] = int(bruto["marcado"])
+    else:  # pieza
+        if str(bruto["pieza"]) not in PIEZAS:
+            raise VisualInvalido(f"bloque {i}: pieza desconocida {bruto['pieza']!r}")
+        ve["id"] = str(bruto["pieza"])
+
+    if bruto.get("etiqueta") and vista in ("pieza", "bandeja", "agenda"):
+        ve["etiqueta"] = _texto(bruto["etiqueta"], MAX_ETIQUETA).upper()
+    return ve, anim, _texto(bruto.get("marca"), 60)
+
+
+def _marca_literal(frase: str, marca: str) -> str:
+    """La marca solo vale si aparece LITERAL y seguida en la frase; si no, se cae sola.
+
+    El subtítulo resalta un tramo contiguo. Una marca inventada no resaltaría nada y se vería
+    como un fallo, así que es mejor quedarse sin énfasis que con un énfasis fantasma.
+    """
+    def pelar(s: str) -> str:
+        s = s.lower().translate(str.maketrans("áéíóúüñ", "aeiouun"))
+        return " ".join(re.findall(r"[a-z0-9]+", s))
+    return marca if marca and pelar(marca) and pelar(marca) in pelar(frase) else ""
+
+
+def construir_visuales(frases: list[str], planos: list[dict], plan: dict) -> dict:
+    """Convierte el storyboard del cerebro en los props de `ReelSocio`.
+
+    `frases` son gancho + bloques + cierre, en orden. Tiene que haber un plano por frase: si
+    sobra o falta uno, el guion y la imagen van desalineados y eso es exactamente la queja de
+    'la animación no coincide con lo que dice la voz'.
+    """
+    if len(planos) != len(frases):
+        raise VisualInvalido(
+            f"hay {len(frases)} frases y {len(planos)} planos: tiene que haber uno por frase")
+
+    visuales, animaciones, marcas = [], [], []
+    for i, (frase, bruto) in enumerate(zip(frases, planos)):
+        ve, anim, marca = normalizar_plano(bruto, i)
+        visuales.append(ve)
+        animaciones.append(anim)
+        marcas.append(_marca_literal(frase, marca) or None)
+
+    familia = FAMILIA_VISUAL.get(plan.get("visual", ""), ())
+    if familia:
+        dentro = sum(1 for v in visuales if v["k"] in familia)
+        if dentro * 2 < len(visuales):
+            raise VisualInvalido(
+                f"el plan pide visual {plan['visual']!r} ({', '.join(familia)}) y solo "
+                f"{dentro} de {len(visuales)} bloques lo usan: el plan quedaría de adorno")
+    return {"visuales": visuales, "animaciones": animaciones, "marcas": marcas}
+
+
+def textos_en_pantalla(visuales: list[dict]) -> list[str]:
+    """Todo lo que se LEE en el reel. La guarda de precios lo revisa igual que la voz."""
+    salida: list[str] = []
+    for ve in visuales:
+        for clave in ("texto", "sub", "pie", "valor", "desde", "etiqueta", "contacto", "estado"):
+            if isinstance(ve.get(clave), str):
+                salida.append(ve[clave])
+        for it in ve.get("items", []) or []:
+            salida += [str(it.get("et", "")), str(it.get("valor", ""))] if isinstance(it, dict) else [str(it)]
+        for m in ve.get("mensajes", []) or []:
+            salida += [str(m.get("texto", "")), str(m.get("hora", ""))]
+        for lado in ("a", "b"):
+            if isinstance(ve.get(lado), dict):
+                salida += [str(ve[lado].get("titulo", "")), str(ve[lado].get("pie", ""))]
+    return [t for t in salida if t]
+
+
+def vocabulario_del_motor() -> dict[str, list[str]]:
+    """Lee el vocabulario de `tipos.ts`. Sirve para que la prueba detecte si se desincronizan."""
+    src = TIPOS_TS.read_text(encoding="utf-8")
+    def lista(nombre: str) -> list[str]:
+        bloque = re.search(rf"export const {nombre} = \[(.*?)\] as const;", src, re.S)
+        return re.findall(r'"([^"]+)"', bloque.group(1)) if bloque else []
+    anims = re.findall(r'^\s*\|\s*"([a-z]+)"', src[src.index("export type Anim ="):src.index("/** Un bloque del guion")], re.M)
+    vistas = re.findall(r'\{ k: "([a-z]+)"', src)
+    piezas = re.findall(r'"([a-zA-Z]+)"', src[src.index("export type PiezaId ="):src.index("export type MensajeChat")])
+    return {"vistas": sorted(set(vistas)), "anims": sorted(set(anims)),
+            "piezas": sorted(set(piezas)), "visuales": lista("VISUALES")}

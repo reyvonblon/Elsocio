@@ -38,7 +38,9 @@ if str(PROJECT_ROOT / "scripts") not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT / "scripts"))
 
 import autopilot_dispatcher  # noqa: E402
-import content_manager  # noqa: E402
+import content_manager
+import reel_plan
+import reel_visual  # noqa: E402
 import database  # noqa: E402
 import sales_agent  # noqa: E402
 
@@ -117,46 +119,28 @@ _PROPIEDADES_PIEZA = {
         "type": "string",
         "enum": list(content_manager.FORMATOS_EN_ROTACION),
         "description": (
-            "SOLO para 'video'. Hoy hay un único formato: 'objetos'. Cada frase del guion muestra UN "
-            "objeto en pantalla sobre fondo negro (la conversación con las notas de voz, la bandeja sin "
-            "responder, la foto borrosa, la ficha técnica, la agenda, el plano, la cuadrícula del lote, la "
-            "lista de precios tachados, la ventana de una aplicación o la regla mal marcada), y el objeto "
-            "lo elige el código a partir de las palabras de la frase. ESCRIBE FRASES CON OBJETOS QUE SE "
-            "PUEDAN MOSTRAR: 'tres notas de voz', 'la foto borrosa', 'la lista de precios', 'la agenda "
-            "vacía'. Una frase abstracta deja la pantalla sin nada que enseñar."
+            "SOLO para 'video'. Hoy hay un único motor: 'socio'. No elige el look: el look lo "
+            "decide el PLAN que viene en el contexto de esta pieza, y tú escribes el guion y el "
+            "storyboard para ese plan."
         ),
     },
     "planos": {
         "type": "array",
         "description": (
-            "SOLO para 'video'. El storyboard: UN plano por frase, en orden (gancho, cada bloque, cierre). "
-            "Cada plano dice qué muestra la cámara mientras la voz dice esa frase, y debe mostrar "
-            "literalmente el sustantivo de la frase (si la voz dice 'pared', foco 'pared'). "
-            "Para 'post' e 'historia': lista vacía []."
+            "SOLO para 'video'. EL STORYBOARD, y es obligatorio: UN plano por frase, en el mismo "
+            "orden (gancho, cada bloque, y el cierre). Cada plano dice QUÉ SE VE y CÓMO SE MUEVE "
+            "mientras la voz dice esa frase exacta. Si una frase no tiene nada que enseñar, "
+            "REESCRIBE LA FRASE: no hay escenas vacías ni relleno. "
+            "Para 'post', 'historia' y 'carrusel': lista vacía []."
         ),
-        "items": {
-            "type": "object",
-            "properties": {
-                "toma": {"type": "string", "enum": list(content_manager.TOMAS),
-                         "description": "ciudad (los dos locales de lejos) · pareja (los dos locales, más cerca) · calle (fachada de un local) · local (adentro, todo el cuarto) · detalle (zoom a un objeto)."},
-                "lado": {"type": "string", "enum": ["A", "B"],
-                         "description": "A = el negocio sin sistema (caos). B = el negocio con El Socio (orden)."},
-                "foco": {"type": "string", "enum": sorted(content_manager.TODOS_LOS_FOCOS),
-                         "description": "Objeto exacto que nombra la frase. taller: mesa, ficha, audios, maquinas, perchero, maniqui, lote, persona, pared · obra: pared, andamio, plano, sala, sofa, ventana, cables, persona · estudio: inventario, producto, luces, celular, camara, pantalla, ropa, persona · oficina: escritorio, pantalla, agenda, telefono, papeles, persona."},
-                "estado": {"type": "string", "enum": list(content_manager.ESTADOS_PLANO),
-                           "description": "caos (problema) u orden (resuelto). Por defecto A=caos, B=orden."},
-                "tooltip": {"type": "string",
-                            "description": "Etiqueta flotante sobre el foco, máx 26 caracteres, cero cifras (ej. 'A ciegas', 'Ficha exacta'). Opcional; úsala en 2 o 3 planos, no en todos."},
-                "objeto": {"type": "string", "enum": list(content_manager.OBJETOS_COLLAGE),
-                           "description": "Solo formato 'collage': el objeto-metáfora del paso. pecera = buscar clientes, iman = atraer, diana = cliente ideal, clasificadora = filtrar, tostadora = correos, embudo = seguimiento, agenda = reuniones, reloj = tiempo perdido, papeles = todo a mano, telefono = audios/whatsapp, etiqueta = presentar a El Socio, pantalla = sistema trabajando solo, ficha = ficha técnica, plano = remodelación/render, camara = fotos/catálogo, cajas = pedido/lote, maquina = producción."},
-                "tarjeta": {"type": "string", "enum": list(content_manager.TARJETAS),
-                            "description": "Tarjeta de interfaz flotante: correo, agenda, ficha, catalogo, render (antes/después), chat (audios sueltos), ninguna. Máx 2 por reel."},
-            },
-            # Con `strict`, la API exige `additionalProperties: false` en TODOS los objetos del
-            # esquema, también en los anidados. Faltaba aquí y el cerebro de contenido ni siquiera
-            # arrancaba: cada llamada volvía con HTTP 400 (se detectó en el primer día con clave real).
-            "additionalProperties": False,
-        },
+        "items": reel_visual.esquema_plano(),
+    },
+    "remate": {
+        "type": "string",
+        "description": (
+            "SOLO para 'video'. La línea que queda escrita en la tarjeta final, corta y de marca "
+            "(máx 60 caracteres). Nunca 'link en bio' ni 'comenta', ni cifras."
+        ),
     },
 }
 
@@ -372,23 +356,28 @@ def construir_system_prompt_contenido() -> str:
         "- LA EXCEPCIÓN: invitar a escribir por mensaje directo con su caso SÍ se permite y se espera en Historias y Carruseles. Eso no es pedir interacción, es el paso de venta. La diferencia: pedir un like infla un contador, invitar a que te cuenten su caso abre una conversación que se puede cerrar.\n"
         "- CIERRE de Reel: venta, no despedida. Lo arma el código: 'No seas el Taller A. Sé el Taller B. "
         "Con El Socio, te lo solucionamos.' Por eso el lado A y el lado B tienen que quedar clarísimos en los bloques.\n"
-        "- FORMATO de Reel (`formato`): 'mundo' para contar un lugar, 'collage' para explicar un proceso paso a "
-        "paso con objetos-metáfora, 'duelo' para un contraste frase a frase. Elige el que mejor cuente ESA idea; "
-        "el código rota para que nunca salgan dos iguales seguidos. En 'collage' cada plano lleva su `objeto`.\n"
-        "- En Reels, escribe también `planos` (el storyboard): un plano por frase. Piensa como director, "
-        "no como redactor: por cada frase pregúntate QUÉ SE VE mientras la voz la dice. La imagen debe "
-        "mostrar el sustantivo exacto de la frase (voz 'taller' → se ve el taller; voz 'pared' → la cámara "
-        "en la pared). Gancho en toma 'ciudad' o 'pareja' si plantea dos negocios; lado A = caos con "
-        "objetos concretos del problema; lado B = el mismo lugar resuelto; cierre en 'pareja'. Nunca dos "
-        "planos seguidos con la misma toma y el mismo foco. Escribe frases con objetos visibles "
-        "(audios, ficha, pared, cajas, bandeja, agenda), no abstracciones ('optimizar', 'procesos').\n"
-        "- VOZ HABLADA (ADN Raymond — skill `humanizacion-el-socio`): escribe cada bloque para el oído, "
-        "no para leer en diapositivas. Tuteo natural colombiano sin caricatura, verbos cotidianos "
-        "('cuadrar', 'toca repetir', 'mandar', 'quitarse de encima'), enumeraciones corridas en una "
-        "sola respiración (evita cortar una misma acción en micro-frases sueltas con punto seguido) y "
-        "pivote limpio al pasar de A a B ('En el segundo, ...', 'Pero con nosotros, ...', 'En cambio, ...'). "
-        "Usa máximo 1 expresión real por Reel ('la verdad', 'básicamente', 'sí, obvio' o una pregunta "
-        "retórica corta), cero palabrería de IA o folleto, y remata seco sin tono de comercial."
+        "- EL PLAN MANDA. Cada Reel viene con un PLAN de seis ejes en el contexto (estructura, "
+        "narrador, gancho, visual dominante, ritmo y cierre). Lo elige el código, no tú, y existe "
+        "para que dos reels no sean el mismo video con otro nicho. Escribe el guion PARA ese plan: "
+        "si dice narrador en primera persona, habla en 'yo'; si dice ritmo rápido, frases más "
+        "cortas y menos bloques; si dice cierre con pregunta flotando, el cierre es una pregunta.\n"
+        "- STORYBOARD obligatorio (`planos`): UN plano por frase, en orden (gancho, cada bloque, "
+        "cierre). Cada plano dice QUÉ SE VE (`ve`) y CÓMO SE MUEVE (`anim`) mientras suena esa "
+        "frase. Lo que se ve tiene que ser literalmente lo que la frase nombra: si la voz dice "
+        "'tres notas de voz', `ve` es un chat con tres audios; si dice un número, `ve` es 'dato' "
+        "con ese número. **Si una frase no tiene nada que enseñar, reescribe la frase.** Una "
+        "escena de relleno tumba la pieza entera.\n"
+        "- El `visual` del plan manda sobre `ve`: al menos la MITAD de los planos tiene que ser de "
+        "su familia (tipografia -> palabra/sello · datos -> dato/barras · interfaz -> chat/bandeja/"
+        "agenda · partido -> partido · objeto -> pieza/lista · zoom -> pieza/palabra).\n"
+        "- `marca` es el trozo EXACTO y seguido de la frase que va resaltado en el subtítulo. "
+        "Cópialo literal de la frase o no se resalta nada. Nunca marques 'de', 'por', 'la'.\n"
+        "- `anim` es un verbo con intención, no un adorno: 'cuenta' solo sobre un número, 'tacha' "
+        "sobre algo que se desmiente, 'apila' sobre algo que se acumula, 'parte' sobre una "
+        "comparación. Repetir la misma animación en todos los planos deja el reel plano.\n"
+        "- `remate`: la línea corta que queda en la tarjeta final. Sin 'link en bio'.\n"
+        "- El último elemento de `bloques` ES EL CIERRE HABLADO del reel, escrito con el tipo de "
+        "cierre que pide el plan. No lo pongas también en `cierre`."
     )
     return "\n\n".join(partes)
 
@@ -423,7 +412,8 @@ def elegir_formato_sugerido(conf: dict[str, object] | None = None) -> str:
     return "video"
 
 
-def construir_contexto_creativo(*, tipo_forzado: str = "", formatos_lote: list[str] | None = None) -> str:
+def construir_contexto_creativo(*, tipo_forzado: str = "", formatos_lote: list[str] | None = None,
+                               planes: list[dict] | None = None) -> str:
     nichos_txt = sales_agent.cargar_todos_los_nichos_sin_precios() or "(usa enfoque universal para dueños de negocio)"
     resultados_txt = _leer_resultados_limpios()
     senales = database.list_recent_market_signals(limit=10) if database.DB_PATH.exists() else {"landing": [], "respuestas": []}
@@ -474,6 +464,23 @@ def construir_contexto_creativo(*, tipo_forzado: str = "", formatos_lote: list[s
             f"PROHIBIDO repetir `escena` entre piezas de hoy (cualquier tipo): ya se usaron "
             f"{', '.join(sorted(escenas_usadas_hoy))}. Usa solo de las que quedan libres: "
             + ", ".join(escenas_libres)
+        )
+
+    if planes:
+        # El plan no se negocia: lo elige `reel_plan.py` contra `reels_log.md` para que dos
+        # reels no acaben siendo el mismo video con otro nicho. Aquí solo se le dice al
+        # cerebro con cuál tiene que escribir.
+        filas = [
+            f"  REEL {i + 1}: estructura={pl['estructura']} · narrador={pl['narrador']} · "
+            f"gancho={pl['gancho']} · visual={pl['visual']} · ritmo={pl['ritmo']} · "
+            f"cierre={pl['cierre']} · formato={pl['formato']} · público={pl['publico']}"
+            for i, pl in enumerate(planes)
+        ]
+        partes.append(
+            "PLAN OBLIGATORIO de cada REEL de hoy (lo eligió el código, no se cambia; escribe el "
+            "guion y el storyboard PARA este plan):\n" + "\n".join(filas)
+            + "\n\nRitmo: rapido = 15-20 s hablados (5 a 6 bloques, frases cortas) · medio = 25-30 s "
+              "(6 a 7 bloques) · pausado = 35-45 s (7 a 8 bloques, frases más largas)."
         )
 
     if formatos_lote:
@@ -598,6 +605,7 @@ class CerebroContenido:
             etiquetas=propuesta_valida["etiquetas"],
             planos=propuesta_valida.get("planos") or None,
             formato=propuesta_valida.get("formato") or "",
+            socio=propuesta_valida.get("socio") or None,
         )
         content_id = int(enc["id"])
         if aprobar:
@@ -644,7 +652,10 @@ class CerebroContenido:
             else elegir_formato_sugerido(self.conf)
         )
         system_prompt = construir_system_prompt_contenido()
-        contexto = construir_contexto_creativo(tipo_forzado=formato_elegido)
+        # Un plan por reel, elegido por el código contra `reels_log.md`. Si la pieza de hoy no
+        # es un reel no se gasta ninguno: el log solo cuenta reels.
+        planes = reel_plan.proponer_varios(1) if formato_elegido == "video" else []
+        contexto = construir_contexto_creativo(tipo_forzado=formato_elegido, planes=planes)
 
         if self.simulado:
             return {
@@ -705,6 +716,7 @@ class CerebroContenido:
             ok_pieza, detalle_o_limpia = self._validar_propuesta(
                 datos, ganchos_previos, nichos_video_bloqueados=nichos_video_bloqueados,
                 escenas_usadas_hoy=escenas_usadas_hoy,
+                plan_reel=planes[0] if planes else None,
             )
             if ok_pieza and isinstance(detalle_o_limpia, dict):
                 propuesta_valida = detalle_o_limpia
@@ -808,7 +820,9 @@ class CerebroContenido:
             return unica
 
         system_prompt = construir_system_prompt_contenido()
-        contexto = construir_contexto_creativo(formatos_lote=faltantes)
+        # Los reels del día se encadenan entre sí: sin esto los dos saldrían con el mismo plan.
+        planes = reel_plan.proponer_varios(sum(1 for t in faltantes if t == "video"))
+        contexto = construir_contexto_creativo(formatos_lote=faltantes, planes=planes)
         api_key = (self.cfg.get("ANTHROPIC_API_KEY") or "").strip()
         mensajes: list[dict] = [{"role": "user", "content": contexto}]
         ganchos_previos = {g.lower().strip() for g in database.list_recent_hooks(limit=60)}
@@ -865,9 +879,12 @@ class CerebroContenido:
             for idx_p, item in enumerate(crudas):
                 if len(aceptadas) >= len(faltantes):
                     break
+                # A cada reel aceptado le toca el siguiente plan de la tanda, en orden.
+                usados = sum(1 for a in aceptadas if a.get("tipo") == "video")
                 ok_p, det = self._validar_propuesta(
                     item or {}, ganchos_previos, nichos_video_bloqueados=nichos_video_bloqueados,
                     escenas_usadas_hoy=escenas_usadas_hoy,
+                    plan_reel=planes[usados] if usados < len(planes) else None,
                 )
                 if not ok_p or not isinstance(det, dict):
                     errores_lote.append(f"pieza {idx_p + 1}: {det}")
@@ -937,6 +954,7 @@ class CerebroContenido:
         self, datos: dict, ganchos_previos: set[str], *,
         nichos_video_bloqueados: set[str] | None = None,
         escenas_usadas_hoy: set[str] | None = None,
+        plan_reel: dict | None = None,
     ) -> tuple[bool, dict | str]:
         tipo = str(datos.get("tipo") or "video").strip().lower()
         if tipo not in database.CONTENT_TIPOS:
@@ -984,15 +1002,40 @@ class CerebroContenido:
             return False, (f"escena visual repetida: '{escena}' ya se usó hoy en otra pieza "
                             f"(quedan libres: {', '.join(e for e in content_manager.ESCENAS if e not in usadas_hoy)})")
 
-        planos = content_manager.normalizar_planos(datos.get("planos") or []) if tipo == "video" else []
+        # Lo que sugiera el modelo pasa SIEMPRE por la rotación: pedir un formato fuera de
+        # ella es una decisión humana (`generar --formato`), no del cerebro.
+        formato_pieza = (content_manager.elegir_formato(str(datos.get("formato") or ""))
+                         if tipo == "video" else "")
+        planos = content_manager.normalizar_planos(datos.get("planos") or [], formato_pieza) if tipo == "video" else []
+        socio: dict = {}
+        textos_pantalla: list[str] = []
+        if formato_pieza == "socio":
+            # El storyboard se arma AQUÍ, no en el render: si el cerebro devolvió una escena
+            # vacía o se saltó el plan, la pieza se rechaza antes de gastar voz y 30 min de
+            # render. Es la diferencia entre "no se pudo" y "salió un video mentiroso".
+            plan = dict(plan_reel or reel_plan.proponer())
+            frases = [gancho, *bloques]
+            try:
+                armado = reel_visual.construir_visuales(frases, planos, plan)
+            except reel_visual.VisualInvalido as exc:
+                return False, f"storyboard: {exc}"
+            textos_pantalla = reel_visual.textos_en_pantalla(armado["visuales"])
+            remate = " ".join(str(datos.get("remate") or content_manager.LINEA_MARCA).split())[:60]
+            socio = {"plan": plan, "remate": remate}
+            textos_pantalla.append(remate)
 
         if tipo == "carrusel":
             # La última línea del guion es la lámina de cierre (ver `content_manager.laminas_carrusel`).
             guion = "\n".join([*bloques, cierre])
+        elif formato_pieza == "socio":
+            # En `socio` el cierre hablado es el último bloque, escrito con el tipo de cierre
+            # que pedía el plan. El guion los lleva todos para que el storyboard cuadre uno a uno.
+            guion = "\n".join(bloques)
         else:
             guion = "\n".join(bloques) if tipo in ("video", "historia") else ""
         motivos = sales_agent.revisar_guarda_precios(
-            gancho, guion, cierre, caption, *etiquetas, *content_manager.tooltips_de(planos))
+            gancho, guion, cierre, caption, *etiquetas,
+            *(textos_pantalla if socio else content_manager.tooltips_de(planos)))
         if motivos:
             return False, "; ".join(motivos[:5])
 
@@ -1007,7 +1050,8 @@ class CerebroContenido:
             "escena": escena,
             "etiquetas": etiquetas,
             "planos": planos,
-            "formato": str(datos.get("formato") or "").strip().lower() if tipo == "video" else "",
+            "formato": formato_pieza,
+            "socio": socio,
         }
 
 

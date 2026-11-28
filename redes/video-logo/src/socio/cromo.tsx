@@ -85,8 +85,9 @@ const FondoRejilla: React.FC<{ acento: string }> = ({ acento }) => (
 const FondoPartido: React.FC<{ acento: string }> = ({ acento }) => (
   <>
     <div style={{ position: "absolute", inset: 0, background: "linear-gradient(90deg, #0a0a10 0%, #07070c 50%, #0a0a10 100%)" }} />
-    <div style={{ position: "absolute", left: "50%", top: 180, bottom: 300, width: 2, backgroundColor: PALETA.linea }} />
-    <div style={{ position: "absolute", left: "50%", top: "48%", width: 14, height: 14, borderRadius: 7, backgroundColor: acento, translate: "-50% 0" }} />
+    {/* Nada de línea vertical propia: las dos columnas de la vista ya parten el cuadro, y la
+        línea del fondo no cuadraba con el hueco entre ellas. Solo el degradado lateral. */}
+    <div style={{ position: "absolute", inset: 0, boxShadow: "inset 0 0 300px 110px rgba(0,0,0,0.85)" }} />
   </>
 );
 
@@ -99,7 +100,7 @@ export const cromoDe = (plan: Plan, acento: string): Cromo => {
     case "datos":
       return { subtitulo: "arriba", tamSubtitulo: 44, centroY: 940, fondo: <FondoPautado acento={acento} />, rotulo: ROTULO.datos };
     case "partido":
-      return { subtitulo: "arriba", tamSubtitulo: 46, centroY: 1020, fondo: <FondoPartido acento={acento} />, rotulo: ROTULO.partido };
+      return { subtitulo: "arriba", tamSubtitulo: 46, centroY: 1000, fondo: <FondoPartido acento={acento} />, rotulo: ROTULO.partido };
     case "zoom":
       return { subtitulo: "abajo", tamSubtitulo: 48, centroY: 900, fondo: <FondoPantalla acento={acento} />, rotulo: ROTULO.zoom };
     default:

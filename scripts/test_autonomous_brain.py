@@ -25,7 +25,8 @@ if str(PROJECT_ROOT / "scripts") not in sys.path:
 
 import autopilot_dispatcher  # noqa: E402
 import content_brain  # noqa: E402
-import content_manager  # noqa: E402
+import content_manager
+import reel_plan  # noqa: E402
 import database  # noqa: E402
 import ig_publisher  # noqa: E402
 import instalar_piloto  # noqa: E402
@@ -72,6 +73,22 @@ class BaseAutonoma(unittest.TestCase):
         self.p_res2.start()
         self.mock_render = self.p_run_cm.start()
         database.init_db()
+
+        # `reels_log.md` es un archivo REAL del proyecto, igual que la BD: si una prueba lo
+        # escribe, bloquea combinaciones de verdad y el render siguiente se cae con
+        # "ya salió 2 veces en los últimos 12". Pasó el 2026-11-28 y tumbó dos muestras.
+        self.reels_log = Path(self.tmp.name) / "reels_log.md"
+        self.parche_log = mock.patch.object(reel_plan, "LOG", self.reels_log)
+        self.parche_log.start()
+        self.addCleanup(self.parche_log.stop)
+
+        # El plan de seis ejes es aleatorio por diseño (dentro de lo que permite el registro),
+        # que es lo que queremos en producción y lo que haría inestables estas pruebas.
+        self.parche_plan = mock.patch.object(
+            reel_plan, "proponer_varios",
+            side_effect=lambda n, semilla=None: [dict(PLAN_PRUEBA) for _ in range(n)])
+        self.parche_plan.start()
+        self.addCleanup(self.parche_plan.stop)
 
         self.addCleanup(self._verificar_reales_intactos, huella(DB_REAL), huella(RESULTADOS_REAL))
         self.addCleanup(self.p_run_cm.stop)
@@ -327,6 +344,22 @@ class TestVozHumanaSincronizada(unittest.TestCase):
 
 # ----------------------------------------- 3. Cerebro Autónomo de Contenido
 
+# El plan de seis ejes lo elige `reel_plan` al azar dentro de lo que permite el registro, que
+# es justo lo que queremos en producción y justo lo que no queremos en una prueba. Aquí se fija
+# uno con visual `objeto` (familia pieza/lista) y los storyboards de los fixtures lo respetan.
+PLAN_PRUEBA = {
+    "formato": "caso", "publico": "local", "estructura": "problema-solucion",
+    "narrador": "tercera", "gancho": "confesion", "visual": "objeto",
+    "ritmo": "medio", "cierre": "resumen",
+}
+
+
+def _planos_pieza(*piezas: str) -> list[dict]:
+    """Un storyboard válido del motor `socio`: una pieza dibujada por frase."""
+    return [{"ve": "pieza", "pieza": pz, "anim": an, "etiqueta": "EN PANTALLA"}
+            for pz, an in zip(piezas, ("entra", "cae", "barre", "empuja", "golpe", "late", "apila", "entra"))]
+
+
 class TestCerebroContenido(BaseAutonoma):
     CFG = {
         "ANTHROPIC_API_KEY": "clave-falsa",
@@ -345,6 +378,8 @@ class TestCerebroContenido(BaseAutonoma):
             "caption": "Mandar a confeccionar sin ficha clara sale caro en tela y tiempo.\nCuéntanos qué vas a producir en el link de la bio.",
             "escena": "contraste",
             "etiquetas": ["SIN FICHA", "RESUELTO"],
+            "planos": _planos_pieza("regla", "lista", "ficha", "boton"),
+            "remate": "El taller deja de adivinar.",
         }
         base.update(campos)
         return {
@@ -387,14 +422,16 @@ class TestCerebroContenido(BaseAutonoma):
         self.assertEqual(pieza["estado"], "generado")
 
     def test_storyboard_del_modelo_llega_a_la_cola_y_tooltip_con_cifra_se_autocorrige(self) -> None:
-        planos_sucios = [{}, {"foco": "audios", "tooltip": "Desde 50.000"}, {}, {}, {}]
-        planos_ok = [
-            {"toma": "pareja", "lado": "A"},
-            {"toma": "detalle", "lado": "A", "foco": "audios", "tooltip": "A ciegas"},
-            {"toma": "detalle", "lado": "B", "foco": "ficha", "tarjeta": "ficha"},
-            {"toma": "local", "lado": "B", "foco": "maquinas"},
-            {"toma": "pareja"},
+        # Sucio por dos motivos a la vez: una etiqueta con una cifra (la guarda de precios
+        # revisa también lo que se LEE en pantalla, no solo la voz) y un plano sin `ve`,
+        # que es una escena vacía y tumba la pieza entera.
+        planos_sucios = [
+            {"ve": "pieza", "pieza": "regla", "anim": "entra", "etiqueta": "Desde 50.000"},
+            {"ve": "pieza", "pieza": "lista", "anim": "cae"},
+            {},
+            {"ve": "pieza", "pieza": "boton", "anim": "late"},
         ]
+        planos_ok = _planos_pieza("regla", "lista", "ficha", "boton")
         sucia = self._respuesta_pieza(planos=planos_sucios)
         limpia = self._respuesta_pieza(planos=planos_ok)
         with mock.patch.object(sales_agent, "llamar_api", side_effect=[sucia, limpia]) as api:
@@ -727,6 +764,8 @@ class TestMixDiarioStoriesYReservaVentas(BaseAutonoma):
                 "caption": "Ver tu espacio resuelto antes de construir evita errores caros.",
                 "escena": "espacio3d",
                 "etiquetas": ["IMPROVISADO", "VISTA REAL", "APROBADO"],
+                "planos": _planos_pieza("plano", "cuarto", "cuartoOk", "ventana", "plano", "grid", "boton"),
+                "remate": "Ver el espacio antes de construirlo.",
             },
             {
                 "tipo": "historia",
@@ -764,6 +803,8 @@ class TestMixDiarioStoriesYReservaVentas(BaseAutonoma):
                 "caption": "Producción textil clara desde el inicio.",
                 "escena": "agenda",
                 "etiquetas": ["POR AUDIO", "PLANO CLARO", "EXACTO"],
+                "planos": _planos_pieza("regla", "gridMal", "ficha", "lista", "ficha", "grid", "boton"),
+                "remate": "El taller produce lo que imaginaste.",
             },
             {
                 "tipo": "carrusel",

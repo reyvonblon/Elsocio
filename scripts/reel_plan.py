@@ -93,8 +93,8 @@ Reglas que se comprueban antes de crear un reel:
 2. Si la combinación coincide en **6 o más campos** con alguno de los últimos 10 reels, se
    descarta y se elige otra.
 
-| # | Fecha | Formato | Público | Estructura | Narrador | Gancho | Visual | Ritmo | Cierre | Nicho | Gancho usado |
-|---|-------|---------|---------|------------|----------|--------|--------|-------|--------|-------|--------------|
+| # | Fecha | Formato | Público | Estructura | Narrador | Gancho | Visual | Ritmo | Cierre | Nicho | Pieza | Gancho usado |
+|---|-------|---------|---------|------------|----------|--------|--------|-------|--------|-------|-------|--------------|
 """
 
 
@@ -110,25 +110,27 @@ def leer_log() -> list[dict]:
         if not linea.startswith("|") or linea.startswith("|---") or "Formato" in linea:
             continue
         celdas = [c.strip() for c in linea.strip("|").split("|")]
-        if len(celdas) < 12:
+        if len(celdas) < 13:
             continue
         filas.append({
             "n": celdas[0], "fecha": celdas[1], "formato": celdas[2], "publico": celdas[3],
             "estructura": celdas[4], "narrador": celdas[5], "gancho": celdas[6],
             "visual": celdas[7], "ritmo": celdas[8], "cierre": celdas[9],
-            "nicho": celdas[10], "texto_gancho": celdas[11],
+            "nicho": celdas[10], "pieza": celdas[11], "texto_gancho": celdas[12],
         })
     return list(reversed(filas))
 
 
-def escribir_entrada(plan: dict, nicho: str, texto_gancho: str) -> int:
+def escribir_entrada(plan: dict, nicho: str, texto_gancho: str, content_id: int | None = None) -> int:
     """Anota el reel al final del log y devuelve su número."""
     previas = leer_log()
     numero = len(previas) + 1
     if not LOG.exists():
         LOG.write_text(CABECERA, encoding="utf-8")
-    fila = "| {n} | {f} | {formato} | {publico} | {estructura} | {narrador} | {gancho} | {visual} | {ritmo} | {cierre} | {nicho} | {g} |\n".format(
+    fila = ("| {n} | {f} | {formato} | {publico} | {estructura} | {narrador} | {gancho} | "
+            "{visual} | {ritmo} | {cierre} | {nicho} | {pieza} | {g} |\n").format(
         n=numero, f=date.today().isoformat(), nicho=nicho or "—",
+        pieza=content_id if content_id else "—",
         g=" ".join((texto_gancho or "").split())[:70], **{c: plan[c] for c in CAMPOS})
     with LOG.open("a", encoding="utf-8") as fh:
         fh.write(fila)
@@ -188,7 +190,7 @@ def validar(plan: dict, previas: list[dict], *, con_cuota: bool = True) -> list[
     return motivos
 
 
-def proponer(semilla: int | None = None) -> dict:
+def proponer(semilla: int | None = None, fijar: dict | None = None) -> dict:
     """Un plan que pasa las tres reglas contra el log actual.
 
     Primero se tiran dados unas cuantas miles de veces, que con 162.000 combinaciones acierta
@@ -198,7 +200,15 @@ def proponer(semilla: int | None = None) -> dict:
     """
     previas = leer_log()
     rng = random.Random(semilla)
-    opciones = [FORMATOS, PUBLICOS, *(VALORES[e] for e in EJES)]
+    # `fijar` sirve para pedir un eje concreto: probar un cromo que nunca se ha renderizado,
+    # o usar el que enseñó una referencia nueva. El resto del plan se busca alrededor, con
+    # las mismas reglas: fijar un eje no es saltarse la cuota.
+    fijar = {k: v for k, v in (fijar or {}).items() if k in CAMPOS}
+    opciones = [
+        (fijar[c],) if c in fijar
+        else (FORMATOS if c == "formato" else PUBLICOS if c == "publico" else VALORES[c])
+        for c in CAMPOS
+    ]
 
     # Dos pasadas: primero con la cuota, y si el espacio se cerró, sin ella. El piloto
     # automático no se puede quedar sin reel por una regla de estilo; lo que sí se queda es
@@ -217,6 +227,29 @@ def proponer(semilla: int | None = None) -> dict:
     raise RuntimeError(
         "no queda ninguna combinación libre ni relajando la cuota: toca ampliar los ejes "
         "(más visuales en src/socio/cromo.tsx, o más vistas en src/socio/vistas.tsx)")
+
+
+def proponer_varios(n: int, semilla: int | None = None) -> list[dict]:
+    """`n` planes para una misma tanda, encadenados entre sí.
+
+    Hace falta porque el log solo se escribe cuando un reel se RENDERIZA, y un plan diario
+    propone dos reels antes de renderizar ninguno: sin encadenar, los dos saldrían con el
+    mismo plan y el día entero tendría dos veces el mismo video.
+    """
+    original = leer_log
+    previas = original()
+    globals()["leer_log"] = lambda: previas
+    try:
+        salida = []
+        for i in range(max(0, n)):
+            plan = proponer(None if semilla is None else semilla + i)
+            plan.pop("_relajado", None)
+            salida.append(plan)
+            previas = [{**plan, "n": "?", "texto_gancho": ""}, *previas]
+            globals()["leer_log"] = lambda: previas
+        return salida
+    finally:
+        globals()["leer_log"] = original
 
 
 # ------------------------------------------------------------------ el gancho, en palabras
@@ -330,12 +363,15 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Planificador y registro de reels de El Socio.")
     ap.add_argument("--proponer", action="store_true", help="Propone un plan válido contra el log.")
     ap.add_argument("--semilla", type=int, default=None)
+    ap.add_argument("--fijar", nargs="*", default=[], metavar="campo=valor",
+                    help="Fuerza un eje (p. ej. --fijar visual=partido). El resto se busca alrededor.")
     ap.add_argument("--revisar", nargs="*", help="Claves de guiones de guiones.json a validar.")
     ap.add_argument("--registrar", help="Clave del guion a anotar en reels_log.md.")
     args = ap.parse_args(argv)
 
     if args.proponer:
-        plan = proponer(args.semilla)
+        fijar = dict(f.split("=", 1) for f in args.fijar if "=" in f)
+        plan = proponer(args.semilla, fijar)
         print(json.dumps(plan, ensure_ascii=False, indent=2))
         return 0
 

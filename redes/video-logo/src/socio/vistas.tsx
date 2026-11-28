@@ -25,8 +25,13 @@ export const TEXTO_CLARO = PALETA.texto;
 export const PalabraGigante: React.FC<{
   texto: string; sub?: string; tachado?: string; acento: string; trazo: number;
 }> = ({ texto, sub, tachado, acento, trazo }) => {
+  // El tamaño lo manda la palabra más larga, no el largo total: "ya compraron" son 12
+  // caracteres y entraba en la regla de 170 px, pero "COMPRARON" sola mide 950 px y se salía
+  // del cuadro por los dos lados. 0,64 es el ancho medido de este tipo en mayúsculas.
+  const masLarga = Math.max(...texto.split(/\s+/).map((p) => p.length), 1);
+  const tam = Math.max(74, Math.min(texto.length > 18 ? 128 : 170, Math.floor(880 / (masLarga * 0.64))));
   const tipo: React.CSSProperties = {
-    fontSize: texto.length > 18 ? 128 : 170,
+    fontSize: tam,
     fontWeight: 900,
     lineHeight: 0.96,
     letterSpacing: "-0.045em",
@@ -229,31 +234,54 @@ export const AgendaViva: React.FC<{ ocupados: number[]; nuevos?: number[]; acent
 export const Partido: React.FC<{
   a: { titulo: string; pie?: string }; b: { titulo: string; pie?: string }; gana?: "a" | "b"; acento: string; revelado: number;
 }> = ({ a, b, gana, acento, revelado }) => {
-  const lado = (l: { titulo: string; pie?: string }, esGanador: boolean, signo: number) => (
+  /*
+    Pantalla partida de verdad: dos columnas altas que ocupan el cuadro. La primera versión
+    dibujaba dos cajas del alto de su texto y quedaban flotando en medio de un lienzo negro —
+    se leía como dos tarjetas de visita, no como un A contra B.
+  */
+  const lado = (l: { titulo: string; pie?: string }, esGanador: boolean, letra: string, signo: number) => (
     <div
       style={{
         flex: 1,
-        padding: "46px 34px",
-        backgroundColor: esGanador ? "#14160f" : "#131318",
+        minHeight: 860,
+        padding: "40px 34px",
+        backgroundColor: esGanador ? "#12150e" : "#101014",
         border: `3px solid ${esGanador ? acento : PALETA.linea}`,
-        borderRadius: 20,
+        borderRadius: 18,
         display: "flex",
         flexDirection: "column",
-        gap: 20,
-        translate: `${signo * (1 - revelado) * 60}px 0px`,
+        gap: 22,
+        translate: `${signo * (1 - revelado) * 72}px 0px`,
+        boxShadow: esGanador ? `0 0 0 1px ${acento}33, 0 30px 70px rgba(0,0,0,0.6)` : "none",
       }}
     >
-      <div style={{ fontFamily: FUENTE_UI, fontSize: 30, letterSpacing: "0.14em", color: esGanador ? acento : PALETA.textoApagado }}>
-        {signo < 0 ? "A" : "B"}
+      <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
+        <div
+          style={{
+            width: 46, height: 46, borderRadius: 6,
+            backgroundColor: esGanador ? acento : PALETA.linea,
+            color: esGanador ? "#14110a" : PALETA.textoApagado,
+            fontFamily: FUENTE_UI, fontSize: 28, fontWeight: 900,
+            display: "flex", alignItems: "center", justifyContent: "center",
+          }}
+        >
+          {letra}
+        </div>
+        <div style={{ flex: 1, height: 2, backgroundColor: esGanador ? acento : PALETA.linea }} />
       </div>
-      <div style={{ fontSize: 56, fontWeight: 900, lineHeight: 1.05, color: TEXTO_CLARO, letterSpacing: "-0.02em" }}>{l.titulo}</div>
-      {l.pie && <div style={{ fontSize: 34, lineHeight: 1.25, color: PALETA.textoApagado }}>{l.pie}</div>}
+      <div style={{ fontSize: 60, fontWeight: 900, lineHeight: 1.04, color: TEXTO_CLARO, letterSpacing: "-0.025em" }}>
+        {l.titulo}
+      </div>
+      <div style={{ flex: 1 }} />
+      {l.pie && (
+        <div style={{ fontSize: 36, lineHeight: 1.3, color: esGanador ? acento : PALETA.textoApagado }}>{l.pie}</div>
+      )}
     </div>
   );
   return (
-    <div style={{ width: 940, display: "flex", gap: 26, alignItems: "stretch" }}>
-      {lado(a, gana === "a", -1)}
-      {lado(b, gana === "b", 1)}
+    <div style={{ width: 960, display: "flex", gap: 22, alignItems: "stretch" }}>
+      {lado(a, gana === "a", "A", -1)}
+      {lado(b, gana === "b", "B", 1)}
     </div>
   );
 };
