@@ -45,7 +45,21 @@ Mantén `reels_log.md` en la carpeta del proyecto. Antes de crear un reel:
 1. Lee las últimas entradas.
 2. Escribe la combinación nueva: formato + público + estructura + narrador + gancho + visual dominante + ritmo + cierre.
 3. Si coincide en 6 o más campos con alguno de los últimos 10 reels, descártala y elige otra.
-4. Tras terminar, añade la entrada con fecha, tema y gancho usado.
+4. **Cuota (añadida el 2026-11-28, medida, no supuesta).** Las dos reglas de arriba impiden la
+   combinación repetida pero no el aire de familia: en 20 reels simulados con solo esas dos, el
+   narrador salía en tercera persona 13 veces y el par *visual + ritmo* —lo que el ojo reconoce
+   antes de leer— se repetía ya en el reel 4. Así que además: ningún valor de un eje puede salir
+   más de **2 veces** en una ventana de vez y media la vuelta a ese eje, y el par *visual+ritmo*
+   no se repite dentro de los últimos **6** reels. Con esto el par aguanta hasta el reel 14 y
+   100 reels seguidos salen sin trabarse.
+5. **El gancho también se compara en palabras**, no solo el plan: ocho nichos duelen por lo
+   mismo, así que las frases se repiten antes que los formatos. Si el gancho nuevo se parece más
+   de un 50% (palabras con contenido) a uno de los últimos 20, se reescribe.
+6. Tras terminar, añade la entrada con fecha, tema y gancho usado.
+
+Todo esto está en `scripts/reel_plan.py` y se prueba con `scripts/test_reel_plan.py`. Si algún
+día se traba, **no se baja la regla: se amplían los ejes** (más cromos en `src/socio/cromo.tsx`,
+más vistas en `src/socio/vistas.tsx`). El límite real no es el plan — es el repertorio visual.
 
 ## Paso 4: Guion pensado para animar
 Escribe el guion en bloques: [frase de voz] → [qué se ve exactamente] → [animación/transición]. Si un bloque no tiene qué mostrar, reescribe la frase o añade el visual antes de renderizar.

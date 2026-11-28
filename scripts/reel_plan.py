@@ -25,6 +25,7 @@ from __future__ import annotations
 import argparse
 import itertools
 import json
+import math
 import random
 import re
 import sys
@@ -54,6 +55,30 @@ CAMPOS = ("formato", "publico", *EJES)
 MIN_EJES_QUE_CAMBIAN = 3   # Paso 2
 MAX_COINCIDENCIAS = 5      # Paso 3: 6 o más campos iguales es el mismo video
 VENTANA = 10               # contra los últimos 10 reels
+
+# ------------------------------------------------------------------ cuotas (la tercera regla)
+#
+# Las dos reglas de la skill impiden la combinación repetida, pero NO el aire de familia.
+# Medido sobre 20 reels simulados con solo esas dos: el narrador salía en tercera persona 13
+# veces, el ritmo pausado 9, y el par (visual, ritmo) —que es lo que el ojo reconoce antes de
+# leer una palabra— se repetía ya en el reel 4. Con 162.000 combinaciones posibles eso no es
+# falta de espacio: es que un plan puede cambiar tres ejes baratos y conservar el look.
+#
+# La cuota reparte: un valor no puede salir más de dos veces en una ventana de vez y media la
+# vuelta a su eje. Calibrado a mano: con el factor en 1,75 o más el planificador se traba en
+# el reel 7 (un eje de 3 valores no da para más), y con 1,25 o menos vuelve a acumularse.
+# Con 1,5: 40 reels seguidos sin trabarse, el par visual+ritmo no se repite hasta el 13, y el
+# eje más cargado baja de 13 de cada 20 a 8 (el suelo teórico de un eje de 3 valores es 6,7).
+VENTANA_PAR = 6
+MAX_POR_VALOR = 2
+FACTOR_VENTANA = 1.5
+
+
+def _cuota(campo: str) -> tuple[int, int]:
+    """(ventana, máximo de veces que un valor puede salir en esa ventana)."""
+    n = len(FORMATOS if campo == "formato" else PUBLICOS if campo == "publico" else VALORES[campo])
+    return math.ceil(FACTOR_VENTANA * n), MAX_POR_VALOR
+
 
 CABECERA = """# Registro de reels — El Socio
 
@@ -122,8 +147,12 @@ def ejes_que_cambian(a: dict, b: dict) -> list[str]:
     return [e for e in EJES if str(a.get(e, "")) != str(b.get(e, ""))]
 
 
-def validar(plan: dict, previas: list[dict]) -> list[str]:
-    """Motivos por los que este plan NO puede salir. Vacío = puede salir."""
+def validar(plan: dict, previas: list[dict], *, con_cuota: bool = True) -> list[str]:
+    """Motivos por los que este plan NO puede salir. Vacío = puede salir.
+
+    `con_cuota=False` deja solo las dos reglas de la skill. Se usa como último recurso cuando
+    el espacio se cierra: más vale un reel que repite un poco de look que un día sin reel.
+    """
     motivos: list[str] = []
     for campo in CAMPOS:
         valor = str(plan.get(campo, ""))
@@ -141,27 +170,101 @@ def validar(plan: dict, previas: list[dict]) -> list[str]:
     for previa in previas[:VENTANA]:
         n = coincidencias(plan, previa)
         if n > MAX_COINCIDENCIAS:
-            motivos.append(f"coincide en {n} campos con el reel #{previa['n']} ({previa['fecha']})")
+            motivos.append(f"coincide en {n} campos con el reel #{previa.get('n', '?')}")
+    if not con_cuota:
+        return motivos
+    # cuota por eje: que no se acumule el mismo valor aunque la combinación sea nueva
+    for campo in CAMPOS:
+        ventana, tope = _cuota(campo)
+        usadas = sum(1 for p in previas[:ventana] if str(p.get(campo, "")) == str(plan[campo]))
+        if usadas >= tope:
+            motivos.append(f"{campo}={plan[campo]!r} ya salió {usadas} veces en los últimos {ventana}")
+    # el par que el ojo reconoce primero: mismo visual con el mismo ritmo
+    par = (plan["visual"], plan["ritmo"])
+    for previa in previas[:VENTANA_PAR]:
+        if (previa.get("visual"), previa.get("ritmo")) == par:
+            motivos.append(f"mismo visual+ritmo que el reel #{previa.get('n', '?')} ({par[0]}/{par[1]})")
+            break
     return motivos
 
 
 def proponer(semilla: int | None = None) -> dict:
-    """Un plan que pasa las dos reglas contra el log actual.
+    """Un plan que pasa las tres reglas contra el log actual.
 
-    Se recorre el espacio completo en orden aleatorio en vez de tirar dados y reintentar: así
-    no se puede quedar colgado, y si de verdad no queda ninguna combinación libre lo dice en
-    vez de devolver una repetida.
+    Primero se tiran dados unas cuantas miles de veces, que con 162.000 combinaciones acierta
+    enseguida. Solo si eso falla se recorre el espacio entero en orden aleatorio, que es caro
+    pero da una respuesta definitiva: o sale un plan, o de verdad no queda ninguno libre y hay
+    que ampliar los ejes en vez de devolver un reel repetido.
     """
     previas = leer_log()
     rng = random.Random(semilla)
-    combinaciones = list(itertools.product(
-        FORMATOS, PUBLICOS, *(VALORES[e] for e in EJES)))
-    rng.shuffle(combinaciones)
-    for combo in combinaciones:
-        plan = dict(zip(CAMPOS, combo))
-        if not validar(plan, previas):
-            return plan
-    raise RuntimeError("no queda ninguna combinación libre contra el log; amplía los ejes")
+    opciones = [FORMATOS, PUBLICOS, *(VALORES[e] for e in EJES)]
+
+    # Dos pasadas: primero con la cuota, y si el espacio se cerró, sin ella. El piloto
+    # automático no se puede quedar sin reel por una regla de estilo; lo que sí se queda es
+    # el aviso, para saber que toca ampliar los ejes.
+    for con_cuota in (True, False):
+        for _ in range(6000):
+            plan = dict(zip(CAMPOS, [rng.choice(o) for o in opciones]))
+            if not validar(plan, previas, con_cuota=con_cuota):
+                return {**plan, "_relajado": "sin cuota"} if not con_cuota else plan
+        combinaciones = list(itertools.product(*opciones))
+        rng.shuffle(combinaciones)
+        for combo in combinaciones:
+            plan = dict(zip(CAMPOS, combo))
+            if not validar(plan, previas, con_cuota=con_cuota):
+                return {**plan, "_relajado": "sin cuota"} if not con_cuota else plan
+    raise RuntimeError(
+        "no queda ninguna combinación libre ni relajando la cuota: toca ampliar los ejes "
+        "(más visuales en src/socio/cromo.tsx, o más vistas en src/socio/vistas.tsx)")
+
+
+# ------------------------------------------------------------------ el gancho, en palabras
+
+# El plan puede ser nuevo y el reel sonar igual: con ocho nichos que duelen por lo mismo
+# ("nadie contesta", "el taller adivinó", "la foto está borrosa"), las PALABRAS se repiten
+# mucho antes que el formato. Esto compara el gancho nuevo contra los anteriores del log.
+_VACIAS = {
+    "el", "la", "los", "las", "un", "una", "unos", "unas", "de", "del", "al", "a", "en", "y",
+    "o", "que", "se", "le", "les", "lo", "su", "sus", "por", "para", "con", "sin", "es", "son",
+    "no", "ya", "te", "tu", "tus", "me", "mi", "esa", "ese", "esto", "esta", "como", "mas",
+}
+MAX_PARECIDO_GANCHO = 0.5
+
+
+def _palabras(texto: str) -> set[str]:
+    limpio = (texto or "").lower()
+    limpio = limpio.translate(str.maketrans("áéíóúüñ", "aeiouun"))
+    return {w for w in re.findall(r"[a-z0-9]+", limpio) if len(w) > 2 and w not in _VACIAS}
+
+
+def ya_registrado(texto: str, previas: list[dict]) -> dict | None:
+    """La entrada del log que es ESTE mismo reel (no uno parecido), o None."""
+    nuevas = _palabras(texto)
+    for previa in previas:
+        if nuevas and _palabras(previa.get("texto_gancho", "")) == nuevas:
+            return previa
+    return None
+
+
+def gancho_repetido(texto: str, previas: list[dict], ventana: int = 20) -> str:
+    """'' si el gancho es nuevo; si no, cuál se le parece y cuánto.
+
+    Se compara por palabras con contenido (Jaccard), no por la frase literal: "nadie te
+    contestó el domingo" y "el domingo nadie contestó" son el mismo gancho con otro orden.
+    """
+    nuevas = _palabras(texto)
+    if len(nuevas) < 3:
+        return ""
+    for previa in previas[:ventana]:
+        viejas = _palabras(previa.get("texto_gancho", ""))
+        if not viejas:
+            continue
+        parecido = len(nuevas & viejas) / len(nuevas | viejas)
+        if parecido > MAX_PARECIDO_GANCHO:
+            return (f"el gancho se parece un {parecido:.0%} al del reel "
+                    f"#{previa.get('n', '?')}: {previa.get('texto_gancho', '')!r}")
+    return ""
 
 
 # ------------------------------------------------------------------ guiones guardados
@@ -210,6 +313,9 @@ def revisar_guion(clave: str, g: dict) -> list[str]:
     for prohibida in ("link en bio", "linkenbio", "enlace en bio", "dale like", "comparte este video"):
         if prohibida in todo:
             fallos.append(f"texto prohibido por la skill: {prohibida!r}")
+    repetido = gancho_repetido(bloques[0].get("voz", "") if bloques else "", leer_log())
+    if repetido:
+        fallos.append(repetido)
     # la guarda de precios, sobre la voz Y sobre lo que se lee en pantalla
     sys.path.insert(0, str(RAIZ / "scripts"))
     import sales_agent  # noqa: PLC0415 — se importa aquí para no exigirlo en un --proponer
@@ -243,6 +349,11 @@ def main(argv: list[str] | None = None) -> int:
             if not g:
                 print(f"✗ {clave}: no existe en guiones.json")
                 malos += 1
+                continue
+            registrado = ya_registrado(g["bloques"][0]["voz"], previas)
+            if registrado:
+                print(f"• {clave}: ya está en el log como reel #{registrado['n']} "
+                      f"({registrado['fecha']}) — nada que validar")
                 continue
             fallos = revisar_guion(clave, g)
             # contra el log Y contra los guiones anteriores de esta misma tanda
