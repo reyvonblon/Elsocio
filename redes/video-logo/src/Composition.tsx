@@ -2,6 +2,9 @@ import { Composition } from "remotion";
 import { PruebaSocio } from "./PruebaSocio";
 import { PruebaPixel } from "./PruebaPixel";
 import { ReelPixel, duracionCapitulo } from "./ReelPixel";
+import { ReelLateral, duracionLateral } from "./ReelLateral";
+import { ContactoLateral } from "./ContactoLateral";
+import { ReelObjetos, ContactoObjetos, duracionObjetos } from "./ReelObjetos";
 import { ReelEscenaReal } from "./ReelEscenaReal";
 import { HistoriaVertical, historiaVerticalSchema } from "./HistoriaVertical";
 import { CarruselLaminas, carruselLaminasSchema, duracionCarrusel } from "./CarruselLaminas";
@@ -123,6 +126,47 @@ export const MyComposition = () => {
         calculateMetadata={({ props }) => ({ durationInFrames: duracionCapitulo(props) })}
         width={1080}
         height={1920}
+        defaultProps={{ capitulo: "taller" }}
+      />
+      {/* EL FORMATO: pixel art de vista lateral por capas. Reemplaza al isométrico. */}
+      <Composition
+        id="ReelLateral"
+        component={ReelLateral}
+        durationInFrames={duracionLateral({ capitulo: "taller" })}
+        fps={30}
+        calculateMetadata={({ props }) => ({ durationInFrames: duracionLateral(props) })}
+        width={1080}
+        height={1920}
+        defaultProps={{ capitulo: "taller" }}
+      />
+      {/* FORMATO "objeto en pantalla" (@algoncyx.labs). Sin personajes. */}
+      <Composition
+        id="ReelObjetos"
+        component={ReelObjetos}
+        durationInFrames={duracionObjetos({ capitulo: "taller" })}
+        fps={30}
+        calculateMetadata={({ props }) => ({ durationInFrames: duracionObjetos(props) })}
+        width={1080}
+        height={1920}
+        defaultProps={{ capitulo: "taller" }}
+      />
+      <Composition
+        id="ContactoObjetos"
+        component={ContactoObjetos}
+        durationInFrames={1}
+        fps={30}
+        width={1080}
+        height={1440}
+        defaultProps={{ capitulo: "taller" }}
+      />
+      {/* Hoja de contacto: los 6 planos del capítulo en una imagen, para iterar sin renderizar. */}
+      <Composition
+        id="ContactoLateral"
+        component={ContactoLateral}
+        durationInFrames={1}
+        fps={30}
+        width={1080}
+        height={1280}
         defaultProps={{ capitulo: "taller" }}
       />
       {/* Banco de pruebas del pixel art isométrico. Vistas: taller | cerca | parque. */}

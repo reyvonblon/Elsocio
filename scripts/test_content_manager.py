@@ -666,11 +666,15 @@ class TestFormatosYRotacion(BaseContenido):
                                           guion="Uno\nDos")
             vistos.append(res["formato"])
         for a, b in zip(vistos, vistos[1:]):
-            self.assertNotEqual(a, b, vistos)
+            if len(content_manager.FORMATOS_EN_ROTACION) > 1:
+                self.assertNotEqual(a, b, vistos)
         self.assertEqual(set(vistos), set(content_manager.FORMATOS_EN_ROTACION))
 
     def test_respeta_la_sugerencia_si_no_repite(self) -> None:
-        self.assertEqual(content_manager.elegir_formato("collage", ["mundo"]), "collage")
+        # La sugerencia se respeta solo si está en rotación. Para forzar uno fuera de ella
+        # está `generar --formato`, no esta función.
+        enRotacion = content_manager.FORMATOS_EN_ROTACION[0]
+        self.assertEqual(content_manager.elegir_formato(enRotacion, ["mundo"]), enRotacion)
 
     def test_un_formato_fuera_de_rotacion_nunca_sale_solo(self) -> None:
         """`duelo` existe y se puede pedir a mano, pero el cerebro no lo elige hasta rediseñarlo."""
@@ -683,7 +687,11 @@ class TestFormatosYRotacion(BaseContenido):
         self.assertFalse(salidas & set(fuera), salidas)
 
     def test_ignora_la_sugerencia_si_repite_el_ultimo(self) -> None:
-        self.assertNotEqual(content_manager.elegir_formato("collage", ["collage", "mundo"]), "collage")
+        # Con dos o más formatos en rotación, repetir el último se corrige solo. Con uno solo
+        # no hay contra qué alternar, y repetir es la única salida posible.
+        if len(content_manager.FORMATOS_EN_ROTACION) > 1:
+            repetido = content_manager.FORMATOS_EN_ROTACION[0]
+            self.assertNotEqual(content_manager.elegir_formato(repetido, [repetido, "mundo"]), repetido)
 
     def test_sugerencia_inventada_cae_en_la_rotacion(self) -> None:
         self.assertIn(content_manager.elegir_formato("tiktok3d", []), content_manager.FORMATOS_EN_ROTACION)
@@ -694,9 +702,14 @@ class TestFormatosYRotacion(BaseContenido):
 
     def test_generar_manda_el_formato_en_los_props(self) -> None:
         import json as _json
-        content_id = content_manager.encolar(tipo="video", gancho="Frase limpia", guion="A\nB",
-                                             formato="collage")["id"]
+        content_id = content_manager.encolar(tipo="video", gancho="Frase limpia", guion="A\nB")["id"]
+        # Sin pedir nada, sale el de la rotación.
         props = _json.loads(content_manager.generar(content_id, dry_run=True)["comando"][2])
+        self.assertEqual(props["formato"], content_manager.FORMATOS_EN_ROTACION[0])
+        # `generar --formato` manda sobre la rotación, incluso con un formato fuera de ella:
+        # es la única vía para pedir a mano uno de los formatos viejos.
+        props = _json.loads(
+            content_manager.generar(content_id, formato="collage", dry_run=True)["comando"][2])
         self.assertEqual(props["formato"], "collage")
 
     def test_pieza_vieja_sin_formato_sale_como_mundo(self) -> None:

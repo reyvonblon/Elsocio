@@ -117,12 +117,13 @@ _PROPIEDADES_PIEZA = {
         "type": "string",
         "enum": list(content_manager.FORMATOS_EN_ROTACION),
         "description": (
-            "SOLO para 'video'. Cómo se va a VER el reel (la voz y el cierre son iguales en todos): "
-            "'mundo' = ciudad isométrica, la cámara entra a los dos locales (ideal para contar un lugar: "
-            "taller, obra, tienda, oficina) · 'collage' = recortes de papel, un objeto-metáfora por paso y "
-            "la mascota de El Socio (ideal para explicar un proceso paso a paso: buscar clientes, correos, "
-            "seguimiento, agenda) · 'duelo' = pantalla partida A arriba vs B abajo con medidores (ideal para "
-            "un contraste directo frase por frase). El código no deja repetir el formato del reel anterior."
+            "SOLO para 'video'. Hoy hay un único formato: 'objetos'. Cada frase del guion muestra UN "
+            "objeto en pantalla sobre fondo negro (la conversación con las notas de voz, la bandeja sin "
+            "responder, la foto borrosa, la ficha técnica, la agenda, el plano, la cuadrícula del lote, la "
+            "lista de precios tachados, la ventana de una aplicación o la regla mal marcada), y el objeto "
+            "lo elige el código a partir de las palabras de la frase. ESCRIBE FRASES CON OBJETOS QUE SE "
+            "PUEDAN MOSTRAR: 'tres notas de voz', 'la foto borrosa', 'la lista de precios', 'la agenda "
+            "vacía'. Una frase abstracta deja la pantalla sin nada que enseñar."
         ),
     },
     "planos": {

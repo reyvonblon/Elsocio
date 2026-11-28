@@ -758,10 +758,34 @@ _SENALES_DE_NICHO: dict[str, tuple[str, ...]] = {
         "uniformes", "paquete completo", "escalado", "molderia", "moldería",
     ),
     "modelado-3d-espacios": (
-        "arquitect", "interiores", "remodelacion", "remodelación", "mobiliario",
-        "carpinteria", "carpintería", "cocinas integrales", "closets", "obra",
+        "arquitect", "interiores", "remodelacion", "remodelación", "obra",
         "render", "planos", "stands", "espacios comerciales", "acustico",
-        "acústico", "adecuacion", "adecuación", "muebles a medida", "diseño de locales",
+        "acústico", "adecuacion", "adecuación", "diseño de locales", "estudio de grabacion",
+        "estudio de grabación", "diseño de interiores",
+    ),
+    # Nichos nuevos (2026-11-28). Carpintería y cocinas SE SACARON de modelado-3d: compartían
+    # señales, así que una carpintería caía en "espacios" y recibía el correo equivocado.
+    "cocinas-closets-render": (
+        "cocinas integrales", "closets", "carpinteria", "carpintería", "muebles a medida",
+        "mobiliario", "vestier", "mesones", "marmoleria", "marmolería", "ebanisteria",
+        "ebanistería", "melamina", "puertas a medida", "cocina integral",
+    ),
+    "home-staging-inmobiliario": (
+        "inmobiliaria", "finca raiz", "finca raíz", "apartamentos en venta", "arrendamientos",
+        "propiedad raiz", "propiedad raíz", "agente inmobiliario", "asesor inmobiliario",
+        "proyectos de vivienda", "sala de ventas", "apartaestudio", "avaluos", "avalúos",
+        "constructora",
+    ),
+    "agente-whatsapp-citas": (
+        "agendar cita", "agenda tu cita", "pide tu cita", "reserva tu cita", "odontolog",
+        "clinica estetica", "clínica estética", "medicina estetica", "medicina estética",
+        "veterinaria", "fisioterapia", "spa", "barberia", "barbería", "peluqueria",
+        "peluquería", "consultorio",
+    ),
+    "catalogo-mayorista-digital": (
+        "distribuidora", "distribuidor", "mayorista", "al por mayor", "lista de precios",
+        "importador", "ferreteria", "ferretería", "autopartes", "repuestos", "insumos",
+        "desechables", "abarrotes", "catalogo mayorista", "venta al por mayor",
     ),
     "ecommerce-catalogo-visual": (
         "carrito", "añadir al carrito", "agregar al carrito", "comprar ahora",
@@ -788,8 +812,23 @@ _SENALES_FUERTES: dict[str, tuple[str, ...]] = {
     ),
     "modelado-3d-espacios": (
         "arquitect", "architect", "interior design", "interiores", "remodelacion",
-        "remodelación", "carpinteria", "carpintería", "cocinas integrales",
-        "furniture", "joinery", "mobiliario",
+        "remodelación", "diseño de interiores",
+    ),
+    "cocinas-closets-render": (
+        "cocinas integrales", "cocina integral", "closets", "carpinteria", "carpintería",
+        "muebles a medida", "furniture", "joinery", "ebanisteria", "ebanistería",
+    ),
+    "home-staging-inmobiliario": (
+        "inmobiliaria", "finca raiz", "finca raíz", "propiedad raiz", "propiedad raíz",
+        "agente inmobiliario", "real estate", "constructora",
+    ),
+    "agente-whatsapp-citas": (
+        "agendar cita", "agenda tu cita", "odontolog", "clinica estetica", "clínica estética",
+        "medicina estetica", "medicina estética", "veterinaria", "fisioterapia",
+    ),
+    "catalogo-mayorista-digital": (
+        "distribuidora", "mayorista", "al por mayor", "lista de precios", "importador",
+        "ferreteria mayorista", "ferretería mayorista",
     ),
     "ecommerce-catalogo-visual": (
         "añadir al carrito", "agregar al carrito", "add to cart", "catálogo de productos",

@@ -178,7 +178,10 @@ class TestVozHumanaSincronizada(unittest.TestCase):
         )
         self.assertNotIn("·", limpio)
         self.assertNotIn("https://", limpio)
-        self.assertEqual(limpio, "Cuéntanos tu problema. link en bio.")
+        # "linc" y no "link": `RESPELEO_LOCUCION` reescribe los extranjerismos como SUENAN en
+        # español porque la voz es de base italiana y los lee en su idioma. Solo afecta a la
+        # locución, nunca al subtítulo en pantalla.
+        self.assertEqual(limpio, "Cuéntanos tu problema. linc en bio.")
 
     def test_sec_ms_gec_v2_tiene_formato_criptografico_valido(self) -> None:
         tok = voice_engine.generar_sec_ms_gec(1700000100.0)
@@ -401,7 +404,13 @@ class TestCerebroContenido(BaseAutonoma):
         pieza = database.get_content(int(res["id"]))
         self.assertEqual(content_manager.leer_planos(pieza["nota"]), planos_ok)
 
-    def test_dos_reels_del_dia_no_salen_con_el_mismo_formato(self) -> None:
+    def test_dos_reels_del_dia_salen_con_formato_de_la_rotacion(self) -> None:
+        """Los reels del día salen con un formato de la rotación, lo sugiera el cerebro o no.
+
+        Antes esta prueba exigía que dos reels seguidos no repitieran formato. Desde el
+        2026-11-28 la rotación tiene un solo miembro (`objetos`), así que repetir es lo
+        correcto: lo que sigue valiendo es que un formato fuera de rotación nunca salga solo.
+        """
         cfg = dict(self.CFG, CONTENT_MAX_DAILY_PIECES="2")
         r1 = self._respuesta_pieza(formato="collage")
         r2 = self._respuesta_pieza(
@@ -414,9 +423,10 @@ class TestCerebroContenido(BaseAutonoma):
         self.assertTrue(a["ok"] and b["ok"], (a, b))
         fa = content_manager.leer_formato(database.get_content(int(a["id"]))["nota"])
         fb = content_manager.leer_formato(database.get_content(int(b["id"]))["nota"])
-        self.assertEqual(fa, "collage")
-        self.assertNotEqual(fb, "collage")
-        self.assertIn(fb, content_manager.FORMATOS)
+        for f in (fa, fb):
+            self.assertIn(f, content_manager.FORMATOS_EN_ROTACION)
+        if len(content_manager.FORMATOS_EN_ROTACION) > 1:
+            self.assertNotEqual(fa, fb)
 
     def test_rechaza_ganchos_repetidos(self) -> None:
         repetido = "El patronista adivinó las medidas de tu colección."

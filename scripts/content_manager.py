@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -90,12 +91,17 @@ TODOS_LOS_FOCOS = frozenset(f for lista in FOCOS.values() for f in lista)
 
 # Formatos de Reel (cada uno aprendido de una referencia, ver `contexto/guia-estilo-video.md` §6, §10, §11).
 # Todos usan la misma voz, la misma línea de tiempo y el mismo cierre de venta; cambia lo que se ve.
-FORMATOS = ("mundo", "collage", "duelo")
+FORMATOS = ("objetos", "mundo", "collage", "duelo")
 # Formatos que entran en la rotación automática. `duelo` sigue existiendo y se puede pedir a mano
 # (`--formato duelo`), pero está fuera hasta rediseñarlo: sus dos paneles se ven vacíos en dos
 # tercios y en el gancho el lado bueno sale rotulado "DEVUELTO" igual que el malo. Con uno de cada
 # tres reels saliendo así, el piso de calidad del feed lo marcaba él. Para devolverlo: añadirlo aquí.
-FORMATOS_EN_ROTACION = ("mundo", "collage")
+# 2026-11-28: queda UN solo formato en rotación, `objetos` (`src/ReelObjetos.tsx`).
+# Los tres anteriores dibujaban gente, y Raymond frenó los seis intentos por lo mismo: con
+# código no se llega a la calidad de una referencia dibujada a mano. `objetos` no dibuja a
+# nadie — el protagonista es una ficha, una bandeja, una agenda, un plano — que además es
+# justo lo que El Socio vende. Siguen existiendo y se pueden pedir a mano (`--formato mundo`).
+FORMATOS_EN_ROTACION = ("objetos",)
 # Objetos-metáfora del formato collage (`redes/video-logo/src/ReelCollage.tsx`).
 OBJETOS_COLLAGE = (
     "iman", "pecera", "diana", "clasificadora", "tostadora", "embudo", "agenda", "reloj", "papeles",
@@ -243,15 +249,20 @@ def formatos_recientes(limite: int = 12) -> list[str]:
 
 
 def elegir_formato(sugerido: str = "", recientes: list[str] | None = None) -> str:
-    """Rotación: nunca dos reels seguidos con el mismo formato.
+    """Qué formato le toca a este reel.
 
-    Se respeta lo que sugiera el cerebro si no repite el último. Si repite (o no sugiere nada),
-    gana el formato menos usado en la última vuelta, para que el feed no se vea siempre igual.
+    Se respeta lo que sugiera el cerebro si está EN ROTACIÓN y no repite el último. Un formato
+    fuera de rotación no sale por aquí ni aunque lo sugieran: para forzarlo está
+    `generar --formato <x>`, que acepta cualquiera de `FORMATOS`.
+
+    Desde el 2026-11-28 la rotación tiene un solo miembro (`objetos`), así que la regla de
+    "nunca dos reels seguidos iguales" queda en suspenso: no hay contra qué alternar hasta que
+    entre un formato nuevo. Por eso se devuelve el único candidato aunque repita.
     """
     recientes = formatos_recientes() if recientes is None else recientes
     ultimo = recientes[0] if recientes else ""
     sugerido = (sugerido or "").strip().lower()
-    if sugerido in FORMATOS_EN_ROTACION and sugerido != ultimo:
+    if sugerido in FORMATOS_EN_ROTACION and (sugerido != ultimo or len(FORMATOS_EN_ROTACION) == 1):
         return sugerido
     ventana = recientes[: len(FORMATOS_EN_ROTACION) * 2]
     candidatos = [f for f in FORMATOS_EN_ROTACION if f != ultimo] or list(FORMATOS_EN_ROTACION)
@@ -488,8 +499,35 @@ def nicho_visual(nicho: str | None, textos: list[str]) -> str:
     return mejor
 
 
-def cierre_de_venta(nicho: str | None, textos: list[str]) -> str:
-    """'No seas el Taller A. Sé el Taller B.' — siempre nombra el mismo lugar que mostró el reel."""
+# Cierre del formato `objetos`: una sola frase que nombra el OBJETO que resuelve, porque eso
+# es lo que el reel muestra en su última escena. El cierre de A/B pertenece a los formatos que
+# partían la pantalla en dos; aquí no hay dos lados, y decir "no seas el Taller A" sobre una
+# ficha en pantalla es hablar de algo que no se ve — justo lo que prohíbe `director-de-video.md`.
+_SOLUCION_POR_NICHO = {
+    "fichas-tecnicas-ropa": "Con una ficha, el taller deja de adivinar.",
+    "modelado-3d-espacios": "Con un render, ves el espacio antes de pagarlo.",
+    "ecommerce-catalogo-visual": "Con fotos de verdad, el catálogo se defiende solo.",
+    "automatizacion-agencias-estudios": "Con un proceso que corre solo, tu equipo vuelve a atender cuentas.",
+    "home-staging-inmobiliario": "Amoblado, el mismo inmueble se entiende y se visita.",
+    "cocinas-closets-render": "Con una imagen antes de cortar, nadie rehace una puerta.",
+    "agente-whatsapp-citas": "Con alguien que conteste a cualquier hora, la agenda se llena sola.",
+    "catalogo-mayorista-digital": "Con un catálogo al día, el pedido no se cae por el archivo.",
+}
+
+
+def cierre_de_venta(nicho: str | None, textos: list[str], formato: str = "") -> str:
+    """El cierre hablado del reel. Depende del formato, porque depende de lo que se VE.
+
+    - `objetos`: nombra el objeto que resuelve (es lo que está en pantalla en esa escena).
+    - el resto: 'No seas el Taller A. Sé el Taller B.', que solo tiene sentido con la pantalla
+      partida en dos.
+    """
+    if formato == "objetos":
+        clave = (nicho or "").strip().lower()
+        solucion = _SOLUCION_POR_NICHO.get(clave)
+        if not solucion:
+            solucion = _SOLUCION_POR_NICHO[nicho_visual(nicho, textos)]
+        return f"{solucion} {LINEA_MARCA}"
     articulo, lugar = _LOTE_POR_NICHO[nicho_visual(nicho, textos)]
     return f"No seas {articulo} {lugar} A. Sé {articulo} {lugar} B. {LINEA_MARCA}"
 
@@ -551,6 +589,7 @@ def generar(
         etiquetas_ok + tooltips_de(planos_ok))
 
     nombre = f"content_{content_id:04d}"
+    entorno_render: dict[str, str] = {}
     if pieza["tipo"] == "post":
         cmd = [str(GENERAR_POST), pieza["gancho"], nombre]
         salida = REDES_DIR / "posts" / f"{nombre}.png"
@@ -575,7 +614,7 @@ def generar(
         salida = CARRUSELES_DIR / f"{nombre}_01.png"
     else:
         bloques_reel = _bloques_de(pieza["guion"])
-        cierre_reel = cierre_de_venta(pieza.get("nicho"), [pieza["gancho"], *bloques_reel])
+        cierre_reel = cierre_de_venta(pieza.get("nicho"), [pieza["gancho"], *bloques_reel], formato_ok)
         props_reel = {
             "gancho": pieza["gancho"],
             "bloques": bloques_reel,
@@ -589,6 +628,10 @@ def generar(
             props_reel["planos"] = planos_ok
         props = json.dumps(props_reel, ensure_ascii=False)
         cmd = [str(GENERAR_VIDEO), "--reel", props, nombre]
+        # `objetos` es una composición propia, no un formato dentro de `Reel`: el elector arma
+        # las escenas desde el mismo guion (gancho + bloques + cierre) que ya va en las props.
+        if formato_ok == "objetos":
+            entorno_render["REEL_MOTOR"] = "ReelObjetos"
         salida = REDES_DIR / "video-logo" / "out" / f"{nombre}.mp4"
 
     if dry_run:
@@ -598,7 +641,10 @@ def generar(
         }
 
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=TIMEOUT_RENDER)
+        proc = subprocess.run(
+            cmd, capture_output=True, text=True, timeout=TIMEOUT_RENDER,
+            env={**os.environ, **entorno_render} if entorno_render else None,
+        )
     except (OSError, subprocess.SubprocessError) as exc:
         return {"generado": False, "error": str(exc)[:200]}
     if proc.returncode != 0:

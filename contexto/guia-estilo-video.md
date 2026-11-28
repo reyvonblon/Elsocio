@@ -323,3 +323,55 @@ propia frecuencia con su desfase — si todo oscila al mismo compás se ve como 
 Animarlas mejora, pero no se percibe como en MOKO, donde el personaje ocupa 50-70% del cuadro
 (regla 2 de §15). Para acercarse de verdad al efecto haría falta un personaje grande en primer
 plano, que hoy solo existe en `collage` (la mascota) y no en `mundo`.
+
+---
+
+## §16 EL FORMATO DEFINITIVO: "objeto en pantalla" (2026-11-28)
+
+Reemplaza a TODOS los anteriores: `ReelMundo`, `ReelCollage`, `ReelDuelo`, `ReelEscenaReal`,
+`ReelPixel` (isométrico) y `ReelLateral` (pixel art de lado).
+Motor: `src/ReelObjetos.tsx` + `src/objetos/piezas.tsx` (los objetos) + `src/objetos/elector.tsx`
+(qué objeto le toca a cada frase). Render por el pipeline normal (`REEL_MOTOR=ReelObjetos`) o a
+mano con `python3 redes/generar_reel_objetos.py <capitulo>`.
+
+### Por qué murieron los seis anteriores
+Todos dibujaban personas, y ahí está el techo: **la gente dibujada con código no llega a la
+calidad de una referencia dibujada a mano**, y se intentó cinco veces (vectorial, mundo, collage,
+duelo, escena real, pixel isométrico, pixel lateral). El isométrico además tenía un fallo de
+construcción: el pintor ordenaba por la esquina trasera del mueble (`i + j`), así que los
+personajes caminaban por encima de las mesas.
+
+El dato que destrabó todo: mirando los reels que Raymond tiene guardados
+(`contexto/referencias_video`, grabación de las 1.03 p.m.), **la mayoría no tiene personajes**.
+El estilo que más se repite es el de `@algoncyx.labs` (EP.x/56): un objeto en el centro,
+tipografía arriba y etiquetas de interfaz.
+
+### Las reglas (medidas sobre el tramo 150-200 s de esa grabación)
+1. **Fondo negro y UN acento por nicho.** Nunca dos. La tabla vive en `elector.tsx`
+   (`ACENTO_NICHO`): confección amarillo, espacios azul, catálogo verde, agencias naranja,
+   inmobiliario morado, cocinas cian, citas rojo, mayoristas lima.
+2. **El subtítulo va ARRIBA**, con la palabra que suena en caja del acento. Antes iba abajo a
+   300 px del borde, o sea DEBAJO de los botones de Instagram.
+3. **Un objeto por frase, y los objetos se acumulan** en vez de reemplazarse.
+4. **Cada objeto lleva su etiqueta** en monoespaciada mayúscula. El dato va en la etiqueta,
+   nunca dentro de una frase larga.
+5. **Badge `EP.xx/60` arriba-izquierda y arroba arriba-derecha**, fijos todo el reel.
+6. **Zonas seguras**: 230 px arriba, 400 abajo.
+7. **La tarjeta de marca es la MARCA**: logo real (`panel/assets/icono-512.png`), "EL SOCIO" y
+   la arroba. Sin número de episodio, sin título de capítulo, sin cifras, sin "link en bio".
+
+### Por qué este sí se automatiza
+El elector (`elector.tsx`) lee cada frase del guion, la compara contra una tabla de pistas y
+decide qué objeto se ve: notas de voz, bandeja sin responder, foto borrosa, ficha técnica,
+agenda, plano, cuadrícula de prendas, lista de precios tachados, ventana de aplicación, regla
+mal marcada o botón. La última frase siempre recibe el objeto que RESUELVE, por nicho. Nunca
+repite objeto en dos frases seguidas; si no hay alternativa, lo muestra en otro estado (la
+cuadrícula con fallas, la agenda llena, el cuarto amoblado) y ese cambio de estado es el relato.
+
+Resultado: cualquier guion que escriba el cerebro produce un reel coherente, con las zonas
+seguras y la paleta garantizadas por construcción y no por el pulso de nadie.
+
+### Cómo se itera sin esperar el render
+`npx remotion still ContactoObjetos hoja.png` saca todas las escenas del capítulo en una imagen
+(25 s). Con `--props='{"capitulos":["taller","obra",...]}'` saca una escena de cada nicho, que es
+como se revisa de un vistazo que ninguno se vea igual que otro.

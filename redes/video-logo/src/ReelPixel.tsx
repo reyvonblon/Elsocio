@@ -490,12 +490,15 @@ export const ReelPixel: React.FC<{ capitulo?: string; tiempos?: number[] }> = ({
         <Pixeles g={g} />
       </AbsoluteFill>
 
-      {/* rótulo de capítulo: solo al principio, es lo que convierte el reel en serie */}
-      <div style={{ position: "absolute", left: 0, right: 0, top: 150, textAlign: "center", opacity: tituloVisible }}>
-        <div style={{ fontSize: 28, fontWeight: 800, letterSpacing: "0.42em", color: "#9c8f74" }}>
-          CAPÍTULO {String(cap.numero).padStart(2, "0")}
+      {/* rótulo de capítulo: solo al principio, es lo que convierte el reel en serie.
+          El badge del nicho vive AQUÍ y nunca junto al logo: pegado a "EL SOCIO" convertía la
+          marca en "Confecciones El Socio" (lo que Raymond frenó el 2026-11-28). Arriba describe
+          el capítulo; abajo describiría el negocio, y el negocio no es confección. */}
+      <div style={{ position: "absolute", left: 0, right: 0, top: 252, textAlign: "center", opacity: tituloVisible }}>
+        <div style={{ fontSize: 26, fontWeight: 800, letterSpacing: "0.38em", color: "#c8b48c" }}>
+          CAPÍTULO {String(cap.numero).padStart(2, "0")} · {cap.badge}
         </div>
-        <div style={{ marginTop: 16, fontSize: 60, fontWeight: 900, letterSpacing: "-0.02em", color: "#f3ead7" }}>{cap.titulo}</div>
+        <div style={{ marginTop: 18, fontSize: 64, fontWeight: 900, letterSpacing: "-0.02em", color: "#f6efdf", textShadow: "0 4px 22px rgba(0,0,0,0.92)" }}>{cap.titulo}</div>
       </div>
 
       {/* subtítulo karaoke */}
@@ -533,10 +536,14 @@ export const ReelPixel: React.FC<{ capitulo?: string; tiempos?: number[] }> = ({
       {/* cierre de marca */}
       {enCierre && (
         <AbsoluteFill style={{ display: "flex", alignItems: "center", justifyContent: "center", opacity: cierreVisible }}>
+          {/* Cero nicho aquí. El Socio no es un taller de confección ni una constructora:
+              el badge del capítulo se queda arriba, en la cabecera, y la tarjeta de marca
+              dice solo quién firma el capítulo. */}
           <div style={{ textAlign: "center" }}>
-            <div style={{ fontSize: 26, fontWeight: 800, letterSpacing: "0.4em", color: "#9c8f74" }}>{cap.badge}</div>
-            <div style={{ marginTop: 20, fontSize: 92, fontWeight: 900, letterSpacing: "-0.03em", color: "#f3ead7" }}>EL SOCIO</div>
-            <div style={{ marginTop: 16, fontSize: 38, fontWeight: 800, color: "#d4697a", letterSpacing: "0.04em" }}>@elsociotuia</div>
+            <div style={{ fontSize: 96, fontWeight: 900, letterSpacing: "-0.03em", color: "#f6efdf" }}>EL SOCIO</div>
+            <div style={{ marginTop: 10, width: 150, height: 5, backgroundColor: "#b22337", marginLeft: "auto", marginRight: "auto" }} />
+            <div style={{ marginTop: 22, fontSize: 34, fontWeight: 800, color: "#c8b48c", letterSpacing: "0.12em" }}>UNA SERIE SOBRE NEGOCIOS REALES</div>
+            <div style={{ marginTop: 34, fontSize: 40, fontWeight: 900, color: "#d4697a", letterSpacing: "0.04em" }}>@elsociotuia</div>
           </div>
         </AbsoluteFill>
       )}
