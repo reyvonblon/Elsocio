@@ -13,6 +13,8 @@ redes/video-logo/out/
 
 # Multimedia pesada: nunca entra a Git (solo vive local)
 contexto/referencias_video/*.mov
+# Las hojas de contacto de una referencia se regeneran con extraer_formato.py
+contexto/referencias_video/analisis/
 contexto/referencias_video/*.mp4
 redes/posts/*.png
 redes/posts/*.jpg

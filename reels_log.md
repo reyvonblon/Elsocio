@@ -18,3 +18,4 @@ Reglas que se comprueban antes de crear un reel:
 | 3 | 2026-11-28 | demo | independiente | pregunta-respuesta | segunda | en-accion | interfaz | medio | pregunta-flotando | agente-whatsapp-citas | — | Once y media de la noche. A tu consultorio le acaba de entrar esto. |
 | 4 | 2026-11-28 | comparativo | independiente | comparacion | tercera | pregunta | partido | pausado | pregunta-flotando | cocinas-closets-render | — | ¿Por qué dos carpinteros con la misma madera y el mismo taller termina |
 | 5 | 2026-11-28 | caso | empresa | problema-solucion | primera | polemica | zoom | rapido | marca | ecommerce-catalogo-visual | — | Tu catálogo no necesita más fotos. |
+| 6 | 2026-11-28 | errores | local | problema-solucion | segunda | numero | objeto | medio | marca | catalogo-mayorista-digital | — | Tres cosas hacen que pierdas el pedido en el mensaje, no en la visita. |

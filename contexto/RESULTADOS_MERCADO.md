@@ -12,6 +12,9 @@ Resultado: respondió / agendó / silencio / rebote / baja.
 ## Lectura hasta hoy
 - Restaurantes por correo y WhatsApp de negocio: cero tracción, cero visto. Es el único dato real
   que existe, y dice que el canal frío a restaurantes sin ángulo específico no funciona.
+- **2026-11-28 — 1ª venta cerrada (canal directo):** *Pago Auto Sanación* (Francis Jaramillo) —
+  **1.000 USD** cobrados en **3.300.000 COP** (tasa preferencial de 3.300 COP/USD). Registrada en
+  `data/el_socio.db` (`ventas`).
 
 ## Registro
 <!-- sales_agent.py agrega filas al FINAL de este archivo. Nada debajo de la tabla. -->

@@ -107,6 +107,15 @@
     <div class="text-[13px] font-semibold mb-3 flex items-center gap-1.5">
       <i data-lucide="trending-up" class="w-4 h-4" style="color:var(--wine);"></i> Negocio hoy
     </div>
+    <button @click="ventasAbierto=true" class="w-full mb-3 p-3 rounded-xl text-left flex items-center justify-between"
+            style="background:var(--ok-soft); border:1px solid rgba(63,174,106,.28);">
+      <div class="min-w-0">
+        <div class="text-[11px]" style="color:var(--ok);">Ventas cobradas</div>
+        <div class="text-xl font-bold mt-0.5" style="color:var(--ok);" x-text="formatoCOP(ventas.resumen.total_cop)">—</div>
+        <div class="text-[11px] mt-0.5" style="color:var(--muted);" x-text="resumenVentasSub()">—</div>
+      </div>
+      <i data-lucide="chevron-right" class="w-4 h-4 shrink-0" style="color:var(--ok);"></i>
+    </button>
     <div class="grid grid-cols-2 gap-3">
       <div>
         <div class="text-[11px]" style="color:var(--faint);">Correos activos</div>
@@ -488,6 +497,42 @@
   </div>
 </div>
 
+<!-- ============ BOTTOM SHEET: VENTAS COBRADAS ============ -->
+<div x-show="ventasAbierto" x-cloak class="fixed inset-0 z-40" style="display:none;">
+  <div class="absolute inset-0" style="background:rgba(0,0,0,.6);" @click="ventasAbierto=false"></div>
+  <div class="sheet absolute bottom-0 left-0 right-0 max-w-md mx-auto rounded-t-2xl max-h-[82vh] overflow-y-auto"
+       :class="ventasAbierto ? '' : 'sheet-enter'" style="background:var(--panel); border:1px solid var(--border); padding-bottom: calc(env(safe-area-inset-bottom) + 16px);">
+    <div class="sticky top-0 px-4 pt-3 pb-3 border-b flex items-center justify-between" style="background:var(--panel); border-color:var(--border);">
+      <div>
+        <div class="text-[14px] font-semibold">Ventas cobradas</div>
+        <div class="text-[11px]" style="color:var(--faint);" x-text="resumenVentasSub()"></div>
+      </div>
+      <button @click="ventasAbierto=false" class="chip w-8 h-8 flex items-center justify-center" style="background:var(--card);">
+        <i data-lucide="x" class="w-4 h-4"></i>
+      </button>
+    </div>
+    <div class="px-4 py-4 space-y-2.5">
+      <template x-for="v in (ventas.lista || [])" :key="v.id">
+        <div class="card p-3">
+          <div class="flex items-start justify-between gap-2">
+            <div class="min-w-0">
+              <div class="text-[13.5px] font-semibold" x-text="v.concepto"></div>
+              <div class="text-[11.5px] mt-0.5" style="color:var(--muted);" x-text="v.cliente + ' · ' + v.proyecto"></div>
+            </div>
+            <div class="text-right shrink-0">
+              <div class="text-[13.5px] font-bold" style="color:var(--ok);" x-text="formatoCOP(v.monto_cop)"></div>
+              <div class="text-[10.5px]" style="color:var(--faint);" x-text="'$' + Number(v.monto_usd || 0).toLocaleString('en-US') + ' USD'"></div>
+            </div>
+          </div>
+          <div class="text-[11px] mt-2" style="color:var(--faint);" x-text="v.fecha + (v.tasa_cambio ? ' · TRM pactada: $' + Number(v.tasa_cambio).toLocaleString('es-CO') + ' COP' : '')"></div>
+          <div x-show="v.notas" class="text-[11.5px] mt-1.5 leading-snug" style="color:var(--muted);" x-text="v.notas"></div>
+        </div>
+      </template>
+      <div x-show="!(ventas.lista || []).length" class="text-center text-[12px] py-6" style="color:var(--faint);">Sin ventas registradas todavía.</div>
+    </div>
+  </div>
+</div>
+
 <!-- ============ BOTTOM SHEET: CHAT DIRECTO ============ -->
 <div x-show="chatAbierto" x-cloak class="fixed inset-0 z-40" style="display:none;">
   <div class="absolute inset-0" style="background:rgba(0,0,0,.6);" @click="chatAbierto=false"></div>
@@ -622,9 +667,8 @@
    tarjeta de Conversión alterna entre "hoy" y "ayer"; solo se guarda ese historial de 1 día,
    nada más atrás.
 
-   Nota honesta: no hay "cotizado/vendido en COP" en el contrato porque hoy
-   `el_socio.db` no registra plata real de ventas — solo etapas de lead. Si
-   algún día se agrega esa tabla, se suma aquí sin inventar nada mientras tanto.
+   Nota: las ventas reales cobradas salen de la tabla `ventas` de `el_socio.db`
+   (`ventas: { resumen, lista }`). Cero cifras inventadas.
 
    Reintentos: cada 15s por polling. Si luego quieres WebSocket real-time,
    cambia el cuerpo de fetchAgentData() por un listener de socket.
@@ -707,6 +751,8 @@ function app(){
     conexion: { ok:false },
     estado: { color:'amarillo', etiqueta:'—', accion_actual:'Cargando…', actualizado: new Date().toISOString() },
     metricas: { tareas_ok:0, tareas_fail:0, chats_activos:0, leads_hoy:0, seguimientos_pendientes:0 },
+    ventas: { resumen: { cantidad:0, total_cop:0, total_usd:0, ultima_fecha:'' }, lista: [] },
+    ventasAbierto: false,
     diaConversion: 'hoy',
     conversion: { hoy: { correos_enviados:0, interesados:0, comentarios_ig:0 }, ayer: { correos_enviados:0, interesados:0, comentarios_ig:0 } },
     conversionDetalle: { hoy: { correos_enviados:[], interesados:[], comentarios_ig:[] }, ayer: { correos_enviados:[], interesados:[], comentarios_ig:[] } },
@@ -743,6 +789,7 @@ function app(){
       this.$watch('diaConversion', () => this.$nextTick(() => lucide.createIcons()));
       this.$watch('correoAbierto', () => this.$nextTick(() => lucide.createIcons()));
       this.$watch('correoEnviadoAbierto', () => this.$nextTick(() => lucide.createIcons()));
+      this.$watch('ventasAbierto', () => this.$nextTick(() => lucide.createIcons()));
       this.$watch('configAbierto', () => this.$nextTick(() => lucide.createIcons()));
       this.$watch('chatAbierto', () => this.$nextTick(() => lucide.createIcons()));
       this.$watch('mensajesChat', () => this.$nextTick(() => lucide.createIcons()));
@@ -754,6 +801,7 @@ function app(){
       if (datos){
         this.estado = datos.estado || this.estado;
         this.metricas = datos.metricas || this.metricas;
+        this.ventas = datos.ventas || this.ventas;
         this.logs = datos.logs || this.logs;
         this.conversion = datos.conversion || this.conversion;
         this.conversionDetalle = datos.conversion_detalle || this.conversionDetalle;
@@ -811,6 +859,17 @@ function app(){
     tasaExito(){
       const t = this.metricas.tareas_ok + this.metricas.tareas_fail;
       return t === 0 ? '100' : ((this.metricas.tareas_ok / t) * 100).toFixed(1);
+    },
+    formatoCOP(valor){
+      if (valor === undefined || valor === null) return '—';
+      return '$' + Math.round(Number(valor) || 0).toLocaleString('es-CO') + ' COP';
+    },
+    resumenVentasSub(){
+      const r = (this.ventas && this.ventas.resumen) || { cantidad:0, total_usd:0 };
+      const n = Number(r.cantidad || 0);
+      const usd = Number(r.total_usd || 0);
+      if (!n) return 'Sin cierres registrados todavía';
+      return n + (n === 1 ? ' venta' : ' ventas') + ' · $' + usd.toLocaleString('en-US') + ' USD';
     },
     formatoGastoIA(){
       const g = this.metricas.gasto_ia_hoy_usd, t = this.metricas.gasto_ia_tope_usd;

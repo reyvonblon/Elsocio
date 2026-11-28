@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """API JSON real para el monitor móvil (`panel/monitor.html`) — cero datos inventados.
 
-Todo sale de `data/el_socio.db`. Si un dato no existe de verdad (ej. cuánto se ha vendido
-en plata — no hay registro de eso todavía), simplemente no se incluye, nunca se inventa.
+Todo sale de `data/el_socio.db`, incluyendo ventas reales registradas en la tabla `ventas`.
 """
 
 from __future__ import annotations
@@ -116,6 +115,7 @@ def construir_metricas() -> dict:
             ok += 1
     cfg = autopilot_dispatcher.load_env_file()
     tope_usd = sales_agent._decimal(cfg, "SALES_AGENT_MAX_DAILY_USD", 0.50)
+    res_ventas = database.resumen_ventas()
     return {
         "tareas_ok": ok,
         "tareas_fail": fail,
@@ -124,6 +124,9 @@ def construir_metricas() -> dict:
         "seguimientos_pendientes": database.count_seguimientos_pendientes(),
         "gasto_ia_hoy_usd": round(database.agent_cost_today_usd(), 4),
         "gasto_ia_tope_usd": tope_usd,
+        "ventas_cantidad": res_ventas["cantidad"],
+        "ventas_total_cop": res_ventas["total_cop"],
+        "ventas_total_usd": res_ventas["total_usd"],
     }
 
 
@@ -374,6 +377,25 @@ def construir_pendientes(limite: int = 30) -> dict:
             "publicado_hoy": hechos_hoy}
 
 
+def construir_ventas(limite: int = 50) -> dict:
+    resumen = database.resumen_ventas()
+    lista = []
+    for v in database.list_ventas(limit=limite):
+        lista.append({
+            "id": int(v["id"]),
+            "fecha": str(v.get("fecha") or ""),
+            "cliente": str(v.get("cliente") or ""),
+            "proyecto": str(v.get("proyecto") or ""),
+            "concepto": str(v.get("concepto") or ""),
+            "monto_usd": round(float(v.get("monto_usd") or 0.0), 2),
+            "monto_cop": int(v.get("monto_cop") or 0),
+            "tasa_cambio": round(float(v.get("tasa_cambio") or 0.0), 2),
+            "canal": str(v.get("canal") or ""),
+            "notas": str(v.get("notas") or ""),
+        })
+    return {"resumen": resumen, "lista": lista}
+
+
 def construir_estado_monitor() -> dict:
     database.init_db()
     hoy, ayer = _dia_iso(0), _dia_iso(1)
@@ -381,6 +403,7 @@ def construir_estado_monitor() -> dict:
     return {
         "estado": construir_estado(),
         "metricas": construir_metricas(),
+        "ventas": construir_ventas(),
         "logs": construir_logs(),
         "conversion": {
             "hoy": {

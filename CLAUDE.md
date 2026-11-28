@@ -43,7 +43,14 @@ una herramienta de búsqueda verificada — si no hay una disponible, se dice ex
   escrito qué se ve y cómo se mueve (`src/socio/guiones.json`), y el `plan` de 6 ejes decide el cromo,
   el ritmo y el cierre. La variación NO depende del nicho. `scripts/reel_plan.py` elige el plan y lleva
   `reels_log.md`; `redes/generar_reel_socio.py` valida, locuta y renderiza.
-  Iterar sin quemar 15 min: `npx remotion still ContactoSocio hoja.png --props='{"clave":"demo"}'`.
+  Iterar sin quemar 30 min: `npx remotion still ContactoSocio hoja.png --props='{"clave":"demo"}'`.
+- `scripts/reel_visual.py` — el vocabulario visual que comparten el cerebro y el motor. Si un plano no
+  dice qué se ve, la pieza se rechaza: **nada se adivina**.
+- `scripts/reel_aprendizaje.py` — cruza `reels_log.md` (con qué plan se hizo) con `content_metrics` (cómo
+  le fue). **Hoy no decide nada y lo dice**: hace falta alcance. Cuando decida, solo desempata entre planes
+  que la cuota ya permitía, y 1 de cada 4 reels va a propósito a lo que no gana.
+- `redes/extraer_formato.py` — mide una referencia nueva (duración, cortes, plano medio → eje `ritmo`) y
+  abre su ficha en `contexto/biblioteca-formatos.md`. Lo que no se puede medir queda como preguntas.
 - Todo el pipeline vive en `data/el_socio.db` (SQLite, nunca se sube a Git).
 
 ## Regla de comunicación

@@ -99,6 +99,21 @@ CREATE TABLE IF NOT EXISTS content_queue (
     created_at TEXT, updated_at TEXT, published_at TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_content_queue_estado ON content_queue(estado, created_at);
+CREATE TABLE IF NOT EXISTS ventas (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    fecha TEXT NOT NULL,
+    cliente TEXT NOT NULL,
+    proyecto TEXT NOT NULL,
+    concepto TEXT NOT NULL,
+    monto_usd REAL DEFAULT 0.0,
+    monto_cop INTEGER DEFAULT 0,
+    tasa_cambio REAL DEFAULT 0.0,
+    canal TEXT DEFAULT 'directo',
+    lead_id INTEGER,
+    notas TEXT DEFAULT '',
+    created_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_ventas_fecha ON ventas(fecha);
 """
 
 
@@ -117,6 +132,7 @@ HERRAMIENTA_ETIQUETA: dict[str, tuple[str, str]] = {
     "programar_seguimiento": ("Programó un seguimiento", "exito"),
     "baja_automatica": ("Un lead se dio de baja", "exito"),
     "rechazo_lead_cerrado": ("No insistió: el lead ya estaba cerrado", "exito"),
+    "venta_registrada": ("Cierre de venta registrado", "exito"),
     "avisar_al_dueno": ("Te marcó algo para revisar", "alerta"),
     "pedir_precio_al_dueno": ("Necesita que confirmes un precio", "alerta"),
     "content_brain_bloqueado": ("Contenido bloqueado por guarda de presupuesto", "alerta"),
@@ -1218,4 +1234,90 @@ def set_lead_pausado(lead_id: int, pausado: bool) -> None:
     else:
         actuales.discard(int(lead_id))
     update_settings({"leads_pausados": json.dumps(sorted(actuales))})
+
+
+# ------------------------------------------------------- ventas reales (cobros cerrados)
+
+def registrar_venta(
+    *,
+    cliente: str,
+    proyecto: str,
+    concepto: str,
+    monto_usd: float = 0.0,
+    monto_cop: int = 0,
+    tasa_cambio: float = 0.0,
+    canal: str = "directo",
+    fecha: str | None = None,
+    lead_id: int | None = None,
+    notas: str = "",
+) -> int:
+    """Registra una venta real cobrada en `ventas` y deja rastro en `agent_log`."""
+    init_db()
+    fecha_val = (fecha or datetime.now().strftime("%Y-%m-%d")).strip()
+    now = _now()
+    with _conn() as conn:
+        cur = conn.execute(
+            "INSERT INTO ventas (fecha, cliente, proyecto, concepto, monto_usd, monto_cop, "
+            "tasa_cambio, canal, lead_id, notas, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                fecha_val,
+                cliente.strip(),
+                proyecto.strip(),
+                concepto.strip(),
+                float(monto_usd),
+                int(monto_cop),
+                float(tasa_cambio),
+                canal.strip() or "directo",
+                lead_id,
+                notas.strip(),
+                now,
+            ),
+        )
+        venta_id = int(cur.lastrowid)
+        conn.commit()
+    resumen = (
+        f"{concepto.strip()} · {cliente.strip()} · "
+        f"${int(monto_cop):,} COP (${float(monto_usd):,.0f} USD)"
+    ).replace(",", ".")
+    log_agent_action(
+        lead_id=lead_id,
+        turno=0,
+        modelo="manual",
+        herramienta="venta_registrada",
+        argumentos=f"{proyecto.strip()} ({canal.strip() or 'directo'})",
+        resultado=resumen,
+    )
+    return venta_id
+
+
+def list_ventas(limit: int = 50) -> list[dict]:
+    try:
+        with _conn() as conn:
+            rows = conn.execute(
+                "SELECT * FROM ventas ORDER BY fecha DESC, id DESC LIMIT ?",
+                (max(1, int(limit)),),
+            ).fetchall()
+            return [dict(r) for r in rows]
+    except sqlite3.OperationalError:
+        return []
+
+
+def resumen_ventas() -> dict:
+    try:
+        with _conn() as conn:
+            row = conn.execute(
+                "SELECT COUNT(*) AS cantidad, COALESCE(SUM(monto_cop), 0) AS total_cop, "
+                "COALESCE(SUM(monto_usd), 0.0) AS total_usd, MAX(fecha) AS ultima_fecha "
+                "FROM ventas"
+            ).fetchone()
+            return {
+                "cantidad": int(row["cantidad"] or 0),
+                "total_cop": int(row["total_cop"] or 0),
+                "total_usd": round(float(row["total_usd"] or 0.0), 2),
+                "ultima_fecha": str(row["ultima_fecha"] or ""),
+            }
+    except sqlite3.OperationalError:
+        return {"cantidad": 0, "total_cop": 0, "total_usd": 0.0, "ultima_fecha": ""}
+
 

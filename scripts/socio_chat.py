@@ -50,6 +50,8 @@ def _snapshot_real() -> dict[str, object]:
         "contenido_por_estado": database.count_content_by_estado(),
         "gasto_ia_hoy_usd": round(database.agent_cost_today_usd(), 4),
         "tope_gasto_ia_dia_usd": sales_agent._decimal(cfg, "SALES_AGENT_MAX_DAILY_USD", 0.50),
+        "ventas": database.resumen_ventas(),
+        "ultimas_ventas": database.list_ventas(limit=10),
         "ultimas_acciones_reales": [
             {
                 "fecha": fila["fecha"],

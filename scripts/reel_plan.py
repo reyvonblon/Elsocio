@@ -190,6 +190,35 @@ def validar(plan: dict, previas: list[dict], *, con_cuota: bool = True) -> list[
     return motivos
 
 
+def _desempatar(candidatos: list[dict], rng: random.Random) -> dict:
+    """Entre planes YA válidos, se queda con el que mejor ha funcionado. Con dos frenos.
+
+    1. Solo si `reel_aprendizaje` tiene muestra de verdad. Sin muestra devuelve {} y aquí se
+       elige al azar, que es lo correcto cuando no se sabe nada.
+    2. Cuota de exploración (`ciclo-insights.md` §5): una de cada cuatro veces se elige al azar
+       aunque haya un ganador claro. Sin esto el motor encuentra un plan que sirve, lo repite
+       siempre, y nunca descubre el que servía el doble — y de paso vuelve el problema que
+       originó todo esto: todos los reels iguales.
+
+    Nótese lo que NO hace: no toca la cuota ni las dos reglas de la skill. Todos los
+    candidatos que llegan aquí ya eran publicables; esto solo ordena entre ellos.
+    """
+    try:
+        import reel_aprendizaje  # noqa: PLC0415 — import perezoso: `--proponer` no necesita la BD
+        pesos = reel_aprendizaje.preferencias()
+        exploracion = reel_aprendizaje.EXPLORACION
+    except Exception:  # noqa: BLE001 — sin BD o sin métricas se elige al azar, como siempre
+        pesos = {}
+        exploracion = 0.25
+    if not pesos or rng.random() < exploracion:
+        return candidatos[0]
+    def puntaje(plan: dict) -> float:
+        valores = [pesos.get(f"{c}={plan[c]}") for c in CAMPOS]
+        reales = [v for v in valores if v is not None]
+        return sum(reales) / len(reales) if reales else 0.0
+    return max(candidatos, key=puntaje)
+
+
 def proponer(semilla: int | None = None, fijar: dict | None = None) -> dict:
     """Un plan que pasa las tres reglas contra el log actual.
 
@@ -214,10 +243,20 @@ def proponer(semilla: int | None = None, fijar: dict | None = None) -> dict:
     # automático no se puede quedar sin reel por una regla de estilo; lo que sí se queda es
     # el aviso, para saber que toca ampliar los ejes.
     for con_cuota in (True, False):
+        candidatos: list[dict] = []
         for _ in range(6000):
             plan = dict(zip(CAMPOS, [rng.choice(o) for o in opciones]))
-            if not validar(plan, previas, con_cuota=con_cuota):
-                return {**plan, "_relajado": "sin cuota"} if not con_cuota else plan
+            if validar(plan, previas, con_cuota=con_cuota):
+                continue
+            candidatos.append(plan)
+            # Se juntan unos cuantos VÁLIDOS antes de elegir, para que el aprendizaje tenga
+            # entre qué desempatar. Si no hay nada aprendido todavía, se queda el primero y
+            # esto cuesta lo mismo que antes.
+            if len(candidatos) >= 24:
+                break
+        if candidatos:
+            elegido = _desempatar(candidatos, rng)
+            return {**elegido, "_relajado": "sin cuota"} if not con_cuota else elegido
         combinaciones = list(itertools.product(*opciones))
         rng.shuffle(combinaciones)
         for combo in combinaciones:

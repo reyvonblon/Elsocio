@@ -7,11 +7,12 @@
 - Revisar sin quemar 30 min de render: `npx remotion still ContactoSocio hoja.png --props='{"clave":"demo"}' --browser-executable="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --gl=swiftshader`.
 
 ## En prueba / Pendiente
-- **3 reels de muestra renderizados (b2b / primera / demo), a la espera del visto bueno de Raymond.** Hasta que apruebe el formato NO se conecta al piloto automático.
-- **Falta conectar `ReelSocio` al pipeline**: `content_brain` todavía escribe frases sueltas y `content_manager` sigue llamando a `ReelObjetos`. Hay que hacer que el cerebro devuelva `ve` y `anim` por frase (vocabulario cerrado de `src/socio/tipos.ts`) y que el plan se lo dé `reel_plan.proponer()`. Sin eso no hay reel automático con el motor nuevo.
+- **6 reels de muestra renderizados**, uno por cromo (b2b/datos, primera/tipografía, demo/interfaz, comparativo/partido, caso/zoom, errores/objeto). **A la espera del visto bueno de Raymond.** `ig_auto_publish` sigue en 0.
+- **Pipeline conectado**: el cerebro escribe el storyboard (`ve` + `anim` por frase, vocabulario de `scripts/reel_visual.py`) y el plan se lo da `reel_plan.proponer_varios()`. Si un plano no dice qué se ve, o ignora el `visual` del plan, la pieza se rechaza antes de gastar voz y render. **Falta probarlo contra la API real** (las pruebas usan respuestas sintéticas).
 - `ig_auto_publish` está en **0**. Para publicar mañana hay que ponerlo en 1.
-- **El techo de originalidad no es el plan, es el repertorio visual**: 6 cromos y ~10 clases de vista. Cuando `reel_plan` avise de que relajó la cuota, lo que toca es añadir cromos/vistas, no bajar la regla.
-- Cola: 244 leads, cero interesados reales. Falta la 1ª venta. Cuello de botella: la PyME colombiana no publica a su gente en la web.
+- **Aprendizaje: cableado y apagado a propósito.** `scripts/reel_aprendizaje.py` cruza plan ↔ métricas, pero con alcance 3 toda ratio es ruido: no decide nada hasta tener 5 reels a 7 días con alcance ≥150 por valor de eje, y aun así solo desempata (25% de exploración fija). **El techo de originalidad no es el plan (162.000 combinaciones), es el repertorio visual**: 6 cromos. Se amplía con `redes/extraer_formato.py` + `contexto/biblioteca-formatos.md`.
+- **1ª venta cerrada (2026-11-28):** *Pago Auto Sanación* (Francis Jaramillo) — **$1,000 USD** cobrados en **$3.300.000 COP** (tasa preferencial $3.300 COP/USD). Registrada en `data/el_socio.db` tabla `ventas` y visible en el monitor móvil (`panel/monitor.html`).
+- Cola fría: 244 leads, cero interesados por correo frío todavía. Cuello de botella: la PyME colombiana no publica a su gente en la web.
 - Insights contra Meta funcionando (alcance 3, seguidores 2); faltan el puntaje y las 3 guardas, y no archivar un reel antes de 7 días. Contestar DMs/comentarios de IG no existe: el token no trae `instagram_manage_comments`. NZSTUDIO: buscado y no aparece.
 
 ## Descartado
