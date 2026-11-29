@@ -329,12 +329,22 @@ GH_PAGES_MAX_ARCHIVOS = 15  # conserva solo los últimos N; poda los viejos en c
 GH_PAGES_TIMEOUT_DEPLOY_SEG = 90
 
 
-def _ejecutar_git(args: list[str]) -> str:
+def _ejecutar_git(args: list[str], *, timeout: int = 30,
+                  env: dict[str, str] | None = None) -> str:
     resultado = subprocess.run(
-        ["git", *args], cwd=str(PROJECT_ROOT), check=True, timeout=30,
-        capture_output=True, text=True,
+        ["git", *args], cwd=str(PROJECT_ROOT), check=True, timeout=timeout,
+        capture_output=True, text=True, env=env,
     )
     return resultado.stdout
+
+
+def _nombres_de_media_en_remoto(base: str) -> list[str]:
+    """Qué archivos tiene hoy `docs/ig-media/` en el commit remoto `base`."""
+    try:
+        salida = _ejecutar_git(["ls-tree", "--name-only", f"{base}:docs/ig-media"])
+    except subprocess.CalledProcessError:
+        return []  # la carpeta todavía no existe en el remoto
+    return [n.strip().rstrip("/") for n in salida.splitlines() if n.strip()]
 
 
 def _podar_media_vieja_github_pages() -> list[str]:
@@ -351,33 +361,65 @@ def _podar_media_vieja_github_pages() -> list[str]:
 
 def subir_a_github_pages(ruta: Path) -> str:
     """Alternativa propia y confiable a servicios gratis de terceros: publica el archivo en
-    `docs/ig-media/` (el mismo GitHub Pages que ya sirve la landing) con un commit+push que
-    SOLO toca esa carpeta, y espera a que el deploy esté en vivo antes de devolver la URL
-    (Meta tiene que poder bajarla ya mismo, no en un rato)."""
+    `docs/ig-media/` (el mismo GitHub Pages que ya sirve la landing) y espera a que el deploy
+    esté en vivo antes de devolver la URL (Meta tiene que poder bajarla ya mismo).
+
+    El commit se construye con plumbing SOBRE `origin/main` y se empuja por su sha:
+    `commit-tree` + `push <sha>:main`. Así no toca la rama en la que esté el repo, ni el índice,
+    ni el working tree. Antes hacía `git add` + `commit` + `push HEAD:main`, y eso rompía de dos
+    formas que pasaron en vivo el 2026-11-29: trabajando en una rama (`reels-coherencia`) el push
+    salía rechazado por *non-fast-forward* y NADA se publicaba, y de paso los commits de media
+    caían dentro de la rama de trabajo.
+    """
     GH_PAGES_DOCS_DIR.mkdir(parents=True, exist_ok=True)
     destino = GH_PAGES_DOCS_DIR / ruta.name
-    shutil.copy2(ruta, destino)
-    borrados = _podar_media_vieja_github_pages()
-    rel_nuevo = str(destino.relative_to(PROJECT_ROOT))
+    if destino.resolve() != ruta.resolve():
+        shutil.copy2(ruta, destino)
+    _podar_media_vieja_github_pages()
+    conservar = {p.name for p in GH_PAGES_DOCS_DIR.glob("*") if p.is_file()}
 
-    try:
-        _ejecutar_git(["add", "--", rel_nuevo, *borrados])
-        pendiente = subprocess.run(
-            ["git", "diff", "--cached", "--quiet"], cwd=str(PROJECT_ROOT), timeout=15,
-        ).returncode != 0
-        if pendiente:
-            _ejecutar_git(["commit", "-m", f"Media IG: {ruta.name}"])
-            # `-c http.version=HTTP/1.1 -c http.postBuffer=524288000`: sin esto, el push de
-            # binarios (video/imagen) corta la conexión a mitad con "unexpected disconnect
-            # while reading sideband packet" en esta red — probado y confirmado en vivo.
-            _ejecutar_git([
-                "-c", "http.version=HTTP/1.1", "-c", "http.postBuffer=524288000",
-                "push", "origin", "HEAD:main",
-            ])
-    except subprocess.CalledProcessError as exc:
-        raise ErrorIG(f"git falló publicando en GitHub Pages: {(exc.stderr or '')[:300]}") from None
-    except subprocess.TimeoutExpired:
-        raise ErrorIG("git tardó demasiado publicando en GitHub Pages.") from None
+    ultimo_error = ""
+    for intento in range(2):  # si otra sesión empuja entre el fetch y el push, se reintenta
+        try:
+            _ejecutar_git(["fetch", "origin", "main"], timeout=120)
+            base = _ejecutar_git(["rev-parse", "origin/main"]).strip()
+            indice = PROJECT_ROOT / ".git" / f"index-ig-media-{os.getpid()}"
+            indice.unlink(missing_ok=True)
+            entorno = {**os.environ, "GIT_INDEX_FILE": str(indice)}
+            try:
+                _ejecutar_git(["read-tree", base], env=entorno)
+                blob = _ejecutar_git(["hash-object", "-w", "--", str(destino)],
+                                     timeout=120).strip()
+                _ejecutar_git(["update-index", "--add", "--cacheinfo",
+                               f"100644,{blob},docs/ig-media/{ruta.name}"], env=entorno)
+                for nombre in _nombres_de_media_en_remoto(base):
+                    if nombre != ruta.name and nombre not in conservar:
+                        _ejecutar_git(["update-index", "--force-remove",
+                                       f"docs/ig-media/{nombre}"], env=entorno)
+                arbol = _ejecutar_git(["write-tree"], env=entorno, timeout=120).strip()
+            finally:
+                indice.unlink(missing_ok=True)
+
+            arbol_base = _ejecutar_git(["rev-parse", f"{base}^{{tree}}"]).strip()
+            if arbol != arbol_base:
+                commit = _ejecutar_git(
+                    ["commit-tree", arbol, "-p", base, "-m", f"Media IG: {ruta.name}"]
+                ).strip()
+                # `-c http.version=HTTP/1.1 -c http.postBuffer=524288000`: sin esto, el push de
+                # binarios (video/imagen) corta la conexión a mitad con "unexpected disconnect
+                # while reading sideband packet" en esta red — probado y confirmado en vivo.
+                _ejecutar_git([
+                    "-c", "http.version=HTTP/1.1", "-c", "http.postBuffer=524288000",
+                    "push", "origin", f"{commit}:main",
+                ], timeout=600)
+                _ejecutar_git(["fetch", "origin", "main"], timeout=120)
+            break
+        except subprocess.CalledProcessError as exc:
+            ultimo_error = ((exc.stderr or "") + (exc.stdout or ""))[:300]
+            if intento == 1:
+                raise ErrorIG(f"git falló publicando en GitHub Pages: {ultimo_error}") from None
+        except subprocess.TimeoutExpired:
+            raise ErrorIG("git tardó demasiado publicando en GitHub Pages.") from None
 
     url = f"{GH_PAGES_BASE_URL}/{urllib.parse.quote(ruta.name)}"
     desde = time.time()
