@@ -217,8 +217,16 @@ def verificar_acceso_ig(cfg: dict[str, str] | None = None) -> dict[str, object]:
         return {"puede_publicar": False, "motivo": "falta_token",
                 "arreglo": "No hay IG_ACCESS_TOKEN en .env."}
     base = _url_base_graph(cfg)
+    # `debug_token` se consulta con el token de APP cuando hay credenciales. Un token de usuario
+    # del sistema NO puede inspeccionarse a sí mismo: Meta responde "(#100) You must provide an
+    # app access token, or a user access token that is an owner or developer of the app".
+    # Pasó en vivo el 2026-11-29 al instalar el primer SUAT. Sin credenciales de app se cae al
+    # propio token, que es lo que funcionaba con los tokens de usuario.
+    app_id = (cfg.get("IG_APP_ID") or "").strip()
+    app_secret = (cfg.get("IG_APP_SECRET") or "").strip()
+    inspector = f"{app_id}|{app_secret}" if app_id and app_secret else token
     try:
-        d = _graph_get(f"{base}/debug_token", {"input_token": token}, token).get("data", {})
+        d = _graph_get(f"{base}/debug_token", {"input_token": token}, inspector).get("data", {})
     except ErrorIG as exc:
         detalle = str(exc)
         # Caso real del 2026-11-26: la app está en modo Desarrollo y el dueño del token no tiene

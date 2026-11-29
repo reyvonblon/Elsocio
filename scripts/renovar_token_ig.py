@@ -206,7 +206,7 @@ def renovar(token_corto: str, *, dry_run: bool = False) -> dict:
     database.update_settings({
         "ig_access_token": pagina,
         "ig_token_refreshed_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-        "ig_token_tipo": "pagina",
+        "ig_token_tipo": "usuario_del_sistema" if origen == "sistema" else "pagina",
         "ig_token_vence": estado_pagina["vence_en"],
         "ig_token_origen": origen,
         "ig_token_estado": "no_vence" if estado_pagina["vence_en"] == "nunca" else "vigente",
