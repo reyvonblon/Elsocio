@@ -31,6 +31,7 @@ import argparse
 import json
 import os
 import sys
+from datetime import date
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -263,8 +264,26 @@ def leer_config_contenido(cfg: dict[str, str]) -> dict[str, object]:
     return base
 
 
+def creacion_pausada_hasta() -> str:
+    """Fecha hasta la que el cerebro NO crea piezas nuevas ('' = crea normal).
+
+    Sirve cuando ya hay una tanda hecha a mano esperando en la cola: seguir creando gastaría
+    saldo para piezas que se publicarían días después, y además meterían ruido en el orden.
+    Caduca sola por fecha.
+    """
+    if not database.DB_PATH.exists():
+        return ""
+    try:
+        hasta = (database.get_settings().get("content_pausa_creacion_hasta") or "").strip()
+    except Exception:  # noqa: BLE001 — sin BD se trabaja como siempre
+        return ""
+    return hasta if hasta >= date.today().isoformat() else ""
+
+
 def calcular_faltantes_hoy(conf: dict[str, object]) -> list[str]:
     """Calcula la secuencia intercalada de formatos que faltan crear hoy por variedad."""
+    if creacion_pausada_hasta():
+        return []
     max_total = int(conf["max_piezas"])
     if max_total <= 0:
         return []

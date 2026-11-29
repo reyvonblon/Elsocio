@@ -33,7 +33,8 @@ TIPOS_TS = RAIZ / "redes" / "video-logo" / "src" / "socio" / "tipos.ts"
 VISTAS = ("palabra", "dato", "barras", "chat", "bandeja", "agenda", "partido", "lista", "pieza", "sello")
 ANIMACIONES = ("entra", "golpe", "apila", "cuenta", "barre", "tacha", "empuja", "cae", "late", "escribe", "parte")
 PIEZAS = ("ficha", "agenda", "plano", "cuarto", "cuartoOk", "grid", "gridMal",
-          "lista", "regla", "boton", "ventana", "foto", "bandeja")
+          "lista", "regla", "boton", "ventana", "foto", "bandeja",
+          "galeria", "galeriaOk", "pedido")
 
 # Qué vistas pertenecen a cada visual dominante del plan. Al menos la mitad de los bloques
 # tiene que salir de la familia que pidió el plan; el resto puede respirar.
@@ -113,7 +114,10 @@ def esquema_plano() -> dict:
                           "pieza: cuál. ficha = ficha técnica · agenda = semana · plano = planta · "
                           "cuarto = espacio vacío · cuartoOk = espacio amoblado · grid = lote correcto · "
                           "gridMal = lote con fallas · lista = archivo viejo · regla = medida mal marcada · "
-                          "boton = resuelto · ventana = una aplicación · foto = foto borrosa · bandeja = bandeja.")},
+                          "boton = resuelto · ventana = una aplicación · foto = una foto de producto de verdad · "
+                          "bandeja = bandeja · galeria = las fotos que el negocio ya tiene, cada una sobre otro "
+                          "fondo · galeriaOk = esas mismas fotos ya parejas · pedido = pedido escrito a mano con "
+                          "una referencia tachada.")},
             "items": {"type": "array", "description": "barras: 2 o 3 barras comparadas.",
                       "items": {"type": "object", "additionalProperties": False, "properties": {
                           "et": {**txt, "description": "Nombre de la barra, corto."},
@@ -140,6 +144,11 @@ def esquema_plano() -> dict:
             "nuevos": {"type": "array", "items": {"type": "integer"}, "description": "agenda: casillas que se encienden en esta frase."},
             "a_titulo": {**txt, "description": "partido: título del lado A (el negocio sin resolver)."},
             "a_pie": {**txt, "description": "partido: línea pequeña del lado A."},
+            "a_pieza": {"type": "string", "enum": list(PIEZAS),
+                        "description": "partido: el objeto que se ve en el lado A. Úsalo casi siempre: "
+                                       "dos columnas de texto se leen como una diapositiva, no como una comparación."},
+            "b_pieza": {"type": "string", "enum": list(PIEZAS),
+                        "description": "partido: el objeto que se ve en el lado B."},
             "b_titulo": {**txt, "description": "partido: título del lado B (el que sí lo resolvió)."},
             "b_pie": {**txt, "description": "partido: línea pequeña del lado B."},
             "gana": {"type": "string", "enum": ["a", "b"], "description": "partido: qué lado se resalta."},
@@ -157,6 +166,17 @@ def normalizar_plano(bruto: dict, i: int) -> tuple[dict, str, str]:
     """Un plano del cerebro -> (ve, anim, marca). Lanza `VisualInvalido` si no se puede pintar."""
     if not isinstance(bruto, dict):
         raise VisualInvalido(f"bloque {i}: el plano no es un objeto")
+    # Un guion escrito a mano en `guiones.json` ya trae la vista armada (`ve` es el objeto, no
+    # el nombre). Se acepta tal cual: así el mismo storyboard sirve para el render directo y
+    # para el pipeline, y no hay dos formatos que mantener sincronizados.
+    if isinstance(bruto.get("ve"), dict):
+        armada = dict(bruto["ve"])
+        if str(armada.get("k")) not in VISTAS:
+            raise VisualInvalido(f"bloque {i}: vista desconocida {armada.get('k')!r}")
+        anim_ya = str(bruto.get("anim") or "").strip()
+        if anim_ya not in ANIMACIONES:
+            raise VisualInvalido(f"bloque {i}: 'anim' es {anim_ya!r} y tiene que ser una de {', '.join(ANIMACIONES)}")
+        return armada, anim_ya, _texto(bruto.get("marca"), 60)
     vista = str(bruto.get("ve") or "").strip()
     if vista not in VISTAS:
         raise VisualInvalido(f"bloque {i}: ESCENA VACÍA — 've' es {vista!r} y tiene que ser una de {', '.join(VISTAS)}")
@@ -237,6 +257,9 @@ def normalizar_plano(bruto: dict, i: int) -> tuple[dict, str, str]:
             ve["a"]["pie"] = _texto(bruto["a_pie"], 48)
         if bruto.get("b_pie"):
             ve["b"]["pie"] = _texto(bruto["b_pie"], 48)
+        for lado, campo in (("a", "a_pieza"), ("b", "b_pieza")):
+            if str(bruto.get(campo) or "") in PIEZAS:
+                ve[lado]["pieza"] = str(bruto[campo])
         if bruto.get("gana") in ("a", "b"):
             ve["gana"] = bruto["gana"]
     elif vista == "lista":

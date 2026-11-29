@@ -36,7 +36,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -107,8 +107,55 @@ def cargar_config_ig() -> dict[str, str]:
     return cfg
 
 
+def excepcion_de_mix() -> dict | None:
+    """Un mix distinto para unos días concretos, guardado en `settings.ig_mix_excepcion`.
+
+    Existe porque una tanda de reels hecha a mano no cabe en el mix orgánico: Raymond pidió
+    3 Reels + 1 Historia dos días seguidos para sacar las seis muestras. **Caduca sola** por
+    fecha — nadie tiene que acordarse de devolver el mix a la normalidad, que es justo el
+    tipo de trabajo manual que no queremos dejarle.
+    """
+    if not database.DB_PATH.exists():
+        return None
+    try:
+        crudo = (database.get_settings().get("ig_mix_excepcion") or "").strip()
+    except Exception:  # noqa: BLE001 — sin BD se usa el mix de siempre
+        return None
+    if not crudo:
+        return None
+    try:
+        datos = json.loads(crudo)
+    except ValueError:
+        return None
+    if str(datos.get("hasta", "")) < date.today().isoformat():
+        return None
+    return datos
+
+
+def publicar_desde() -> str:
+    """Fecha a partir de la cual se puede publicar ('' = ya). Caduca sola."""
+    if not database.DB_PATH.exists():
+        return ""
+    try:
+        desde = (database.get_settings().get("ig_publicar_desde") or "").strip()
+    except Exception:  # noqa: BLE001
+        return ""
+    return desde if desde > date.today().isoformat() else ""
+
+
 def limites_diarios_ig(cfg: dict[str, str]) -> dict[str, object]:
     """Topes diarios de publicación (por defecto: 2 Reels + 1 Post + 2 Historias = 5/día)."""
+    exc = excepcion_de_mix()
+    if exc:
+        por_tipo = {t: int(exc.get(t, 0)) for t in ("video", "post", "historia", "carrusel")}
+        return {
+            "total": sum(por_tipo.values()),
+            "usa_por_tipo": True,
+            "por_tipo": por_tipo,
+            "min_interval_min": int(exc.get("min_interval_min",
+                                            sales_agent._entero(cfg, "IG_MIN_INTERVAL_MINUTES", 75))),
+            "excepcion_hasta": exc.get("hasta", ""),
+        }
     max_videos = sales_agent._entero(cfg, "IG_DAILY_VIDEOS", 2)
     max_posts = sales_agent._entero(cfg, "IG_DAILY_POSTS", 1)
     max_historias = sales_agent._entero(cfg, "IG_DAILY_STORIES", 2)
@@ -910,6 +957,12 @@ def ciclo_publicacion_autonoma(*, cfg: dict[str, str] | None = None, dry_run: bo
     est = estado_ig(cfg)
     if not est["auto_publish"]:
         return {"ejecutado": False, "dry_run": dry_run, "razon": "modo_preview_esperando_aprobacion", "estado": est}
+    # Encender la publicación hoy para que empiece MAÑANA: sin esto, dejar la tanda lista una
+    # noche hacía que saliera esa misma noche. La fecha se deja de mirar sola cuando pasa.
+    desde = publicar_desde()
+    if desde:
+        return {"ejecutado": False, "dry_run": dry_run,
+                "razon": f"publicacion_programada_para_{desde}", "estado": est}
     if not est["credenciales_listas"] and not dry_run:
         return {"ejecutado": False, "dry_run": dry_run, "razon": "sin_credenciales_ig", "estado": est}
     if int(est["publicados_hoy"]) >= int(est["max_daily_posts"]):

@@ -189,21 +189,139 @@ export const NotaDeVoz: React.FC<{ segundos: string; acento?: string; semilla?: 
 );
 
 /** Foto borrosa: un cuadro con un degradado y grano. Sin stock, sin licencias. */
-export const FotoBorrosa: React.FC<{ ancho?: number }> = ({ ancho = 470 }) => (
-  <div
-    style={{
-      width: ancho,
-      height: ancho * 1.25,
-      borderRadius: 14,
-      border: `2px solid ${PALETA.linea}`,
-      background: "linear-gradient(145deg,#4a4038,#2a2520 46%,#3a3f44)",
-      filter: "blur(5px)",
-      boxShadow: "0 20px 50px rgba(0,0,0,0.7)",
-    }}
-  />
+/**
+ * Una foto de producto hecha con el celular. Antes esto era un rectángulo con un degradado
+ * gris: Raymond lo dijo claro —"cuando dice 'tu catálogo no necesita más fotos' solo aparece
+ * una cosa borrosa"—. Una escena que habla de fotos tiene que enseñar una foto, y para que se
+ * lea como foto hace falta que se vea un SUJETO: aquí hay producto, sombra, mesa y pared.
+ */
+export const FotoBorrosa: React.FC<{
+  ancho?: number;
+  /** 0..5: cambia el objeto y el fondo, para que dos fotos nunca sean la misma. */
+  semilla?: number;
+  /** Desenfoca y desatura, que es como salen de verdad las fotos de inventario. */
+  mala?: boolean;
+}> = ({ ancho = 470, semilla = 0, mala = true }) => {
+  const alto = Math.round(ancho * 1.25);
+  const paredes = ["#4b4038", "#3c4348", "#4a4440", "#39414a", "#4e4538", "#3f3f46"];
+  const productos = ["#c9c2b4", "#a8b0b6", "#cbb79a", "#9fb0a6", "#d0c4b0", "#b6b0bd"];
+  const pared = paredes[semilla % paredes.length];
+  const producto = productos[semilla % productos.length];
+  const ladeado = (semilla % 3) - 1;
+  return (
+    <div
+      style={{
+        width: ancho, height: alto, borderRadius: 14, overflow: "hidden",
+        border: "3px solid #e8e3d8", boxShadow: "0 18px 46px rgba(0,0,0,0.65)",
+        rotate: `${ladeado * 1.6}deg`, position: "relative",
+        filter: mala ? "blur(3px) saturate(0.7)" : "none",
+      }}
+    >
+      {/* pared y mesa: sin horizonte, cualquier recorte se lee como una mancha */}
+      <div style={{ position: "absolute", inset: 0, background: `linear-gradient(180deg, ${pared} 0%, ${pared}cc 58%, #241f1b 58.5%, #2e2721 100%)` }} />
+      {/* el reflejo de la ventana, que es lo que delata una foto de celular */}
+      <div style={{ position: "absolute", left: "-20%", top: "-30%", width: "70%", height: "120%", background: "linear-gradient(120deg, #ffffff22, transparent 60%)", rotate: "18deg" }} />
+      {/* sombra del producto sobre la mesa */}
+      <div style={{ position: "absolute", left: "50%", top: "72%", width: ancho * 0.52, height: alto * 0.05, translate: "-50% 0", borderRadius: "50%", background: "#0008", filter: "blur(6px)" }} />
+      {/* el producto */}
+      <div
+        style={{
+          position: "absolute", left: "50%", top: "41%", translate: "-50% -50%",
+          width: ancho * 0.52, height: alto * 0.56, borderRadius: 12,
+          background: `linear-gradient(135deg, ${producto} 0%, ${producto}aa 55%, #00000033 100%)`,
+          boxShadow: "inset -10px 0 18px rgba(0,0,0,0.25)",
+        }}
+      />
+      {/* la etiqueta colgando: el detalle que hace que se lea como producto y no como caja */}
+      <div style={{ position: "absolute", left: "50%", top: "26%", translate: `${ancho * 0.19}px 0`, width: ancho * 0.12, height: alto * 0.085, borderRadius: 4, backgroundColor: "#efe9dc" }} />
+    </div>
+  );
+};
+
+/**
+ * La galería del celular: las fotos que el negocio YA tiene, cada una sobre un fondo distinto.
+ * Es lo que hacía falta para la frase "tu catálogo no necesita más fotos" — una sola foto
+ * borrosa no decía nada, seis desparejas lo dicen solas.
+ */
+export const Galeria: React.FC<{ filas?: number; cols?: number; ordenada?: boolean; acento?: string }> = ({
+  filas = 3, cols = 3, ordenada = false, acento = PALETA.acento,
+}) => (
+  <div style={{ display: "grid", gridTemplateColumns: `repeat(${cols}, 1fr)`, gap: 14, width: 720 }}>
+    {Array.from({ length: filas * cols }).map((_, i) => (
+      <div
+        key={i}
+        style={{
+          aspectRatio: "1 / 1", borderRadius: 10, overflow: "hidden",
+          border: `2px solid ${ordenada ? acento + "66" : PALETA.linea}`,
+          position: "relative",
+        }}
+      >
+        <div
+          style={{
+            position: "absolute", inset: 0,
+            // Ordenada = el mismo fondo en todas. Desordenada = cada una por su lado, que es
+            // exactamente el problema del que habla el reel.
+            background: ordenada
+              ? "linear-gradient(180deg,#3a3a42 0%,#3a3a42 60%,#2a2a31 60.5%,#2a2a31 100%)"
+              : `linear-gradient(180deg,${["#4b4038", "#3c4348", "#5a4a3a", "#2f3a44", "#4a4440", "#39414a", "#53463c", "#36404a", "#45413c"][i % 9]} 0%,#22201e 62%)`,
+            filter: ordenada ? "none" : `blur(${(i % 3) * 0.9}px)`,
+          }}
+        />
+        <div
+          style={{
+            position: "absolute", left: "50%", top: "46%", translate: "-50% -50%",
+            width: ordenada ? "44%" : `${34 + (i % 4) * 7}%`,
+            height: ordenada ? "52%" : `${40 + (i % 3) * 9}%`,
+            borderRadius: 6,
+            background: ordenada ? "#cfc8ba" : ["#c9c2b4", "#a8b0b6", "#cbb79a", "#9fb0a6"][i % 4],
+            rotate: ordenada ? "0deg" : `${((i % 5) - 2) * 3}deg`,
+          }}
+        />
+      </div>
+    ))}
+  </div>
 );
 
-/** Regla con una medida marcada en rojo: el objeto de "salió dos centímetros corto". */
+/**
+ * El pedido escrito a mano, con una referencia tachada y corregida encima. Existe para no
+ * tener que volver a sacar la cuadrícula de celdas rojas cada vez que algo sale mal: Raymond
+ * la vio repetida entre reels ("los mismos folderes rojos").
+ */
+export const PedidoAMano: React.FC<{ lineas?: number; errorEn?: number; acento?: string }> = ({
+  lineas = 6, errorEn = 3, acento = PALETA.acento,
+}) => (
+  <div
+    style={{
+      width: 760, padding: "30px 34px", borderRadius: 6,
+      background: "linear-gradient(180deg,#efe7d4 0%,#e4dac3 100%)",
+      boxShadow: "0 20px 50px rgba(0,0,0,0.6)", rotate: "-1.2deg",
+    }}
+  >
+    <div style={{ fontFamily: FUENTE_UI, fontSize: 26, letterSpacing: "0.12em", color: "#6b6152", marginBottom: 22 }}>
+      PEDIDO · A MANO
+    </div>
+    {Array.from({ length: lineas }).map((_, i) => (
+      <div key={i} style={{ position: "relative", display: "flex", alignItems: "center", gap: 18, padding: "13px 0", borderBottom: "2px solid #d3c7ab" }}>
+        <div style={{ width: 92, height: 15, borderRadius: 3, backgroundColor: i === errorEn ? "#8a2b2b" : "#5d5446", opacity: i === errorEn ? 1 : 0.8 }} />
+        <div style={{ flex: 1, height: 13, borderRadius: 3, backgroundColor: "#6d6355", opacity: 0.5, width: `${54 + (i % 4) * 11}%` }} />
+        {i === errorEn && (
+          <>
+            {/* el tachón y la corrección encima: es la escena, no un adorno */}
+            {/* el tachón cruza la fila entera: antes era una marca suelta a la izquierda */}
+            <div style={{ position: "absolute", left: 0, right: 150, top: "50%", height: 4, backgroundColor: PALETA.marca, rotate: "-1deg" }} />
+            <div style={{ fontFamily: FUENTE_UI, fontSize: 24, fontWeight: 800, color: PALETA.marca }}>OTRA REF.</div>
+          </>
+        )}
+      </div>
+    ))}
+    <div style={{ marginTop: 20, display: "flex", justifyContent: "flex-end" }}>
+      <div style={{ fontFamily: FUENTE_UI, fontSize: 24, color: acento, backgroundColor: "#2a2419", padding: "6px 14px", borderRadius: 4 }}>
+        SALIÓ ASÍ
+      </div>
+    </div>
+  </div>
+);
+
 export const Regla: React.FC<{ ancho?: number; marcaEn?: number; acento?: string }> = ({
   ancho = 900,
   marcaEn = 0.72,

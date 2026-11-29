@@ -1,7 +1,7 @@
 import React from "react";
 import {
-  Agenda, AntesDespues, Bandeja, BotonGrande, Cuadricula, FichaTecnica, FotoBorrosa,
-  FUENTE_UI, ListaVieja, NotaDeVoz, PALETA, Plano, Regla, Ventana,
+  Agenda, AntesDespues, Bandeja, BotonGrande, Cuadricula, FichaTecnica, FotoBorrosa, Galeria,
+  FUENTE_UI, ListaVieja, NotaDeVoz, PALETA, PedidoAMano, Plano, Regla, Ventana,
 } from "../objetos/piezas";
 import type { MensajeChat, PiezaId, Ve } from "./tipos";
 
@@ -232,17 +232,20 @@ export const AgendaViva: React.FC<{ ocupados: number[]; nuevos?: number[]; acent
 // ------------------------------------------------------------------ partido A | B
 
 export const Partido: React.FC<{
-  a: { titulo: string; pie?: string }; b: { titulo: string; pie?: string }; gana?: "a" | "b"; acento: string; revelado: number;
+  a: { titulo: string; pie?: string; pieza?: PiezaId };
+  b: { titulo: string; pie?: string; pieza?: PiezaId };
+  gana?: "a" | "b"; acento: string; revelado: number;
 }> = ({ a, b, gana, acento, revelado }) => {
   /*
     Pantalla partida de verdad: dos columnas altas que ocupan el cuadro. La primera versión
     dibujaba dos cajas del alto de su texto y quedaban flotando en medio de un lienzo negro —
     se leía como dos tarjetas de visita, no como un A contra B.
   */
-  const lado = (l: { titulo: string; pie?: string }, esGanador: boolean, letra: string, signo: number) => (
+  const lado = (l: { titulo: string; pie?: string; pieza?: PiezaId }, esGanador: boolean, letra: string, signo: number) => (
     <div
       style={{
         flex: 1,
+        minWidth: 0,
         minHeight: 860,
         padding: "40px 34px",
         backgroundColor: esGanador ? "#12150e" : "#101014",
@@ -269,10 +272,16 @@ export const Partido: React.FC<{
         </div>
         <div style={{ flex: 1, height: 2, backgroundColor: esGanador ? acento : PALETA.linea }} />
       </div>
-      <div style={{ fontSize: 60, fontWeight: 900, lineHeight: 1.04, color: TEXTO_CLARO, letterSpacing: "-0.025em" }}>
+      <div style={{ fontSize: l.pieza ? 46 : 60, fontWeight: 900, lineHeight: 1.04, color: TEXTO_CLARO, letterSpacing: "-0.025em" }}>
         {l.titulo}
       </div>
-      <div style={{ flex: 1 }} />
+      {/* El objeto manda sobre el texto: es lo que hace dinámica la comparación. */}
+      {l.pieza && (
+        <div style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", overflow: "hidden" }}>
+          {(PIEZA_CHICA[l.pieza] ?? PIEZA[l.pieza])(acento)}
+        </div>
+      )}
+      {!l.pieza && <div style={{ flex: 1 }} />}
       {l.pie && (
         <div style={{ fontSize: 36, lineHeight: 1.3, color: esGanador ? acento : PALETA.textoApagado }}>{l.pie}</div>
       )}
@@ -360,8 +369,47 @@ const PIEZA: Record<PiezaId, (acento: string) => React.ReactNode> = {
   regla: (a) => <Regla ancho={880} marcaEn={0.74} acento={a} />,
   boton: (a) => <BotonGrande texto="RESUELTO" color={a} />,
   ventana: (a) => <Ventana ancho={860} lineas={6} acento={a} />,
-  foto: () => <FotoBorrosa ancho={470} />,
+  foto: () => <FotoBorrosa ancho={560} semilla={2} />,
   bandeja: (a) => <Bandeja filas={5} sinLeer={4} acento={a} />,
+  galeria: (a) => <Galeria acento={a} />,
+  galeriaOk: (a) => <Galeria ordenada acento={a} />,
+  pedido: (a) => <PedidoAMano acento={a} />,
+};
+
+/**
+ * Una pieza encogida dentro de una caja de tamaño fijo.
+ *
+ * La caja hace falta: `scale` encoge lo que se VE pero no la caja de maquetación, así que un
+ * plano de 800 px seguía ocupando 800 px y las dos columnas del partido sumaban más que el
+ * lienzo — la columna B se salía por la derecha. Con un contenedor fijo y `overflow: hidden`,
+ * el objeto cabe y queda centrado.
+ */
+const Chica: React.FC<{ esc: number; children: React.ReactNode }> = ({ esc, children }) => (
+  <div style={{ width: 376, height: 300, position: "relative", overflow: "hidden" }}>
+    <div style={{ position: "absolute", left: "50%", top: "50%", translate: "-50% -50%", scale: String(esc) }}>
+      {children}
+    </div>
+  </div>
+);
+
+/** Versión reducida de cada pieza, para que quepa dentro de una columna del partido. */
+const PIEZA_CHICA: Partial<Record<PiezaId, (acento: string) => React.ReactNode>> = {
+  plano: (a) => <Chica esc={0.42}><Plano resaltado={2} acento={a} /></Chica>,
+  cuarto: (a) => <Chica esc={0.42}><AntesDespues acento={a} /></Chica>,
+  cuartoOk: (a) => <Chica esc={0.42}><AntesDespues amoblado acento={a} /></Chica>,
+  ficha: (a) => <Chica esc={0.48}><FichaTecnica campos={["MEDIDAS", "TELAS", "COSTURAS"]} acento={a} /></Chica>,
+  foto: () => <Chica esc={1}><FotoBorrosa ancho={230} semilla={4} /></Chica>,
+  grid: () => <Chica esc={0.46}><Cuadricula filas={4} cols={5} /></Chica>,
+  gridMal: () => <Chica esc={0.46}><Cuadricula filas={4} cols={5} falladas={[2, 7, 11, 14]} /></Chica>,
+  lista: () => <Chica esc={0.46}><ListaVieja lineas={6} /></Chica>,
+  regla: (a) => <Chica esc={0.38}><Regla ancho={880} marcaEn={0.74} acento={a} /></Chica>,
+  agenda: (a) => <Chica esc={0.42}><Agenda ocupados={[1, 4, 9]} acento={a} /></Chica>,
+  ventana: (a) => <Chica esc={0.42}><Ventana ancho={860} lineas={5} acento={a} /></Chica>,
+  bandeja: (a) => <Chica esc={0.42}><Bandeja filas={4} sinLeer={3} acento={a} /></Chica>,
+  boton: (a) => <Chica esc={0.6}><BotonGrande texto="RESUELTO" color={a} /></Chica>,
+  pedido: (a) => <Chica esc={0.46}><PedidoAMano lineas={5} acento={a} /></Chica>,
+  galeria: (a) => <Chica esc={0.46}><Galeria filas={3} cols={3} acento={a} /></Chica>,
+  galeriaOk: (a) => <Chica esc={0.46}><Galeria filas={3} cols={3} ordenada acento={a} /></Chica>,
 };
 
 // ------------------------------------------------------------------ el despachador

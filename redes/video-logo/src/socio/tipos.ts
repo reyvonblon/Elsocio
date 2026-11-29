@@ -90,7 +90,11 @@ export const firmaPlan = (p: Plan): string =>
 /** Las piezas de `objetos/piezas.tsx` que se pueden pedir por nombre. */
 export type PiezaId =
   | "ficha" | "agenda" | "plano" | "cuarto" | "cuartoOk" | "grid" | "gridMal"
-  | "lista" | "regla" | "boton" | "ventana" | "foto" | "bandeja";
+  | "lista" | "regla" | "boton" | "ventana" | "foto" | "bandeja"
+  /** La galería del celular: las fotos que el negocio ya tiene, cada una por su lado. */
+  | "galeria" | "galeriaOk"
+  /** El pedido escrito a mano, con una referencia tachada. */
+  | "pedido";
 
 export type MensajeChat = {
   de: "ellos" | "tu" | "socio";
@@ -119,8 +123,17 @@ export type Ve =
   | { k: "bandeja"; filas: number; sinLeer: number; etiqueta?: string }
   /** Semana con huecos: `nuevos` son las casillas que se encienden en esta frase. */
   | { k: "agenda"; ocupados: number[]; nuevos?: number[]; etiqueta?: string }
-  /** Pantalla partida A | B. */
-  | { k: "partido"; a: { titulo: string; pie?: string }; b: { titulo: string; pie?: string }; gana?: "a" | "b" }
+  /**
+   * Pantalla partida A | B. Cada lado puede llevar un OBJETO además del título: sin eso el
+   * formato era dos columnas de texto, y Raymond lo dijo —"aparecen las cosas en palabras,
+   * no en objetos; sería más dinámica la animación con los objetos".
+   */
+  | {
+      k: "partido";
+      a: { titulo: string; pie?: string; pieza?: PiezaId };
+      b: { titulo: string; pie?: string; pieza?: PiezaId };
+      gana?: "a" | "b";
+    }
   /** Lista numerada que se va marcando. */
   | { k: "lista"; titulo?: string; items: string[]; marcado?: number }
   /** Una de las piezas dibujadas que ya existen. */

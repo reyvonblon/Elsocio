@@ -463,11 +463,13 @@
           "k": "partido",
           "a": {
             "titulo": "Un dibujo a mano",
-            "pie": "«más o menos así»"
+            "pie": "«más o menos así»",
+            "pieza": "plano"
           },
           "b": {
             "titulo": "La cocina, vista",
-            "pie": "antes de cortar nada"
+            "pie": "antes de cortar nada",
+            "pieza": "cuartoOk"
           }
         },
         "anim": "parte",
@@ -479,11 +481,13 @@
           "k": "partido",
           "a": {
             "titulo": "Dijo que sí",
-            "pie": "sin saber a qué"
+            "pie": "sin saber a qué",
+            "pieza": "ventana"
           },
           "b": {
             "titulo": "Dijo que sí",
-            "pie": "a lo que estaba viendo"
+            "pie": "a lo que estaba viendo",
+            "pieza": "cuartoOk"
           },
           "gana": "b"
         },
@@ -496,11 +500,13 @@
           "k": "partido",
           "a": {
             "titulo": "«No era ese tirador»",
-            "pie": "ni ese color"
+            "pie": "ni ese color",
+            "pieza": "cuarto"
           },
           "b": {
             "titulo": "«Quedó igual»",
-            "pie": "a lo que aprobó"
+            "pie": "a lo que aprobó",
+            "pieza": "cuartoOk"
           },
           "gana": "b"
         },
@@ -513,11 +519,13 @@
           "k": "partido",
           "a": {
             "titulo": "Rehace la puerta",
-            "pie": "la madera sale de su bolsillo"
+            "pie": "la madera sale de su bolsillo",
+            "pieza": "regla"
           },
           "b": {
             "titulo": "Entrega el día que dijo",
-            "pie": "y no vuelve"
+            "pie": "y no vuelve",
+            "pieza": "agenda"
           },
           "gana": "b"
         },
@@ -530,11 +538,13 @@
           "k": "partido",
           "a": {
             "titulo": "Tercera semana",
-            "pie": "en la misma cocina"
+            "pie": "en la misma cocina",
+            "pieza": "gridMal"
           },
           "b": {
             "titulo": "Midiendo la siguiente",
-            "pie": "el mismo mes"
+            "pie": "el mismo mes",
+            "pieza": "plano"
           },
           "gana": "b"
         },
@@ -547,11 +557,13 @@
           "k": "partido",
           "a": {
             "titulo": "Trabaja igual de bien",
-            "pie": "nadie lo discute"
+            "pie": "nadie lo discute",
+            "pieza": "plano"
           },
           "b": {
             "titulo": "Enseña lo que va a entregar",
-            "pie": "esa es toda la diferencia"
+            "pie": "esa es toda la diferencia",
+            "pieza": "cuartoOk"
           },
           "gana": "b"
         },
@@ -564,11 +576,13 @@
           "k": "partido",
           "a": {
             "titulo": "Las que rehiciste",
-            "pie": "este año"
+            "pie": "este año",
+            "pieza": "gridMal"
           },
           "b": {
             "titulo": "Las que aprobaron viendo",
-            "pie": "ninguna"
+            "pie": "ninguna",
+            "pieza": "boton"
           },
           "gana": "b"
         },
@@ -596,8 +610,8 @@
         "voz": "Tu catálogo no necesita más fotos.",
         "ve": {
           "k": "pieza",
-          "id": "foto",
-          "etiqueta": "LA QUE YA TIENES"
+          "id": "galeria",
+          "etiqueta": "LAS QUE YA TIENES"
         },
         "anim": "empuja",
         "marca": "más fotos"
@@ -606,8 +620,8 @@
         "voz": "A una tienda se lo armé con las que ya tenía.",
         "ve": {
           "k": "pieza",
-          "id": "gridMal",
-          "etiqueta": "LO QUE HABÍA"
+          "id": "foto",
+          "etiqueta": "UNA DE ESAS"
         },
         "anim": "entra",
         "marca": "las que ya tenía"
@@ -626,7 +640,7 @@
         "voz": "Era que cada producto estaba sobre un fondo distinto.",
         "ve": {
           "k": "pieza",
-          "id": "gridMal",
+          "id": "galeria",
           "etiqueta": "CADA UNO A SU AIRE"
         },
         "anim": "barre",
@@ -636,7 +650,7 @@
         "voz": "Los puse todos en el mismo plano, con la misma luz.",
         "ve": {
           "k": "pieza",
-          "id": "grid",
+          "id": "galeriaOk",
           "etiqueta": "MISMO PLANO"
         },
         "anim": "empuja",
@@ -738,7 +752,7 @@
         "voz": "La tercera: el pedido se arma a mano y llega con una referencia cambiada.",
         "ve": {
           "k": "pieza",
-          "id": "gridMal",
+          "id": "pedido",
           "etiqueta": "UNA CAMBIADA"
         },
         "anim": "barre",
@@ -758,7 +772,7 @@
         "voz": "Si se actualiza solo desde tu propia lista, las tres se caen de una vez.",
         "ve": {
           "k": "pieza",
-          "id": "ventana",
+          "id": "boton",
           "etiqueta": "AL DÍA"
         },
         "anim": "empuja",
