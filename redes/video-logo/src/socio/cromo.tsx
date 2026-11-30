@@ -14,12 +14,26 @@ import type { Piel } from "./piel";
  * su propia posición de subtítulo y su propia tipografía.
  */
 
+/**
+ * CÓMO SE REPARTE EL CUADRO. Seis disposiciones de verdad, no una sola con el texto arriba o
+ * abajo.
+ *
+ * Raymond, 2026-11-29: *"hay una sola maquetación"*. Y sobraba negro — el tercio de abajo
+ * vacío en casi todos, incumpliendo nuestra propia regla (§3.5: "un solo mundo, nunca un fondo
+ * vacío"). Las dos cosas eran la misma: una banda de texto y un objeto centrado flotando.
+ *
+ *   centro      objeto grande al medio, subtítulo debajo          (zoom)
+ *   pleno       la palabra ocupa el cuadro, lectura silenciosa    (tipografía)
+ *   sangre      el objeto llega a los bordes, texto encima        (interfaz)
+ *   apilado     todo alineado a un margen, con pie de página      (datos)
+ *   desplazado  el objeto se sale por la izquierda, texto a la derecha (objeto)
+ *   apaisado    el objeto ocupa la mitad baja a lo ancho          (partido)
+ */
+export type Composicion = "centro" | "pleno" | "sangre" | "apilado" | "desplazado" | "apaisado";
+
 export type Cromo = {
-  /** Dónde va el subtítulo: arriba (editorial), abajo (sobre interfaz) o ninguno (la tipografía ES el visual). */
-  subtitulo: "arriba" | "abajo" | "ninguno";
+  composicion: Composicion;
   tamSubtitulo: number;
-  /** Centro vertical del contenido, en px del lienzo de 1920. */
-  centroY: number;
   fondo: React.ReactNode;
   /** Rótulo en monoespaciada de la esquina superior izquierda. */
   rotulo: string;
@@ -96,18 +110,115 @@ const FondoPartido: React.FC<{ acento: string }> = ({ acento }) => (
 export const cromoDe = (plan: Plan, acento: string): Cromo => {
   switch (plan.visual) {
     case "tipografia":
-      return { subtitulo: "ninguno", tamSubtitulo: 0, centroY: 900, fondo: <FondoPleno acento={acento} />, rotulo: ROTULO.tipografia };
+      return { composicion: "pleno", tamSubtitulo: 38, fondo: <FondoPleno acento={acento} />, rotulo: ROTULO.tipografia };
     case "interfaz":
-      return { subtitulo: "abajo", tamSubtitulo: 46, centroY: 840, fondo: <FondoPantalla acento={acento} />, rotulo: ROTULO.interfaz };
+      return { composicion: "sangre", tamSubtitulo: 46, fondo: <FondoPantalla acento={acento} />, rotulo: ROTULO.interfaz };
     case "datos":
-      return { subtitulo: "arriba", tamSubtitulo: 44, centroY: 940, fondo: <FondoPautado acento={acento} />, rotulo: ROTULO.datos };
+      return { composicion: "apilado", tamSubtitulo: 44, fondo: <FondoPautado acento={acento} />, rotulo: ROTULO.datos };
     case "partido":
-      return { subtitulo: "arriba", tamSubtitulo: 46, centroY: 1000, fondo: <FondoPartido acento={acento} />, rotulo: ROTULO.partido };
+      return { composicion: "apaisado", tamSubtitulo: 46, fondo: <FondoPartido acento={acento} />, rotulo: ROTULO.partido };
     case "zoom":
-      return { subtitulo: "abajo", tamSubtitulo: 48, centroY: 900, fondo: <FondoPantalla acento={acento} />, rotulo: ROTULO.zoom };
+      return { composicion: "centro", tamSubtitulo: 48, fondo: <FondoPantalla acento={acento} />, rotulo: ROTULO.zoom };
     default:
-      return { subtitulo: "arriba", tamSubtitulo: 52, centroY: 1010, fondo: <FondoRejilla acento={acento} />, rotulo: ROTULO.objeto };
+      return { composicion: "desplazado", tamSubtitulo: 50, fondo: <FondoRejilla acento={acento} />, rotulo: ROTULO.objeto };
   }
+};
+
+/**
+ * Dónde va cada cosa, en píxeles del lienzo de 1080x1920.
+ *
+ * Zona segura de Reels: Instagram tapa ~220 arriba, ~380 abajo y ~160 a la derecha. El TEXTO
+ * no sale de ahí nunca. El OBJETO sí puede salirse —que se corte por un borde es justo lo que
+ * hace que el cuadro deje de parecer una diapositiva— pero nunca por la derecha, que es donde
+ * está la columna de botones de la app.
+ */
+export const LUGAR: Record<Composicion, {
+  ancho: number;
+  objeto: React.CSSProperties;
+  sub: React.CSSProperties;
+  /**
+   * Cuánto se agranda el objeto dentro de su hueco, y desde dónde crece.
+   *
+   * Hace falta porque las vistas tienen un tamaño propio (una conversación mide lo que miden
+   * sus burbujas) y ese tamaño no sabe nada del hueco que le tocó: el objeto quedaba pequeño
+   * en medio del cuadro y debajo sobraban seiscientos píxeles de negro — la tercera cosa que
+   * Raymond señaló.
+   *
+   * Va en `transform: scale`, no en la propiedad suelta `scale`: `transform` crea bloque
+   * contenedor para los `position: absolute` de dentro (las piezas encogidas del partido), y
+   * con la propiedad suelta se anclaban al lienzo entero. Tampoco pisa a los verbos de
+   * animación, que usan las propiedades `scale` y `translate` por separado.
+   */
+  escala: number;
+  origen: string;
+  /** Ancho forzado de la plancha de material, cuando la composición lo pide. */
+  plancha?: number;
+  /**
+   * `true` solo donde salirse del cuadro ES el efecto (la pantalla a sangre). En el resto hay
+   * que acotar: al agrandar el objeto, una plancha de 968 px por 1,16 son 1123 px sobre un
+   * lienzo de 1080 y la hoja aparecía cortada por los dos lados a la vez — que no se lee como
+   * una decisión, se lee como un fallo de maquetación.
+   */
+  desborda?: boolean;
+  /**
+   * Dónde y de qué tamaño va la hoja CUANDO LLEVA EL TEXTO ESCRITO ENCIMA (pieles de papel,
+   * bloc y cartel impreso).
+   *
+   * No se puede reutilizar `objeto`: esas composiciones sacan el objeto por el borde a
+   * propósito, y un objeto cortado está bien pero un TEXTO cortado no se lee. Así que la hoja
+   * se estrecha para poder moverse dentro del cuadro en vez de salirse de él — con 968 px de
+   * ancho solo quedan 112 de juego y todas las composiciones acababan siendo la misma hoja
+   * centrada.
+   */
+  soporte: { ancho: number; objeto: React.CSSProperties };
+}> = {
+  centro: {
+    ancho: 940,
+    objeto: { left: "50%", top: 850, translate: "-50% -50%" },
+    sub: { left: 80, right: 170, bottom: 400 },
+    escala: 1.16, origen: "center center",
+    soporte: { ancho: 940, objeto: { left: "50%", top: 900, translate: "-50% -50%" } },
+  },
+  pleno: {
+    ancho: 980,
+    objeto: { left: "50%", top: 800, translate: "-50% -50%" },
+    sub: { left: 110, right: 190, bottom: 330 },
+    escala: 1, origen: "center center",
+    soporte: { ancho: 976, objeto: { left: "50%", top: 880, translate: "-50% -50%" } },
+  },
+  sangre: {
+    // el objeto arranca arriba y crece hacia abajo hasta donde empieza el texto: la pantalla
+    // no cabe en el cuadro, y eso es exactamente lo que se quiere contar
+    ancho: 1000,
+    objeto: { left: "50%", top: 340, translate: "-50% 0" },
+    sub: { left: 60, right: 170, bottom: 400 },
+    escala: 1.08, origen: "center top",
+    plancha: 1000, desborda: true,
+    soporte: { ancho: 1000, objeto: { left: "50%", top: 400, translate: "-50% 0" } },
+  },
+  apilado: {
+    // todo colgando de un mismo margen izquierdo, como una página maquetada
+    ancho: 880,
+    objeto: { left: 96, top: 640 },
+    sub: { left: 96, right: 180, top: 268 },
+    escala: 1.2, origen: "left top",
+    soporte: { ancho: 888, objeto: { left: 96, top: 470 } },
+  },
+  desplazado: {
+    // el objeto se sale POR LA IZQUIERDA (nunca por la derecha, ahí está la botonera de IG)
+    ancho: 900,
+    objeto: { left: -150, top: 610 },
+    sub: { left: 300, right: 170, bottom: 400 },
+    escala: 1.24, origen: "left top",
+    soporte: { ancho: 848, objeto: { left: 40, top: 520 } },
+  },
+  apaisado: {
+    ancho: 968,
+    objeto: { left: "50%", top: 1120, translate: "-50% -50%" },
+    sub: { left: 80, right: 170, top: 258 },
+    escala: 1.04, origen: "center center",
+    soporte: { ancho: 968, objeto: { left: "50%", top: 1020, translate: "-50% -50%" } },
+  },
 };
 
 // ------------------------------------------------------------------ tarjeta de cierre

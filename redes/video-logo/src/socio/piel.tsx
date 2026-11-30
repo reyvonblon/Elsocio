@@ -2,6 +2,7 @@ import React from "react";
 import { staticFile } from "remotion";
 import { FUENTE_UI, LogoSocio, PALETA } from "../objetos/piezas";
 import type { Formato, Plan } from "./tipos";
+import type { MecanismoSub } from "./subtitulo";
 
 /**
  * LA PIEL: de qué MATERIAL está hecho el reel.
@@ -75,6 +76,14 @@ export type Piel = {
   textura: "fibra" | "grano" | "renglones" | "scanline" | "ninguna";
   /** Filtro CSS sobre el objeto que va dentro. Es lo que lo convierte en otro material. */
   filtroObjeto: string;
+
+  /**
+   * Cómo se marca el énfasis en el subtítulo. NO es un estilo: es un mecanismo distinto
+   * (subrayar a lápiz, rodear, tachar, calar sobre tinta plana…). Ver `socio/subtitulo.tsx`:
+   * cambiar solo la tipografía sobre la misma caja de color dejaba los seis reels con el
+   * mismo subtítulo, que es lo que más se mira de todo el reel.
+   */
+  subtitulo: MecanismoSub;
 
   // --- la esquina y la tarjeta final
   esquina: "rotulo" | "sello" | "pie" | "ninguna";
@@ -153,6 +162,7 @@ export const PIEL: Record<Formato, Piel> = {
     cursiva: false,
     escalaTexto: 0.92,
     giro: -1.1,
+    subtitulo: "subrayado",
     esquina: "sello",
   } as Piel,
 
@@ -168,6 +178,7 @@ export const PIEL: Record<Formato, Piel> = {
     cursiva: false,
     escalaTexto: 1.0,
     giro: 1.4,
+    subtitulo: "circulo",
     esquina: "ninguna",        // un bloc no lleva rótulo de cadena de televisión
   } as Piel,
 
@@ -199,6 +210,7 @@ export const PIEL: Record<Formato, Piel> = {
     // menos saturación y más contraste: deja de parecer un vector y empieza a parecer un
     // objeto fotografiado con luz dura
     filtroObjeto: "saturate(0.5) contrast(1.16) brightness(1.18)",
+    subtitulo: "sumario",
     esquina: "pie",
   },
 
@@ -226,6 +238,7 @@ export const PIEL: Record<Formato, Piel> = {
     relleno: 48,
     textura: "grano",
     filtroObjeto: "saturate(0.34) contrast(1.06) brightness(1.14) hue-rotate(-12deg)",
+    subtitulo: "cita",
     esquina: "ninguna",
   },
 
@@ -252,6 +265,7 @@ export const PIEL: Record<Formato, Piel> = {
     relleno: 44,
     textura: "ninguna",
     filtroObjeto: "grayscale(0.78) brightness(1.1) contrast(0.92)",
+    subtitulo: "barra",
     esquina: "rotulo",
   },
 
@@ -279,6 +293,7 @@ export const PIEL: Record<Formato, Piel> = {
     relleno: 44,
     textura: "ninguna",
     filtroObjeto: "grayscale(0.9) brightness(1.06) sepia(0.12)",
+    subtitulo: "tachado",
     esquina: "sello",
   },
 
@@ -306,6 +321,7 @@ export const PIEL: Record<Formato, Piel> = {
     relleno: 46,
     textura: "ninguna",
     filtroObjeto: "invert(1) hue-rotate(180deg) saturate(1.3) contrast(1.18)",
+    subtitulo: "banda",
     esquina: "rotulo",
   },
 
@@ -332,6 +348,7 @@ export const PIEL: Record<Formato, Piel> = {
     relleno: 30,
     textura: "scanline",
     filtroObjeto: "saturate(1.08) brightness(1.04)",
+    subtitulo: "pildora",
     esquina: "rotulo",
   },
 };
@@ -422,10 +439,6 @@ export const Textura: React.FC<{ piel: Piel; acento: string }> = ({ piel, acento
  */
 export const ANCHO_PLANCHA = 968;
 
-/** Cuánto espacio queda DENTRO de la plancha de esta piel, descontado su relleno. */
-export const anchoDeContenido = (piel: Piel, enPlancha: boolean): number =>
-  enPlancha ? ANCHO_PLANCHA - 2 * piel.relleno : 920;
-
 /**
  * Las cuatro cruces de registro y las cotas del borde. Son lo que convierte un recuadro con
  * borde fino en una hoja de especificación: el material técnico no se reconoce por el color,
@@ -472,8 +485,10 @@ export const Plancha: React.FC<{
    * cifra, la tarjeta final). Ver `esVistaDeTexto` en `socio/vistas.tsx`.
    */
   filtrar?: boolean;
+  /** Alto mínimo. Sube cuando la hoja lleva además el texto escrito encima. */
+  minAlto?: number;
   children: React.ReactNode;
-}> = ({ piel, acento, ancho, filtrar = true, children }) => {
+}> = ({ piel, acento, ancho, filtrar = true, minAlto = 620, children }) => {
   const registro = piel.material === "imprenta";
   /*
     Un soporte propio (papel, cartel) necesita TAMAÑO DE SOPORTE. La primera versión dejaba
@@ -488,7 +503,7 @@ export const Plancha: React.FC<{
       style={{
         position: "relative",
         width: ancho ?? (propio ? ANCHO_PLANCHA : undefined),
-        minHeight: propio ? 620 : undefined,
+        minHeight: propio ? minAlto : undefined,
         display: propio ? "flex" : undefined,
         flexDirection: propio ? "column" : undefined,
         justifyContent: propio ? "center" : undefined,
@@ -506,7 +521,14 @@ export const Plancha: React.FC<{
     >
       <Textura piel={piel} acento={acento} />
       {piel.material === "tecnico" && <MarcasDeCota acento={acento} />}
-      <div style={{ position: "relative", filter: filtrar ? piel.filtroObjeto : "none" }}>{children}</div>
+      {/*
+        Solo el PRIMER hijo pasa por el filtro de material; lo que venga detrás (el subtítulo
+        escrito en el soporte) se dibuja en su tinta y no se invierte.
+      */}
+      {React.Children.map(children, (hijo, i) =>
+        i === 0
+          ? <div style={{ position: "relative", filter: filtrar ? piel.filtroObjeto : "none" }}>{hijo}</div>
+          : hijo)}
     </div>
   );
 };

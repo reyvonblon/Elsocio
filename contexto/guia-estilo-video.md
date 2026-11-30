@@ -561,3 +561,61 @@ no es un producto, y una caja con líneas rectas no es un plano.
    tonos de la misma tinta, sombra proyectada bajo los muebles altos y reflejo en el suelo. Sin
    meter un tono nuevo en la paleta — importante, porque la piel de cartel impreso le da la vuelta
    a la luminancia y un color inventado sale por donde no se espera.
+
+### §18 ter — Las tres cosas que seguían iguales (2026-11-29, noche)
+
+Con la piel puesta y los objetos dibujados, Raymond: *"mejoraron mucho pero siento que se puede
+mejorar"*. Lo que quedaba eran tres cosas, y las tres eran la misma: **el cuadro se repartía
+siempre igual**.
+
+#### 1. El subtítulo era uno solo
+
+Texto blanco centrado, una palabra metida en caja de acento, rayita de avance. Cambiarle la
+familia tipográfica no arregló nada: **la mecánica es lo que el ojo reconoce**, y la mecánica
+era una. Ahora hay ocho, una por formato (`socio/subtitulo.tsx`), y **ninguna es una caja de
+color**:
+
+| Mecanismo | Cómo marca | Formato |
+|---|---|---|
+| `subrayado` | trazo de lápiz por debajo | primera (nota a máquina) |
+| `circulo` | rodeado a mano, como quien señala | errores (bloc de taller) |
+| `sumario` | antetítulo con folio, filete y cursiva | caso (revista) |
+| `cita` | cursiva con la marca en **redonda** | pregunta (libro) |
+| `barra` | franja con índice y bloques de avance | b2b (especificación) |
+| `tachado` | corregido encima, en rojo | mito (corrección) |
+| `banda` | tinta plana con la marca **calada** | comparativo (cartel) |
+| `pildora` | subtítulo de video con barrido | demo (pantalla) |
+
+El trazo del subrayado, del círculo y del tachado sale del mismo motor que el boceto de la
+cocina (`socio/trazo.ts`): es la misma mano.
+
+#### 2. Había una sola maquetación
+
+Banda de texto arriba o abajo, objeto centrado flotando. Seis disposiciones reales, por el eje
+`visual` (`LUGAR` en `socio/cromo.tsx`): `centro`, `pleno`, `sangre` (el objeto llega a los
+bordes), `apilado` (todo colgando de un margen, con folio y filete), `desplazado` (el objeto se
+sale por la izquierda) y `apaisado`.
+
+**El objeto puede salirse del cuadro; el texto no.** Y nunca por la derecha: ahí está la
+botonera de Instagram. Por eso las pieles con soporte propio (papel, bloc, cartel) tienen su
+propio juego de sitios (`soporte`): llevan el texto escrito encima, así que la hoja se
+**estrecha** para poder moverse dentro del cuadro en vez de salirse de él.
+
+#### 3. Sobraba negro
+
+Tres causas y tres arreglos:
+
+- **El objeto no sabía cuánto hueco tenía.** Cada composición trae su `escala` y su `origen`, en
+  `transform: scale` (no en la propiedad suelta `scale`, que no crea bloque contenedor y
+  desanclaba los `position: absolute` de dentro). Ojo: hay que **acotar** el ancho resultante —
+  968 px por 1,16 son 1123 sobre un lienzo de 1080 y la hoja salía cortada por los dos lados,
+  que no se lee como una decisión sino como un fallo. Solo `sangre` desborda a propósito, y aun
+  así con el escalado justo para que no se coma el texto de dentro.
+- **El texto flotaba fuera del soporte.** Un reel que durante veinte segundos es una hoja de
+  papel no puede tener la frase en un rectángulo negro por debajo de la hoja: se lee como la
+  foto de un papel con un pie, no como un papel escrito. Con soporte propio, el subtítulo va
+  **dentro** de la plancha (y fuera del div filtrado, que si no el filtro de material lo
+  invertiría).
+- **Nada tocaba el suelo.** Una banda baja con el acento muy rebajado, para que el objeto se
+  apoye en algo en vez de flotar. Es la regla §3.5 que ya teníamos escrita ("un solo mundo,
+  nunca un fondo vacío") y que estábamos incumpliendo en los seis reels.
