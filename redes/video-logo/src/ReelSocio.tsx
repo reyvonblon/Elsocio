@@ -73,6 +73,16 @@ export type PropsSocio = {
   duracionFrames?: number;
   /** Duraciones por frase, para pruebas sin voz. */
   tiempos?: number[];
+  /**
+   * En qué punto de cada bloque se toma la hoja de contacto, de 0 a 1.
+   *
+   * Por defecto 0,78: el bloque ya asentado, que es donde se revisa si la escena coincide con
+   * la frase. Pero a 0,78 la animación YA PASÓ — la entrada del material, la frase entrando
+   * palabra por palabra y el trazo de la marca están todos terminados, y no hay forma de
+   * revisarlos sin gastar media hora de render. Con `instante: 0.12` se ven las entradas y
+   * con `0.5` el latido de en medio.
+   */
+  instante?: number;
 };
 
 // ------------------------------------------------------------------ guion
@@ -166,8 +176,15 @@ export const CuadroSocio: React.FC<PropsSocio & { frame: number }> = (crudo) => 
   const bloque = bloques[tramo.i];
   const enCierre = seg >= fin;
 
-  const t = (seg - tramo.inicio) / Math.max(0.1, tramo.fin - tramo.inicio);
-  const { estilo, revelado, trazo } = animar(bloque.anim, t);
+  const durBloque = Math.max(0.1, tramo.fin - tramo.inicio);
+  const t = (seg - tramo.inicio) / durBloque;
+  const { estilo, revelado, trazo } = animar(bloque.anim, t, {
+    movimiento: piel.movimiento,
+    // la semilla lleva el índice del bloque: dos planos seguidos no derivan hacia el mismo
+    // sitio, que si no el reel entero parece irse cayendo hacia un lado
+    semilla: tramo.i * 977 + bloque.voz.length,
+    duracionSeg: durBloque,
+  });
   const vis = interpolate(seg, [fin, fin + 0.45], [0, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp" });
 
   /*
@@ -227,6 +244,7 @@ export const CuadroSocio: React.FC<PropsSocio & { frame: number }> = (crudo) => 
       piel={piel}
       indice={tramo.i}
       total={tramos.length}
+      duracionSeg={durBloque}
       sobreClaro={subEnSoporte && piel.soporteClaro}
     />
   );
@@ -234,8 +252,23 @@ export const CuadroSocio: React.FC<PropsSocio & { frame: number }> = (crudo) => 
   const laVista = (
     <>
       <Vista ve={bloque.ve} acento={acentoVista} revelado={revelado} trazo={trazo} piel={piel} tinta={tinta} ancho={ancho} />
+      {/*
+        La etiqueta LLEGA DESPUÉS, no con el objeto.
+
+        Es un segundo latido dentro del bloque, y hace falta de verdad: con bloques de 3,5 a
+        4,5 s, un solo cambio visual al principio deja tres segundos de lámina quieta, y la
+        guía §1 dice "ningún plano estático más de 90 frames". Además tiene sentido narrativo:
+        primero se ve la cosa, después se nombra.
+      */}
       {"etiqueta" in bloque.ve && bloque.ve.etiqueta && (
-        <Pildora texto={bloque.ve.etiqueta} color={acentoVista} fuente={piel.fuenteUI} />
+        <div
+          style={{
+            opacity: interpolate(t, [0.46, 0.58], [0, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp" }),
+            scale: String(interpolate(t, [0.46, 0.62], [0.86, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp" })),
+          }}
+        >
+          <Pildora texto={bloque.ve.etiqueta} color={acentoVista} fuente={piel.fuenteUI} />
+        </div>
       )}
     </>
   );
@@ -387,7 +420,7 @@ export const ContactoSocio: React.FC<PropsSocio> = (crudo) => {
             salía recortada por la derecha.
           */}
           <div style={{ position: "absolute", width: 1080, height: 1920, transform: `scale(${esc})`, transformOrigin: "top left" }}>
-            <CuadroSocio frame={Math.round((tr.inicio + (tr.fin - tr.inicio) * 0.78) * FPS)} {...props} />
+            <CuadroSocio frame={Math.round((tr.inicio + (tr.fin - tr.inicio) * (crudo.instante ?? 0.78)) * FPS)} {...props} />
           </div>
         </div>
       ))}

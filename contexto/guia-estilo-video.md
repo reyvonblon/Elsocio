@@ -619,3 +619,74 @@ Tres causas y tres arreglos:
 - **Nada tocaba el suelo.** Una banda baja con el acento muy rebajado, para que el objeto se
   apoye en algo en vez de flotar. Es la regla §3.5 que ya teníamos escrita ("un solo mundo,
   nunca un fondo vacío") y que estábamos incumpliendo en los seis reels.
+
+### §18 quater — El movimiento (2026-11-29, madrugada)
+
+Raymond: *"¿algo más que podamos arreglarle para que sean más dinámicos y únicos los videos y la
+animación?"*. Sí: la animación era el único eje sin tocar, y el diagnóstico salió de medir los
+seis reels contra **nuestra propia guía §1**, que no es opinión — son los números que sacamos de
+las referencias que él eligió.
+
+| Reel | s/bloque | §1: nada quieto más de 3 s |
+|---|---|---|
+| primera | 2,2 s | ✓ |
+| caso | 2,7 s | ✓ |
+| errores · demo | 3,5 s | ✗ |
+| comparativo | 4,0 s | ✗ |
+| b2b | 4,5 s | ✗ |
+
+Cuatro de seis lo incumplían, y eran justo los lentos.
+
+#### Lo que se construyó
+
+**El movimiento es ahora DOS CAPAS que se componen, más una deriva.**
+
+- **La entrada la manda el MATERIAL** (`Movimiento` en la piel del formato) — era el último
+  sitio donde la piel no había llegado: una hoja, una pantalla y un cartel entraban todos con
+  la misma opacidad y los mismos 48 px. Ahora: `asienta` (papel: cae poco, llega girada y se
+  endereza), `revela` (copia fotográfica: solo densidad), `traza` (plano: se dibuja de
+  izquierda a derecha, como un plotter), `estampa` (cartel: la prensa, llega de golpe y
+  rebota), `desliza` (pantalla: empuja desde abajo).
+- **El comportamiento lo manda el VERBO del guion**: qué pasa durante la frase. No cambia.
+- **La deriva** no para nunca: 7-14 px y un 1,5% de acercamiento repartidos en todo el bloque,
+  con la dirección sacada de la semilla del bloque para que dos planos seguidos no deriven
+  hacia el mismo sitio. Si se nota como un efecto, está mal: es lo que separa "hay una cámara"
+  de "hay una diapositiva", y no mete un solo elemento nuevo en pantalla.
+
+**Tres latidos por bloque, en vez de uno.** (1) el objeto llega a la manera de su material,
+(2) el trazo de la marca se dibuja **cuando la voz llega a esa palabra** —estimado por
+caracteres sobre la duración real del bloque, que `voice_engine` mide sobre el audio—, y (3) la
+etiqueta **aterriza después**, al 46%: primero se ve la cosa, después se nombra. Con eso, un
+bloque de 4,5 s pasa de un cambio visual a tres, uno cada segundo y pico.
+
+**La frase entra palabra por palabra.** Guía §1: *"la frase no aparece de golpe, entra palabra
+por palabra en medio segundo"* (9-18 frames). Lo teníamos escrito y no lo hacíamos. La ráfaga
+dura **0,45 s en todos los bloques** —no un porcentaje—, o en uno de 4,5 s la frase tardaría más
+de un segundo en acabar de aparecer. Lo mismo vale para la entrada del objeto.
+
+#### Cuatro cosas que costaron una pasada
+
+1. **Las tres capas no se pueden devolver como tres objetos de estilo.** `translate`, `scale` y
+   `rotate` son propiedades sueltas: la última pisa a las anteriores. Se suman en números y se
+   componen al final.
+2. **Si el verbo dice una dirección, manda el verbo.** Un `cae` (entra desde arriba) sobre una
+   piel de pantalla (desliza desde abajo) se cancelaba solo y la cosa entraba desde ningún
+   sitio.
+3. **Una caja no parte de línea.** El tramo marcado va en UNA entrada solo para los tres
+   mecanismos que dibujan un trazo encima; en los otros cinco, una marca de cinco palabras era
+   una caja de 700 px que se salía del cartel.
+4. **El calado no se hace con una caja por palabra.** Cinco recuadros seguidos con hueco entre
+   ellos se leen como cinco fallos. Se hace con el color del papel sobre la tinta, sin caja —
+   que es como se hace de verdad.
+
+#### Cómo se revisa la animación sin renderizar
+
+La hoja de contacto toma cada bloque al 78%, donde todo está ya asentado y la animación **ya
+pasó**. Por eso `ContactoSocio` acepta `instante`:
+
+```bash
+npx remotion still ContactoSocio /tmp/t.png --props='{"clave":"b2b","instante":0.14}' ...
+```
+
+`0.12`-`0.15` para ver las entradas, `0.5` para el latido de en medio, por defecto `0.78` para
+revisar que la escena coincide con la frase.

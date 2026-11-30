@@ -3,6 +3,7 @@ import { staticFile } from "remotion";
 import { FUENTE_UI, LogoSocio, PALETA } from "../objetos/piezas";
 import type { Formato, Plan } from "./tipos";
 import type { MecanismoSub } from "./subtitulo";
+import type { Movimiento } from "./anim";
 
 /**
  * LA PIEL: de qué MATERIAL está hecho el reel.
@@ -85,6 +86,14 @@ export type Piel = {
    */
   subtitulo: MecanismoSub;
 
+  /**
+   * Cómo LLEGA lo que se ve. Es el último sitio donde la piel no había llegado: una hoja de
+   * papel, una pantalla y un cartel impreso entraban todos con la misma opacidad y los mismos
+   * 48 px de desplazamiento. Una hoja se asienta, una copia se revela, un plano se traza, un
+   * cartel se estampa y una pantalla desliza.
+   */
+  movimiento: Movimiento;
+
   // --- la esquina y la tarjeta final
   esquina: "rotulo" | "sello" | "pie" | "ninguna";
 };
@@ -162,6 +171,7 @@ export const PIEL: Record<Formato, Piel> = {
     cursiva: false,
     escalaTexto: 0.92,
     giro: -1.1,
+    movimiento: "asienta",
     subtitulo: "subrayado",
     esquina: "sello",
   } as Piel,
@@ -178,6 +188,7 @@ export const PIEL: Record<Formato, Piel> = {
     cursiva: false,
     escalaTexto: 1.0,
     giro: 1.4,
+    movimiento: "asienta",
     subtitulo: "circulo",
     esquina: "ninguna",        // un bloc no lleva rótulo de cadena de televisión
   } as Piel,
@@ -210,6 +221,7 @@ export const PIEL: Record<Formato, Piel> = {
     // menos saturación y más contraste: deja de parecer un vector y empieza a parecer un
     // objeto fotografiado con luz dura
     filtroObjeto: "saturate(0.5) contrast(1.16) brightness(1.18)",
+    movimiento: "revela",
     subtitulo: "sumario",
     esquina: "pie",
   },
@@ -238,6 +250,7 @@ export const PIEL: Record<Formato, Piel> = {
     relleno: 48,
     textura: "grano",
     filtroObjeto: "saturate(0.34) contrast(1.06) brightness(1.14) hue-rotate(-12deg)",
+    movimiento: "revela",
     subtitulo: "cita",
     esquina: "ninguna",
   },
@@ -265,6 +278,7 @@ export const PIEL: Record<Formato, Piel> = {
     relleno: 44,
     textura: "ninguna",
     filtroObjeto: "grayscale(0.78) brightness(1.1) contrast(0.92)",
+    movimiento: "traza",
     subtitulo: "barra",
     esquina: "rotulo",
   },
@@ -293,6 +307,7 @@ export const PIEL: Record<Formato, Piel> = {
     relleno: 44,
     textura: "ninguna",
     filtroObjeto: "grayscale(0.9) brightness(1.06) sepia(0.12)",
+    movimiento: "traza",
     subtitulo: "tachado",
     esquina: "sello",
   },
@@ -321,6 +336,7 @@ export const PIEL: Record<Formato, Piel> = {
     relleno: 46,
     textura: "ninguna",
     filtroObjeto: "invert(1) hue-rotate(180deg) saturate(1.3) contrast(1.18)",
+    movimiento: "estampa",
     subtitulo: "banda",
     esquina: "rotulo",
   },
@@ -348,6 +364,7 @@ export const PIEL: Record<Formato, Piel> = {
     relleno: 30,
     textura: "scanline",
     filtroObjeto: "saturate(1.08) brightness(1.04)",
+    movimiento: "desliza",
     subtitulo: "pildora",
     esquina: "rotulo",
   },
