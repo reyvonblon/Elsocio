@@ -67,7 +67,7 @@ _PROPIEDADES_PIEZA = {
         "type": "string",
         "enum": ["video", "post", "historia", "carrusel"],
         "description": (
-            "Formato de la pieza ('video' = Reel 1080x1920 de 18-28 s con voz humana y escena "
+            "Formato de la pieza ('video' = Reel 1080x1920 de 14-22 s con voz humana y escena "
             "isométrica; 'post' = imagen 1080x1350 de frase contundente; 'historia' = vertical "
             "1080x1920 directa para Stories; 'carrusel' = varias láminas 1080x1350 que se deslizan: "
             "portada con el gancho, una idea por lámina y lámina de cierre)."
@@ -85,9 +85,11 @@ _PROPIEDADES_PIEZA = {
         "type": "array",
         "items": {"type": "string"},
         "description": (
-            "Para 'video' (Reel): de 5 a 7 bloques cortos (4 a 9 palabras cada uno) armando un "
-            "arco A vs B completo (dolor actual -> consecuencia -> giro -> primer paso -> ejecución "
-            "-> cambio de estado resuelto) para durar 18 a 28 s hablados. "
+            "Para 'video' (Reel): bloques cortos (4 a 9 palabras cada uno) armando un arco A vs B "
+            "completo (dolor actual -> consecuencia -> giro -> primer paso -> ejecución -> cambio "
+            "de estado resuelto). CUÁNTOS y cuántas palabras EN TOTAL lo manda el `ritmo` del plan "
+            "que viene en el contexto, y el código rechaza la pieza si se pasa: "
+            + reel_plan.texto_presupuesto() + " "
             "Para 'historia': 1 o 2 frases breves de apoyo. Para 'post': lista vacía []. "
             "Para 'carrusel': de 3 a 6 láminas (una idea por lámina, 8 a 22 palabras cada una), en orden: "
             "el error común, lo que cuesta, el giro, cómo se resuelve paso a paso y cómo queda resuelto."
@@ -347,8 +349,9 @@ def construir_system_prompt_contenido() -> str:
         "'repite el trabajo', 'pierde el cliente'), nunca de dinero.\n"
         "- PROHIBIDO escribir números o dígitos (ni precios, ni porcentajes, ni '3 pasos', ni '10x'): "
         "si enumeras, usa palabras ('Primero', 'Luego', 'Resultado') sin caer en palabras de escala monetaria.\n"
-        "- En Reels ('video'): estructura SIEMPRE un contraste A vs B rico de 5 a 7 bloques hablados "
-        "(duración objetivo 18 a 28 segundos con voz neuronal humana). Empieza mostrando los dos lados o "
+        "- En Reels ('video'): estructura SIEMPRE un contraste A vs B rico, con los bloques y las "
+        "palabras que pida el `ritmo` del plan (ver el presupuesto más abajo; ningún reel pasa de 22 "
+        "segundos hablados). Empieza mostrando los dos lados o "
         "el error común, desarrolla el sistema paso a paso y remata con el cambio de estado visible.\n"
         "- En Historias ('historia'): impacto vertical directo y cercano de lectura rápida (gancho fuerte + "
         "1 o 2 líneas de apoyo en `bloques` + cierre invitando a responder la historia por mensaje directo).\n"
@@ -378,8 +381,10 @@ def construir_system_prompt_contenido() -> str:
         "- EL PLAN MANDA. Cada Reel viene con un PLAN de seis ejes en el contexto (estructura, "
         "narrador, gancho, visual dominante, ritmo y cierre). Lo elige el código, no tú, y existe "
         "para que dos reels no sean el mismo video con otro nicho. Escribe el guion PARA ese plan: "
-        "si dice narrador en primera persona, habla en 'yo'; si dice ritmo rápido, frases más "
-        "cortas y menos bloques; si dice cierre con pregunta flotando, el cierre es una pregunta.\n"
+        "si dice narrador en primera persona, habla en 'yo'; si dice cierre con pregunta "
+        "flotando, el cierre es una pregunta. El `ritmo` NO cambia el largo del reel (ninguno "
+        "pasa de 22 s): cambia la DENSIDAD — rápido son muchas frases apretadas, pausado son "
+        "menos frases con más aire y más peso cada una.\n"
         "- STORYBOARD obligatorio (`planos`): UN plano por frase, en orden (gancho, cada bloque, "
         "cierre). Cada plano dice QUÉ SE VE (`ve`) y CÓMO SE MUEVE (`anim`) mientras suena esa "
         "frase. Lo que se ve tiene que ser literalmente lo que la frase nombra: si la voz dice "
@@ -498,8 +503,8 @@ def construir_contexto_creativo(*, tipo_forzado: str = "", formatos_lote: list[s
         partes.append(
             "PLAN OBLIGATORIO de cada REEL de hoy (lo eligió el código, no se cambia; escribe el "
             "guion y el storyboard PARA este plan):\n" + "\n".join(filas)
-            + "\n\nRitmo: rapido = 15-20 s hablados (5 a 6 bloques, frases cortas) · medio = 25-30 s "
-              "(6 a 7 bloques) · pausado = 35-45 s (7 a 8 bloques, frases más largas)."
+            + "\n\nPRESUPUESTO POR RITMO (lo revisa el código, no es una sugerencia): "
+            + reel_plan.texto_presupuesto()
         )
 
     if formatos_lote:
@@ -988,6 +993,14 @@ class CerebroContenido:
         bloques = [" ".join(str(b).split()).strip() for b in bloques_raw if str(b).strip()][:content_manager.MAX_BLOQUES]
         if tipo == "video" and len(bloques) < 2:
             return False, "un video Reel necesita al menos 2 bloques de desarrollo"
+        if tipo == "video":
+            # El presupuesto de duración por `ritmo` (`reel_plan`). Se rechaza, no se recorta: el
+            # ÚLTIMO bloque es el cierre hablado del reel, así que truncar dejaría la pieza sin
+            # cierre — peor que no tenerla. El reintento del cerebro la vuelve a escribir corta.
+            ritmo_plan = (plan_reel or {}).get("ritmo")
+            fallos_pre = reel_plan.revisar_presupuesto(ritmo_plan, [gancho, *bloques])
+            if fallos_pre:
+                return False, "presupuesto de duración: " + "; ".join(fallos_pre)
         if tipo == "carrusel":
             if len(bloques) < content_manager.MIN_LAMINAS_CARRUSEL:
                 return False, (f"un carrusel necesita al menos {content_manager.MIN_LAMINAS_CARRUSEL} "

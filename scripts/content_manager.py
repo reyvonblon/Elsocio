@@ -56,7 +56,12 @@ MIN_LAMINAS_CARRUSEL = 3
 MAX_LAMINAS_CARRUSEL = 6
 CIERRE_CARRUSEL_DEFECTO = "Escríbenos tu caso por mensaje directo"
 
-# Un reel de El Socio: gancho en pantalla desde el frame 1, estructura A vs B (5-8 bloques -> 18-28 s).
+# Un reel de El Socio: gancho en pantalla desde el frame 1, estructura A vs B.
+# Esto es el techo TÉCNICO (lo que el motor y los recortes de este módulo aguantan), no el
+# presupuesto: cuántos bloques y cuántas palabras lleva un reel lo manda el eje `ritmo` del plan
+# en `reel_plan.PRESUPUESTO_RITMO` / `reel_plan.revisar_presupuesto()`, que rechaza mucho antes
+# de llegar aquí. Hasta el 2026-11-30 este 8 era el único límite y por eso los seis primeros
+# guiones salieron todos con 8 bloques: el modelo satura el techo que encuentra.
 MAX_BLOQUES = 8
 TIMEOUT_RENDER = 1800  # segundos; el render por frames en este Mac puede tardar ~15-20 min en reels largos
 

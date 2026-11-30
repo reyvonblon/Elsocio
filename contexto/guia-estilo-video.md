@@ -690,3 +690,49 @@ npx remotion still ContactoSocio /tmp/t.png --props='{"clave":"b2b","instante":0
 
 `0.12`-`0.15` para ver las entradas, `0.5` para el latido de en medio, por defecto `0.78` para
 revisar que la escena coincide con la frase.
+
+---
+
+## §19 EL LARGO NO LO DECIDE EL RITMO (2026-11-30)
+
+El eje `ritmo` se oye desde el 29-nov (`voice_engine.DELTAS_RATE_RITMO`: tasa de palabra y
+respiración). Pero eso son ±13 %. **Lo que decide cuánto dura un reel es el número de palabras**,
+y hasta hoy eso no lo regulaba nadie: el único límite era `content_manager.MAX_BLOQUES = 8` y el
+modelo lo saturaba siempre. Los seis primeros guiones salieron **todos con 8 bloques** y entre 59
+y 113 palabras — de 19,8 s a 38,6 s.
+
+Medido sobre esos seis (palabras ÷ duración real del mp3): `rapido` ≈ 3,62 pal/s · `medio` ≈ 3,27
+· `pausado` ≈ 3,18.
+
+**La regla nueva: `ritmo` cambia la DENSIDAD, no el largo.** Los tres aterrizan en la misma
+ventana corta y lo que cambia es cuántas frases caben dentro: rápido son muchas frases apretadas,
+pausado son pocas con aire y más peso cada una.
+
+| ritmo | bloques (+ gancho) | palabras totales | ~segundos |
+|---|---|---|---|
+| rapido | 5 a 6 (6-7 frases) | 60 a 72 | 17-20 s |
+| medio | 4 a 5 (5-6 frases) | 52 a 64 | 16-20 s |
+| pausado | 3 a 4 (4-5 frases) | 44 a 56 | 14-18 s |
+
+**Por qué el presupuesto NO crece con el ritmo** (el prompt pedía justo lo contrario: *"pausado =
+35-45 s, 7 a 8 bloques, frases más largas"*): si creciera, un `pausado` sería lento **y** largo —
+las dos cosas se suman— y un tercio de los reels viviría en 35-42 s. La única señal de retención
+real que hay dice que ahí se muere: **16 s retuvo el 53 % y 23,5 s el 27 %**, y ésa fue la única
+pieza con 0 guardados y 0 compartidos.
+
+**Dos números, no uno** (`scripts/reel_plan.py`):
+- La **horquilla** (`PRESUPUESTO_RITMO`) es el objetivo de estilo y es lo que va en el prompt.
+- La **pared** (`pared()`, derivada de `TECHO_SEGUNDOS = 22` y los pal/s medidos) es donde se
+  rechaza la pieza. Un modelo que pide 72 palabras y escribe 74 no puede costar un día sin
+  contenido: solo hay 2 reintentos. Lo que se tira es lo que de verdad está largo.
+
+Se rechaza, no se recorta: el **último bloque es el cierre hablado** del reel, así que truncar
+dejaría la pieza sin cierre. Y va en código (`revisar_presupuesto`, llamado desde
+`content_brain._validar_propuesta` y desde `reel_plan.revisar_guion`) y no en el prompt: el prompt
+viejo es exactamente la prueba de que una instrucción se diluye.
+
+**Los guiones que ya están en `reels_log.md` no se tocan.** `revisar_guion` se salta el
+presupuesto si el guion ya está registrado: es una pieza ya locutada y renderizada (en cola o
+publicada), rechazarla no la acorta y solo bloquearía un `repiel_reels.py` que es seguro. Los
+cuatro de la cola (25 demo, 27 comparativo, 28 caso, 29 errores) salen como están, por decisión
+de Raymond el 30-nov. La regla aplica desde el reel #30.

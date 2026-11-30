@@ -80,6 +80,131 @@ def _cuota(campo: str) -> tuple[int, int]:
     return math.ceil(FACTOR_VENTANA * n), MAX_POR_VALOR
 
 
+# ------------------------------------------------------------ presupuesto de duración
+#
+# El eje `ritmo` ya se OYE desde el 29-nov (`voice_engine.DELTAS_RATE_RITMO` y
+# `FACTOR_PAUSA_RITMO`): tasa de palabra y respiración. Pero eso son ±13%. Lo que de verdad
+# decide cuánto dura un reel es el NÚMERO DE PALABRAS, y eso no lo regulaba nadie: los seis
+# primeros guiones salieron TODOS con 8 bloques (el techo técnico de `content_manager`) y entre
+# 59 y 113 palabras — de 19,8 s a 38,6 s.
+#
+# Medido sobre esos seis (palabras ÷ duración real del mp3 locutado):
+#   rapido ≈ 3,62 pal/s · medio ≈ 3,27 pal/s · pausado ≈ 3,18 pal/s
+#
+# Por qué el presupuesto NO crece con el ritmo (y el prompt viejo decía justo lo contrario,
+# "pausado = 35-45 s, 7 a 8 bloques, frases más largas"): si creciera, un `pausado` sería lento
+# Y largo —las dos cosas se suman en la misma dirección— y un tercio de los reels viviría en
+# 35-42 s. La única señal de retención real que hay dice que ahí se muere: la pieza de 16 s
+# retuvo el 53% y la de 23,5 s el 27%, y ésa fue la única con 0 guardados y 0 compartidos.
+#
+# Así que `ritmo` decide DENSIDAD, no duración: los tres aterrizan en la misma ventana corta
+# (14-20 s) y lo que cambia es cuántas frases caben dentro. Rápido = muchas frases apretadas;
+# pausado = pocas con aire. Va en código y no en el prompt porque un prompt se diluye en tres
+# semanas (es exactamente lo que pasó aquí) y una guarda no se negocia.
+PAL_POR_SEGUNDO = {"rapido": 3.62, "medio": 3.27, "pausado": 3.18}
+
+# Lo que se le PIDE al cerebro: la horquilla de densidad de cada ritmo.
+PRESUPUESTO_RITMO = {
+    "rapido":  {"bloques": (6, 7), "palabras": (60, 72)},
+    "medio":   {"bloques": (5, 6), "palabras": (52, 64)},
+    "pausado": {"bloques": (4, 5), "palabras": (44, 56)},
+}
+RITMO_DEFECTO = "medio"
+
+# Y la PARED, que es otra cosa. Dos números separados a propósito:
+#
+#   - La horquilla de arriba es un objetivo de estilo y va en el prompt. Un modelo que pide 60-72
+#     palabras aterriza en 74 de vez en cuando, y tumbar la pieza por eso costaría un día sin
+#     contenido (solo hay 2 reintentos). Eso rompería la regla de "todo automático".
+#   - La pared es de DURACIÓN, que es lo único con un dato detrás (16 s → 53% de retención ·
+#     23,5 s → 27%). Se rechaza la pieza cuando se pasa de 22 s hablados estimados, venga del
+#     ritmo que venga. Los seis primeros guiones: 113 y 98 palabras se habrían rechazado, 89 y
+#     86 también, 64 y 59 habrían pasado.
+#
+# Así el guion se escribe a un objetivo apretado y solo se tira a la basura lo que de verdad
+# está largo. La pared en palabras se deriva de los pal/s medidos: no hay un número a mano que
+# alguien tenga que mantener sincronizado.
+TECHO_SEGUNDOS = 22.0
+SUELO_SEGUNDOS = 11.0
+MARGEN_BLOQUES = 1   # un bloque de más se perdona; dos no
+
+
+def presupuesto(ritmo: str | None) -> dict:
+    """(bloques, palabras) permitidos para ese ritmo. Un ritmo desconocido cae en `medio`."""
+    return PRESUPUESTO_RITMO.get((ritmo or "").strip().lower(), PRESUPUESTO_RITMO[RITMO_DEFECTO])
+
+
+def max_bloques(ritmo: str | None) -> int:
+    return presupuesto(ritmo)["bloques"][1]
+
+
+def segundos_estimados(palabras: int, ritmo: str | None) -> float:
+    """Duración hablada estimada. Es una estimación: la real la da el mp3 locutado."""
+    return palabras / PAL_POR_SEGUNDO.get((ritmo or "").strip().lower(), PAL_POR_SEGUNDO[RITMO_DEFECTO])
+
+
+def contar_palabras(frases) -> int:
+    return sum(len(str(f).split()) for f in frases if str(f).strip())
+
+
+def pared(ritmo: str | None) -> dict:
+    """Dónde se rechaza de verdad: (bloques, palabras) máximos y mínimos."""
+    pps = PAL_POR_SEGUNDO.get((ritmo or "").strip().lower(), PAL_POR_SEGUNDO[RITMO_DEFECTO])
+    pre = presupuesto(ritmo)
+    return {
+        "bloques": (max(4, pre["bloques"][0] - MARGEN_BLOQUES), pre["bloques"][1] + MARGEN_BLOQUES),
+        "palabras": (int(SUELO_SEGUNDOS * pps), int(TECHO_SEGUNDOS * pps)),
+    }
+
+
+def revisar_presupuesto(ritmo: str | None, frases: list[str]) -> list[str]:
+    """Fallos de presupuesto de un guion ya escrito (frases habladas, en orden). Contra la PARED."""
+    muro = pared(ritmo)
+    bmin, bmax = muro["bloques"]
+    pmin, pmax = muro["palabras"]
+    n = len([f for f in frases if str(f).strip()])
+    pal = contar_palabras(frases)
+    fallos: list[str] = []
+    if n > bmax:
+        fallos.append(f"ritmo {ritmo}: {n} bloques, el techo es {bmax}")
+    elif n < bmin:
+        fallos.append(f"ritmo {ritmo}: {n} bloques, el suelo es {bmin}")
+    if pal > pmax:
+        fallos.append(f"ritmo {ritmo}: {pal} palabras (~{segundos_estimados(pal, ritmo):.0f} s "
+                      f"hablados), el techo son {pmax} (~{TECHO_SEGUNDOS:.0f} s)")
+    elif pal < pmin:
+        fallos.append(f"ritmo {ritmo}: {pal} palabras (~{segundos_estimados(pal, ritmo):.0f} s), "
+                      f"el suelo son {pmin}: no da para un reel")
+    return fallos
+
+
+def horquilla_bloques_cerebro(ritmo: str | None) -> tuple[int, int]:
+    """La horquilla para el campo `bloques` del cerebro: el gancho va en su propio campo.
+
+    En `guiones.json` la primera frase hablada ES el gancho (`frases = [gancho, *bloques]` en
+    `content_brain`), así que el presupuesto cuenta el total y aquí se le resta uno.
+    """
+    bmin, bmax = presupuesto(ritmo)["bloques"]
+    return max(2, bmin - 1), max(2, bmax - 1)
+
+
+def texto_presupuesto() -> str:
+    """La misma tabla, escrita para el prompt del cerebro. Una sola fuente de verdad."""
+    filas = []
+    for r in ("rapido", "medio", "pausado"):
+        pre = PRESUPUESTO_RITMO[r]
+        bmin, bmax = pre["bloques"]
+        pmin, pmax = pre["palabras"]
+        cmin, cmax = horquilla_bloques_cerebro(r)
+        filas.append(f"{r} = {cmin} a {cmax} bloques (el gancho es la primera frase y va aparte: "
+                     f"{bmin} a {bmax} frases habladas en total) y {pmin} a {pmax} palabras EN TOTAL "
+                     f"contando el gancho (~{segundos_estimados(pmin, r):.0f}-"
+                     f"{segundos_estimados(pmax, r):.0f} s hablados)")
+    return (" · ".join(filas) + ". Ningún reel pasa de 22 s: el ritmo cambia la DENSIDAD "
+            "(cuántas frases caben), no el largo. `pausado` NO es más largo, es menos frases "
+            "con más aire. El código rechaza la pieza si se pasa.")
+
+
 CABECERA = """# Registro de reels — El Socio
 
 Lo mantiene `scripts/reel_plan.py` (skill `reel-del-socio`, Paso 3). **No editar a mano la
@@ -396,9 +521,19 @@ def revisar_guion(clave: str, g: dict) -> list[str]:
     for prohibida in ("link en bio", "linkenbio", "enlace en bio", "dale like", "comparte este video"):
         if prohibida in todo:
             fallos.append(f"texto prohibido por la skill: {prohibida!r}")
-    repetido = gancho_repetido(bloques[0].get("voz", "") if bloques else "", leer_log())
+    previas = leer_log()
+    primera_voz = bloques[0].get("voz", "") if bloques else ""
+    repetido = gancho_repetido(primera_voz, previas)
     if repetido:
         fallos.append(repetido)
+    # El presupuesto de duración solo se le exige a un guion NUEVO. Un guion que ya está en el
+    # log es una pieza ya locutada y renderizada (en cola o publicada): rechazarla aquí no la
+    # acorta, solo bloquearía un `repiel_reels.py` que es seguro. Los seis primeros se quedan
+    # como están a propósito.
+    if not ya_registrado(primera_voz, previas):
+        fallos += [f"presupuesto: {m}"
+                   for m in revisar_presupuesto(g.get("plan", {}).get("ritmo"),
+                                                [b.get("voz", "") for b in bloques])]
     # la guarda de precios, sobre la voz Y sobre lo que se lee en pantalla
     sys.path.insert(0, str(RAIZ / "scripts"))
     import sales_agent  # noqa: PLC0415 — se importa aquí para no exigirlo en un --proponer

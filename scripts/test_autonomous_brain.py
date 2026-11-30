@@ -420,12 +420,21 @@ class TestCerebroContenido(BaseAutonoma):
             "tipo": "video",
             "nicho": "fichas-tecnicas-ropa",
             "gancho": "El patronista adivinó las medidas de tu colección.",
-            "bloques": ["No fue culpa del taller.", "Faltaba el plano técnico.", "Así se evita el reproceso."],
+            # 4 bloques + gancho = 5 frases y 45 palabras: cae dentro del presupuesto de
+            # `reel_plan` para CUALQUIERA de los tres ritmos (el plan lo elige el código y
+            # cambia en cada corrida). Antes eran 23 palabras, que el suelo rechaza: un reel
+            # de 7 segundos no tiene arco.
+            "bloques": [
+                "No fue culpa del taller ni de la máquina.",
+                "Le faltaba el plano técnico con costuras y avíos.",
+                "Nos mandas tu boceto y lo dejamos especificado.",
+                "El taller produce exacto y el lote sale igual.",
+            ],
             "cierre": "Cuéntanos tu problema · link en bio",
             "caption": "Mandar a confeccionar sin ficha clara sale caro en tela y tiempo.\nCuéntanos qué vas a producir en el link de la bio.",
             "escena": "contraste",
             "etiquetas": ["SIN FICHA", "RESUELTO"],
-            "planos": _planos_pieza("regla", "lista", "ficha", "boton"),
+            "planos": _planos_pieza("regla", "lista", "ficha", "grid", "boton"),
             "remate": "El taller deja de adivinar.",
         }
         base.update(campos)
@@ -476,9 +485,10 @@ class TestCerebroContenido(BaseAutonoma):
             {"ve": "pieza", "pieza": "regla", "anim": "entra", "etiqueta": "Desde 50.000"},
             {"ve": "pieza", "pieza": "lista", "anim": "cae"},
             {},
+            {"ve": "pieza", "pieza": "grid", "anim": "apila"},
             {"ve": "pieza", "pieza": "boton", "anim": "late"},
         ]
-        planos_ok = _planos_pieza("regla", "lista", "ficha", "boton")
+        planos_ok = _planos_pieza("regla", "lista", "ficha", "grid", "boton")
         sucia = self._respuesta_pieza(planos=planos_sucios)
         limpia = self._respuesta_pieza(planos=planos_ok)
         with mock.patch.object(sales_agent, "llamar_api", side_effect=[sucia, limpia]) as api:

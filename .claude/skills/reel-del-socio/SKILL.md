@@ -37,7 +37,10 @@ Elegir el nicho NO cuenta como eje.
 - **Persona del narrador**: tercera, primera, segunda ("tú").
 - **Tipo de gancho**: número, pregunta, confesión, afirmación polémica, escena en media acción.
 - **Visual dominante**: tipografía cinética, UI/chat simulado, gráficos de datos, escenas ilustradas, split screen, zoom sobre objetos.
-- **Ritmo y duración**: rápido y cortado (15-20 s) vs. pausado y narrativo (35-45 s); cantidad de cortes distinta.
+- **Ritmo (densidad, NO duración)**: rápido = muchas frases cortas apretadas · pausado = pocas
+  frases con aire y más peso cada una. **Ningún reel pasa de 22 s, salga el ritmo que salga**: el
+  presupuesto de bloques y palabras lo pone `reel_plan.PRESUPUESTO_RITMO` y el código rechaza el
+  guion que se pase. El dato detrás: 16 s retuvo el 53 % y 23,5 s el 27 %.
 - **Tipo de cierre**: frase de marca, pregunta flotando, giro final, contraste, resumen de una línea.
 
 ## Paso 3: Registro anti-repetición

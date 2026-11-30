@@ -178,5 +178,67 @@ class PielPorFormato(unittest.TestCase):
         self.assertGreaterEqual(len(set(esquinas)), 3, f"solo {set(esquinas)} formas de esquina")
 
 
+class TestPresupuestoDeDuracion(unittest.TestCase):
+    """El eje `ritmo` cambia la densidad, NO el largo (`reel_plan.PRESUPUESTO_RITMO`).
+
+    El dato que lo manda: la pieza de 16 s retuvo el 53% y la de 23,5 s el 27%. Si el
+    presupuesto creciera con el ritmo —como pedía el prompt hasta el 2026-11-30: "pausado =
+    35-45 s, 7 a 8 bloques"— un tercio de los reels viviría justo ahí.
+    """
+
+    def test_ningun_ritmo_puede_pasar_de_22_segundos(self):
+        for ritmo in rp.PRESUPUESTO_RITMO:
+            techo_pal = rp.pared(ritmo)["palabras"][1]
+            self.assertLessEqual(rp.segundos_estimados(techo_pal, ritmo), rp.TECHO_SEGUNDOS + 0.5,
+                                 f"{ritmo} deja pasar un reel de más de {rp.TECHO_SEGUNDOS:.0f} s")
+
+    def test_el_presupuesto_no_crece_con_el_ritmo(self):
+        """`pausado` no puede pedir más palabras que `rapido`: se sumaría a la voz lenta."""
+        palabras = {r: rp.presupuesto(r)["palabras"][1] for r in ("rapido", "medio", "pausado")}
+        self.assertGreater(palabras["rapido"], palabras["pausado"],
+                           f"pausado pide igual o más palabras que rapido: {palabras}")
+        duraciones = {r: rp.segundos_estimados(p, r) for r, p in palabras.items()}
+        self.assertLess(max(duraciones.values()) - min(duraciones.values()), 6.0,
+                        f"los tres ritmos tienen que caer en la misma ventana: {duraciones}")
+
+    def test_rechaza_los_guiones_largos_que_ya_se_hicieron(self):
+        """Los números reales de los seis primeros reels, que es de donde salió la regla."""
+        casos = {  # (ritmo, palabras, bloques) -> ¿debería rechazarse?
+            ("pausado", 113, 8): True,    # b2b, 38,6 s
+            ("pausado", 98, 8): True,     # comparativo, 34,6 s
+            ("medio", 89, 8): True,       # errores, 30,2 s
+            ("medio", 86, 8): True,       # demo, 30,3 s
+            ("rapido", 64, 7): False,     # caso, 21,1 s
+            ("rapido", 59, 8): False,     # primera, 19,8 s
+        }
+        for (ritmo, palabras, bloques), debe_fallar in casos.items():
+            frases = ["palabra " * (palabras // bloques)] * bloques
+            frases[-1] += "palabra " * (palabras - rp.contar_palabras(frases))
+            self.assertEqual(rp.contar_palabras(frases), palabras)
+            fallos = rp.revisar_presupuesto(ritmo, frases)
+            self.assertEqual(bool(fallos), debe_fallar, f"{ritmo}/{palabras} pal -> {fallos}")
+
+    def test_los_guiones_ya_registrados_no_se_tumban(self):
+        """Un guion que ya está en `reels_log.md` es una pieza ya renderizada (en cola o
+        publicada): rechazarla no la acorta, solo bloquearía un `repiel_reels.py` seguro."""
+        guiones = rp.cargar_guiones()
+        previas = rp.leer_log()
+        for clave, g in guiones.items():
+            if not rp.ya_registrado(g["bloques"][0]["voz"], previas):
+                continue
+            fallos = [f for f in rp.revisar_guion(clave, g) if f.startswith("presupuesto")]
+            self.assertEqual(fallos, [], f"{clave} ya está en el log y se tumbó por presupuesto")
+
+    def test_el_prompt_y_el_codigo_dicen_lo_mismo(self):
+        """`texto_presupuesto()` es lo que lee el modelo: si se desincroniza del código, el
+        cerebro escribe a un objetivo y la guarda rechaza con otro."""
+        texto = rp.texto_presupuesto()
+        for ritmo, pre in rp.PRESUPUESTO_RITMO.items():
+            self.assertIn(ritmo, texto)
+            self.assertIn(f"{pre['palabras'][0]} a {pre['palabras'][1]} palabras", texto)
+            cmin, cmax = rp.horquilla_bloques_cerebro(ritmo)
+            self.assertIn(f"{cmin} a {cmax} bloques", texto)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
