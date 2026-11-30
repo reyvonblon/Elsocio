@@ -807,3 +807,29 @@ El repertorio visual es el cuello de botella, no el plan — la skill ya lo dec�
 #28, `pedido` en el #29 y la cocina se la acababa de llevar el `mito`. Un formato nuevo no se
 puede escribir sin mirar antes qué objetos quedan, y si no queda ninguno **lo que toca es
 dibujar uno**, no reciclar el de hace dos reels.
+
+### §20 bis — El libro y la prenda, y lo que ya no costó tres pasadas
+
+Los dos mejores casos del banco pedían objetos que el motor no sabía dibujar: el libro
+publicado en cuatro idiomas y la prenda de la que habla una ficha técnica. Se contaban con
+`ficha`, `galeria` y `grid` — funcionaba, pero no era lo que la frase nombra.
+
+`socio/producto.tsx`: `libro`, `libroSerie`, `gorra` y `prenda`. Con la receta de §20 aplicada
+**desde el primer trazo**, no después de tres pasadas: planos que tapan, tres valores de la
+misma tinta (cara `0,82` · costado `0,46` · canto `0,62`) y pocas cosas.
+
+- **`libroSerie` es EL MISMO libro cuatro veces**, no cuatro libros. Mismo alto, misma faja,
+  el de delante a pleno valor y los de atrás cayendo. Es la misma regla de la cocina y de la
+  habitación: cuatro objetos distintos dirían "cuatro cosas", y lo que el caso cuenta es "el
+  mismo, en cuatro idiomas".
+- **El canto de las hojas va a la DERECHA, no arriba.** La primera versión lo puso arriba y del
+  ancho entero de la portada: el libro se leía como una caja de cartón. Lo que identifica un
+  libro de pie en tres cuartos con el lomo a la izquierda es el bloque de páginas asomando por
+  el lado contrario.
+- **La gorra y la camiseta van LISAS**, y eso no es pereza de dibujo. El caso de VBLON tiene
+  permiso para decir el nombre y su diseño está en la lista `prohibido`: el reel cuenta que la
+  ficha existe y para qué sirve, nunca qué dice ni cómo es la prenda. Un estampado dibujado
+  aquí se saltaría ese freno sin que nadie se diera cuenta.
+- Las costuras de la prenda en acento y a trazos **gruesos**: con 2 px no se veían, y son la
+  mitad del sentido de esa pieza — separan "una camiseta" de "una camiseta que alguien tiene
+  que fabricar".

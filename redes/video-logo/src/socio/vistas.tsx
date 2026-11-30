@@ -7,6 +7,7 @@ import type { MensajeChat, PiezaId, Ve } from "./tipos";
 import type { Piel } from "./piel";
 import { Croquis } from "./croquis";
 import { Habitacion } from "./habitacion";
+import { Gorra, Libro, LibroSerie, Prenda } from "./producto";
 
 /**
  * LO QUE SE VE. Una vista por cada `Ve` del guion.
@@ -404,6 +405,10 @@ const PIEZA: Record<PiezaId, (acento: string, ancho: number) => React.ReactNode>
   pedido: (a, w) => <PedidoAMano acento={a} ancho={w} />,
   bocetoCocina: (a, w) => <Croquis acabado="mano" acento={a} ancho={w} />,
   planoCocina: (a, w) => <Croquis acabado="plano" acento={a} ancho={w} />,
+  libro: (a, w) => <Libro acento={a} ancho={w} />,
+  libroSerie: (a, w) => <LibroSerie acento={a} ancho={w} />,
+  gorra: (a, w) => <Gorra acento={a} ancho={w} />,
+  prenda: (a, w) => <Prenda acento={a} ancho={w} />,
 };
 
 /**
@@ -448,6 +453,10 @@ const PIEZA_CHICA: Partial<Record<PiezaId, (acento: string, ancho: number) => Re
   // un pelo y el plano deja de distinguirse del boceto, que es justo lo que hay que ver.
   bocetoCocina: (a) => <Croquis acabado="mano" acento={a} ancho={376} />,
   planoCocina: (a) => <Croquis acabado="plano" acento={a} ancho={376} />,
+  libro: (a) => <Libro acento={a} ancho={376} />,
+  libroSerie: (a) => <LibroSerie acento={a} ancho={376} />,
+  gorra: (a) => <Gorra acento={a} ancho={376} />,
+  prenda: (a) => <Prenda acento={a} ancho={376} />,
 };
 
 // ------------------------------------------------------------------ el despachador

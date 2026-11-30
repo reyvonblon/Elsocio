@@ -34,7 +34,8 @@ VISTAS = ("palabra", "dato", "barras", "chat", "bandeja", "agenda", "partido", "
 ANIMACIONES = ("entra", "golpe", "apila", "cuenta", "barre", "tacha", "empuja", "cae", "late", "escribe", "parte")
 PIEZAS = ("ficha", "agenda", "plano", "cuarto", "cuartoOk", "grid", "gridMal",
           "lista", "regla", "boton", "ventana", "foto", "bandeja",
-          "galeria", "galeriaOk", "pedido", "bocetoCocina", "planoCocina")
+          "galeria", "galeriaOk", "pedido", "bocetoCocina", "planoCocina",
+          "libro", "libroSerie", "gorra", "prenda")
 
 # Qué vistas pertenecen a cada visual dominante del plan. Al menos la mitad de los bloques
 # tiene que salir de la familia que pidió el plan; el resto puede respirar.
@@ -148,7 +149,11 @@ def esquema_plano() -> dict:
                           "una referencia tachada · bocetoCocina = un alzado de cocina tanteado a pulso "
                           "(línea temblorosa, esquinas pasadas, «más o menos así») · planoCocina = ESE MISMO "
                           "alzado ya medido (cotas, ejes, cajetín). Los dos juntos en un `partido` son lo que "
-                          "hace VER la diferencia entre adivinar y enseñar, en vez de contarla.")},
+                          "hace VER la diferencia entre adivinar y enseñar, en vez de contarla · "
+                          "libro = un libro publicado, de pie · libroSerie = ESE MISMO libro cuatro "
+                          "veces, que es como se cuenta una edición en varios idiomas · gorra y "
+                          "prenda = la ropa de la que habla una ficha técnica, siempre LISAS: nunca "
+                          "el diseño de un cliente.")},
             "items": {"type": "array", "description": "barras: 2 o 3 barras comparadas.",
                       "items": {"type": "object", "additionalProperties": False, "properties": {
                           "et": {**txt, "description": "Nombre de la barra, corto."},

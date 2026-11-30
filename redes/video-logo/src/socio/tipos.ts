@@ -101,7 +101,18 @@ export type PiezaId =
    * "más o menos así") y otro medido (cotas, ejes, cajetín). Es lo que hace visible la
    * diferencia entre los dos carpinteros, en vez de prometerla con la voz.
    */
-  | "bocetoCocina" | "planoCocina";
+  | "bocetoCocina" | "planoCocina"
+  /**
+   * Los objetos de los dos mejores casos del banco (`socio/producto.tsx`): el libro
+   * publicado y la prenda de la que habla una ficha técnica. `libro` es uno; `libroSerie`
+   * es EL MISMO cuatro veces —la misma faja y el mismo alto— que es como se cuenta "el
+   * mismo libro en cuatro idiomas" sin decir que son cuatro libros distintos.
+   *
+   * La gorra y la camiseta van LISAS a propósito: el caso de VBLON puede decir su nombre y
+   * tiene el diseño en su lista `prohibido`, así que el reel cuenta que la ficha existe,
+   * nunca qué dice ni cómo es la prenda.
+   */
+  | "libro" | "libroSerie" | "gorra" | "prenda";
 
 export type MensajeChat = {
   de: "ellos" | "tu" | "socio";
