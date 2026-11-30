@@ -92,6 +92,17 @@ class BaseAutonoma(unittest.TestCase):
         self.parche_casos.start()
         self.addCleanup(self.parche_casos.stop)
 
+        # `guiones.json` es el tercero de la lista, y se sumó el 30-nov: desde que el cerebro
+        # también mira los guiones ESCRITOS A MANO para no repetirlos (eran invisibles y podía
+        # escribir dos veces el mismo reel), una prueba que leyera el archivo real se
+        # encontraría los ocho nichos del proyecto bloqueados y fallaría por algo que no tiene
+        # nada que ver con lo que prueba.
+        self.guiones = Path(self.tmp.name) / "guiones.json"
+        self.guiones.write_text("{}", encoding="utf-8")
+        self.parche_guiones = mock.patch.object(reel_plan, "GUIONES", self.guiones)
+        self.parche_guiones.start()
+        self.addCleanup(self.parche_guiones.stop)
+
         # El plan de seis ejes es aleatorio por diseño (dentro de lo que permite el registro),
         # que es lo que queremos en producción y lo que haría inestables estas pruebas.
         self.parche_plan = mock.patch.object(

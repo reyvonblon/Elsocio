@@ -426,7 +426,12 @@ _VACIAS = {
     "o", "que", "se", "le", "les", "lo", "su", "sus", "por", "para", "con", "sin", "es", "son",
     "no", "ya", "te", "tu", "tus", "me", "mi", "esa", "ese", "esto", "esta", "como", "mas",
 }
-MAX_PARECIDO_GANCHO = 0.5
+# 0,5 dejaba pasar lo que Raymond llamó "cambiarle las palabras a un trabajo prestado": el
+# 30-nov el cerebro escribió «¿Por qué ese apartamento vacío lleva meses sin una sola oferta?»
+# teniendo delante, y con la orden de no parecerse, «La foto del apartamento vacío es lo
+# primero que ve el interesado». Comparten la IDEA y el objeto, pero solo dos palabras con
+# contenido de nueve: 0,22 de parecido. Por debajo del umbral, y aun así es el mismo reel.
+MAX_PARECIDO_GANCHO = 0.38
 
 
 def _palabras(texto: str) -> set[str]:
@@ -455,23 +460,55 @@ def ya_registrado(texto: str, previas: list[dict]) -> dict | None:
     return None
 
 
+def _bigramas(texto: str) -> set[tuple[str, str]]:
+    """Pares de palabras con contenido SEGUIDAS, saltándose las vacías.
+
+    Es la huella de la idea, no de la frase. «apartamento vacío» aparece igual en los dos
+    ganchos del ejemplo de arriba aunque el resto cambie entero, y dos ganchos que comparten
+    un par así son el mismo reel escrito de otra manera. El Jaccard no lo veía porque mide
+    cuántas palabras comparten, no CUÁLES ni en qué orden.
+    """
+    limpio = (texto or "").lower().translate(str.maketrans("áéíóúüñ", "aeiouun"))
+    palabras = [w for w in re.findall(r"[a-z0-9]+", limpio) if len(w) > 2 and w not in _VACIAS]
+    return {(a, b) for a, b in zip(palabras, palabras[1:])}
+
+
+def parecido_a_alguno(texto: str, anteriores: list[str]) -> str:
+    """'' si el gancho es nuevo; si no, a cuál se parece y por qué.
+
+    Dos redes, porque una sola se esquiva: el parecido por palabras (Jaccard) pilla el mismo
+    gancho reordenado, y el par de palabras seguidas pilla el mismo gancho reescrito.
+    """
+    nuevas = _palabras(texto)
+    bi_nuevo = _bigramas(texto)
+    for previo in anteriores:
+        if not previo:
+            continue
+        viejas = _palabras(previo)
+        if viejas and nuevas:
+            parecido = len(nuevas & viejas) / len(nuevas | viejas)
+            if parecido > MAX_PARECIDO_GANCHO:
+                return f"se parece un {parecido:.0%} a un gancho ya usado: {previo!r}"
+        comunes = bi_nuevo & _bigramas(previo)
+        if comunes:
+            par = " ".join(sorted(comunes)[0])
+            return (f"repite la idea {par!r} de un gancho ya usado: {previo!r}. "
+                    "Cambiar las palabras de alrededor no lo hace nuevo: cambia la IDEA.")
+    return ""
+
+
 def gancho_repetido(texto: str, previas: list[dict], ventana: int = 20) -> str:
     """'' si el gancho es nuevo; si no, cuál se le parece y cuánto.
 
     Se compara por palabras con contenido (Jaccard), no por la frase literal: "nadie te
     contestó el domingo" y "el domingo nadie contestó" son el mismo gancho con otro orden.
     """
-    nuevas = _palabras(texto)
-    if len(nuevas) < 3:
+    if len(_palabras(texto)) < 3:
         return ""
     for previa in previas[:ventana]:
-        viejas = _palabras(previa.get("texto_gancho", ""))
-        if not viejas:
-            continue
-        parecido = len(nuevas & viejas) / len(nuevas | viejas)
-        if parecido > MAX_PARECIDO_GANCHO:
-            return (f"el gancho se parece un {parecido:.0%} al del reel "
-                    f"#{previa.get('n', '?')}: {previa.get('texto_gancho', '')!r}")
+        motivo = parecido_a_alguno(texto, [previa.get("texto_gancho", "")])
+        if motivo:
+            return f"el gancho #{previa.get('n', '?')} {motivo}"
     return ""
 
 
@@ -479,6 +516,30 @@ def gancho_repetido(texto: str, previas: list[dict], ventana: int = 20) -> str:
 
 def cargar_guiones() -> dict:
     return json.loads(GUIONES.read_text(encoding="utf-8"))
+
+
+def escritos_a_mano() -> list[dict]:
+    """Nicho y gancho de cada guion de `guiones.json`.
+
+    Existe por un agujero que encontró Raymond el 30-nov: un guion escrito a mano vive en
+    `guiones.json` (de ahí lo lee el motor de video) y NO entra en `content_queue` hasta que
+    se renderiza. Las dos defensas anti-repetición del cerebro leen solo la cola, así que
+    para Lui esos guiones son invisibles y puede escribir el mismo reel sin enterarse — pasó
+    con el del apartamento vacío. Esto los hace visibles desde que se escriben.
+    """
+    try:
+        guiones = cargar_guiones()
+    except Exception:  # noqa: BLE001 — sin guiones el cerebro sigue, solo pierde una red
+        return []
+    salida = []
+    for clave, g in guiones.items():
+        bloques = g.get("bloques") or []
+        salida.append({
+            "clave": clave,
+            "nicho": str(g.get("nicho") or "").strip().lower(),
+            "gancho": str(bloques[0].get("voz", "")).strip() if bloques else "",
+        })
+    return [x for x in salida if x["gancho"]]
 
 
 def textos_del_guion(g: dict) -> list[str]:

@@ -1127,6 +1127,17 @@ def list_recent_video_nichos(dias: int = 20) -> set[str]:
         return {str(r["nicho"]).strip().lower() for r in rows if r["nicho"]}
 
 
+def ultimo_reel_por_nicho() -> dict[str, str]:
+    """Cuándo salió por última vez un REEL de cada nicho. Para soltar el más antiguo cuando
+    todos están bloqueados y, si no, el motor se queda sin poder escribir ninguno."""
+    with _conn() as conn:
+        rows = conn.execute(
+            "SELECT nicho, MAX(created_at) AS ultimo FROM content_queue "
+            "WHERE tipo='video' AND estado != 'descartado' AND nicho != '' GROUP BY nicho"
+        ).fetchall()
+        return {str(r["nicho"]).strip().lower(): str(r["ultimo"] or "") for r in rows}
+
+
 def list_recent_market_signals(limit: int = 12) -> dict[str, list[str]]:
     """Dolores y respuestas reales recientes (SIN correos ni datos personales de terceros)."""
     with _conn() as conn:

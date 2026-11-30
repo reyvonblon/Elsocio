@@ -289,6 +289,75 @@ class LaGuardaDeEscena(unittest.TestCase):
             self.assertEqual(fallos, [], f"{clave}: {fallos}")
 
 
+class NoCopiarNiCambiandoLasPalabras(unittest.TestCase):
+    """El caso real del 30-nov, convertido en prueba.
+
+    El cerebro tenía delante «La foto del apartamento vacío es lo primero que ve el
+    interesado» y la orden expresa de no parecerse. Escribió «¿Por qué ese apartamento vacío
+    lleva meses sin una sola oferta?». Raymond lo llamó por su nombre: cambiarle las palabras
+    a un trabajo prestado. Comparten solo dos palabras con contenido de nueve —0,22 de
+    parecido, por debajo de cualquier umbral razonable— y aun así son el mismo reel.
+    """
+
+    VIEJO = "La foto del apartamento vacío es lo primero que ve el interesado"
+    NUEVO = "¿Por qué ese apartamento vacío lleva meses sin una sola oferta?"
+
+    def test_el_gancho_reescrito_no_pasa(self):
+        motivo = rp.parecido_a_alguno(self.NUEVO, [self.VIEJO])
+        self.assertTrue(motivo, "el gancho reescrito tiene que caerse")
+        self.assertIn("apartamento vacio", motivo)
+
+    def test_el_gancho_reordenado_tampoco(self):
+        motivo = rp.parecido_a_alguno("El interesado ve primero la foto vacía del apartamento",
+                                      [self.VIEJO])
+        self.assertTrue(motivo)
+
+    def test_un_gancho_de_verdad_distinto_si_pasa(self):
+        """La guarda no puede volverse tan dura que no deje escribir."""
+        for bueno in ("Cuarenta y ocho horas.",
+                      "Tres cosas hacen que pierdas el pedido en el mensaje.",
+                      "El render no se hace para enamorar al cliente."):
+            self.assertEqual(rp.parecido_a_alguno(bueno, [self.VIEJO]), "", bueno)
+
+    def test_los_ocho_guiones_reales_no_chocan_entre_si(self):
+        ganchos = [g["gancho"] for g in rp.escritos_a_mano()]
+        for i, g in enumerate(ganchos):
+            motivo = rp.parecido_a_alguno(g, ganchos[:i])
+            self.assertEqual(motivo, "", f"{g!r} choca: {motivo}")
+
+
+class LoQueLuiVeDeLoEscritoAMano(unittest.TestCase):
+    """Un guion escrito a mano no puede ser invisible para el cerebro.
+
+    Vive en `guiones.json` y no entra en `content_queue` hasta que se renderiza; las dos
+    defensas anti-repetición leían solo la cola. Resultado: el 30-nov Lui escribió un reel del
+    mismo nicho y el mismo objeto que uno ya escrito esa mañana, sin poder saberlo.
+    """
+
+    def test_devuelve_nicho_y_gancho_de_cada_guion(self):
+        escritos = rp.escritos_a_mano()
+        self.assertGreaterEqual(len(escritos), 6)
+        for g in escritos:
+            self.assertTrue(g["gancho"], g)
+            self.assertIn("clave", g)
+
+    def test_el_cerebro_los_bloquea(self):
+        import content_brain
+        bloqueados = content_brain._nichos_de_reel_a_evitar()
+        nichos_a_mano = {g["nicho"] for g in rp.escritos_a_mano() if g["nicho"]}
+        # Todos menos, como mucho, el que la válvula suelta cuando no queda ninguno libre.
+        fuera = nichos_a_mano - bloqueados
+        self.assertLessEqual(len(fuera), 1, f"estos no se están bloqueando: {fuera}")
+
+    def test_la_valvula_no_suelta_uno_recien_escrito_a_mano(self):
+        """Soltar justo el que se acaba de escribir a mano sería el choque que esto evita."""
+        import content_brain
+        libres = content_brain._nichos_disponibles() - content_brain._nichos_de_reel_a_evitar()
+        recien = {g["nicho"] for g in rp.escritos_a_mano()
+                  if g["clave"] in ("mito", "pregunta") and g["nicho"]}
+        self.assertEqual(libres & recien, set(), "soltó un nicho recién usado a mano")
+
+
 class LoQueLuiSabe(unittest.TestCase):
     """El prompt del cerebro y el código tienen que decir lo mismo.
 

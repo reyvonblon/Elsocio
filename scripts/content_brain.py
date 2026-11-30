@@ -494,6 +494,63 @@ def asignar_casos(planes: list[dict]) -> list[dict]:
     return planes
 
 
+def _ganchos_a_evitar(limite: int = 60) -> list[str]:
+    """Los ganchos de la cola MÁS los de los guiones escritos a mano que aún no están en ella."""
+    de_la_cola = database.list_recent_hooks(limit=limite) if database.DB_PATH.exists() else []
+    return de_la_cola + [g["gancho"] for g in reel_plan.escritos_a_mano()]
+
+
+def _nichos_disponibles() -> set[str]:
+    """Los nichos que existen de verdad, leídos de `nichos/*.md`."""
+    carpeta = PROJECT_ROOT / "nichos"
+    if not carpeta.is_dir():
+        return set()
+    return {f.stem.lower() for f in carpeta.glob("*.md") if not f.stem.startswith("_")}
+
+
+def _nichos_de_reel_a_evitar() -> set[str]:
+    """Los nichos de reel ya gastados, contando lo escrito a mano que todavía no está en cola.
+
+    Con la válvula de escape que el repo ya usa en `reel_plan.proponer`: si NO queda ninguno
+    libre se suelta el más antiguo, porque más vale un reel que repite tema que un día sin
+    reel. Pasó en cuanto los guiones escritos a mano se hicieron visibles: ocho nichos, ocho
+    reels escritos, cero libres — y la regla, aplicada a rajatabla, dejaba a Lui sin poder
+    trabajar hasta diciembre.
+
+    Que haga falta la válvula ES la señal: el repertorio de NICHOS se agotó, igual que pasó
+    con el repertorio visual. La salida de verdad no es relajar la regla, es escribir nichos
+    nuevos (`ventas/nuevo-nicho.md`).
+    """
+    base = database.list_recent_video_nichos(dias=DIAS_SIN_REPETIR_TEMA_VIDEO) if database.DB_PATH.exists() else set()
+    bloqueados = base | {g["nicho"] for g in reel_plan.escritos_a_mano() if g["nicho"]}
+    disponibles = _nichos_disponibles()
+    if not disponibles or not disponibles <= bloqueados:
+        return bloqueados
+    # Todos gastados: se libera el que lleva más tiempo sin salir en un reel.
+    mas_viejo = _nicho_de_reel_mas_antiguo(disponibles)
+    return bloqueados - {mas_viejo} if mas_viejo else bloqueados
+
+
+def _nicho_de_reel_mas_antiguo(candidatos: set[str]) -> str:
+    """De `candidatos`, el que hace más que no sale en un reel (o uno sin estrenar).
+
+    Un nicho que está en un guion escrito a mano cuenta como USADO HOY aunque no haya llegado
+    a la cola: si no, la válvula soltaba justo el que se acababa de escribir a mano —el reel
+    de home staging— que es exactamente el choque que esto venía a evitar.
+    """
+    if not candidatos:
+        return ""
+    ultimos = database.ultimo_reel_por_nicho() if database.DB_PATH.exists() else {}
+    hoy = date.today().isoformat()
+    for g in reel_plan.escritos_a_mano():
+        if g["nicho"]:
+            ultimos[g["nicho"]] = max(ultimos.get(g["nicho"], ""), hoy)
+    sin_estrenar = sorted(n for n in candidatos if n not in ultimos)
+    if sin_estrenar:
+        return sin_estrenar[0]
+    return min(candidatos, key=lambda n: ultimos.get(n, ""))
+
+
 def construir_contexto_creativo(*, tipo_forzado: str = "", formatos_lote: list[str] | None = None,
                                planes: list[dict] | None = None) -> str:
     nichos_txt = sales_agent.cargar_todos_los_nichos_sin_precios() or "(usa enfoque universal para dueños de negocio)"
@@ -501,6 +558,12 @@ def construir_contexto_creativo(*, tipo_forzado: str = "", formatos_lote: list[s
     senales = database.list_recent_market_signals(limit=10) if database.DB_PATH.exists() else {"landing": [], "respuestas": []}
     ganchos_usados = database.list_recent_hooks(limit=45) if database.DB_PATH.exists() else []
     nichos_video_bloqueados = database.list_recent_video_nichos(dias=DIAS_SIN_REPETIR_TEMA_VIDEO) if database.DB_PATH.exists() else set()
+    # Y lo que está escrito a mano y todavía no ha llegado a la cola: para el cerebro era
+    # invisible, así que podía escribir dos veces el mismo reel sin saberlo.
+    for g in reel_plan.escritos_a_mano():
+        ganchos_usados.append(g["gancho"])
+        if g["nicho"]:
+            nichos_video_bloqueados.add(g["nicho"])
     escenas_usadas_hoy = content_manager.escenas_usadas_hoy() if database.DB_PATH.exists() else set()
 
     if formatos_lote:
@@ -758,8 +821,8 @@ class CerebroContenido:
 
         api_key = (self.cfg.get("ANTHROPIC_API_KEY") or "").strip()
         mensajes: list[dict] = [{"role": "user", "content": contexto}]
-        ganchos_previos = {g.lower().strip() for g in database.list_recent_hooks(limit=60)}
-        nichos_video_bloqueados = database.list_recent_video_nichos(dias=DIAS_SIN_REPETIR_TEMA_VIDEO)
+        ganchos_previos = {g.lower().strip() for g in _ganchos_a_evitar()}
+        nichos_video_bloqueados = _nichos_de_reel_a_evitar()
         escenas_usadas_hoy = content_manager.escenas_usadas_hoy()
         propuesta_valida: dict | None = None
         ultimo_error = "sin_propuesta"
@@ -912,10 +975,10 @@ class CerebroContenido:
         contexto = construir_contexto_creativo(formatos_lote=faltantes, planes=planes)
         api_key = (self.cfg.get("ANTHROPIC_API_KEY") or "").strip()
         mensajes: list[dict] = [{"role": "user", "content": contexto}]
-        ganchos_previos = {g.lower().strip() for g in database.list_recent_hooks(limit=60)}
+        ganchos_previos = {g.lower().strip() for g in _ganchos_a_evitar()}
         # Crece también dentro de este mismo lote: 2 reels del mismo día no pueden compartir nicho,
         # pero un post/historia/carrusel sí puede reforzar el nicho de un reel del día (no se le suma aquí).
-        nichos_video_bloqueados = database.list_recent_video_nichos(dias=DIAS_SIN_REPETIR_TEMA_VIDEO)
+        nichos_video_bloqueados = _nichos_de_reel_a_evitar()
         escenas_usadas_hoy = content_manager.escenas_usadas_hoy()
 
         aceptadas: list[dict] = []
@@ -1051,6 +1114,13 @@ class CerebroContenido:
             return False, "gancho vacío"
         if gancho.lower() in ganchos_previos:
             return False, f"gancho repetido: '{gancho}'"
+        # Parecerse tampoco vale. Antes solo se comparaba la frase LITERAL, así que bastaba
+        # cambiar unas palabras para esquivarla: el prompt decía "prohibido parecerse" y una
+        # instrucción se diluye, una guarda no. Pilla el gancho reordenado (parecido por
+        # palabras) y el gancho reescrito (mismo par de palabras con contenido seguidas).
+        motivo_parecido = reel_plan.parecido_a_alguno(gancho, sorted(ganchos_previos))
+        if motivo_parecido:
+            return False, f"gancho que se parece a uno ya usado: {motivo_parecido}"
 
         bloques_raw = datos.get("bloques") or []
         bloques = [" ".join(str(b).split()).strip() for b in bloques_raw if str(b).strip()][:content_manager.MAX_BLOQUES]
