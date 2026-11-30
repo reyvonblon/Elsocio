@@ -417,3 +417,104 @@ cd redes/video-logo && npx remotion still ContactoSocio /tmp/hoja.png \
 ```
 Y antes de nada: `python3 scripts/reel_plan.py --revisar` (escenas vacías, "link en bio", guarda de
 precios sobre voz **y** sobre lo que se lee en pantalla, y las dos reglas anti-repetición).
+
+---
+
+## §18 LA PIEL: de qué MATERIAL está hecho cada reel (2026-11-29)
+
+§17 arregló el **esqueleto**: el motor `ReelSocio` + un plan de 6 ejes que decide estructura,
+narrador, gancho, visual, ritmo y cierre. Eso funciona y no se toca. Pero Raymond volvió a
+mirar los seis reels aprobados y seguían pareciéndose, y esta vez el motivo era otro.
+
+### Lo que NO cambiaba en los seis
+
+Una sola tipografía · el mismo subtítulo (texto blanco + palabra marcada en caja de acento +
+rayita de avance; solo cambiaba de sitio) · la misma esquina `● RÓTULO … @elsociotuia` · negro
+con un acento (cambiaba el color, no la lógica) · **todos los objetos del mismo material**
+(vector plano, mismo gris, mismo borde) · la misma tarjeta final · **la misma voz a la misma
+velocidad**.
+
+Dicho corto: los seis tenían distinto guion y el mismo cuerpo.
+
+### La pista la dio él sin buscarla
+
+De los seis reels, las dos cosas que RESALTAN son la foto borrosa y el pedido escrito a mano.
+Resaltan porque están dibujadas en otro material. Eso deja de ser un accidente y pasa a ser la
+regla: **cada formato es un objeto físico distinto.**
+
+| Formato | Es, literalmente | Material | Tipografía | Esquina |
+|---|---|---|---|---|
+| `primera` | una nota escrita a máquina | papel crema, veta, hoja girada −1,1° | American Typewriter | sello de goma |
+| `errores` | un bloc de taller | papel ocre, renglones, margen rojo | Marker Felt | **ninguna** |
+| `caso` | una copia de laboratorio | plancha fotográfica + grano + margen crema | Didot | pie de foto abajo |
+| `pregunta` | un retrato a contraluz | plancha fotográfica fría, sin margen | Baskerville cursiva | **ninguna** |
+| `b2b` | una hoja de especificación | trazo de un pelo, cruces de registro, cotas | Helvetica Neue + mono | rótulo |
+| `mito` | una corrección en tinta roja | el mismo trazo técnico, filete vino | Gill Sans + mono | sello |
+| `comparativo` | un cartel de imprenta | tinta plana + desfase de registro de 11 px | Futura | rótulo |
+| `demo` | una pantalla encendida | bisel, cristal, línea de barrido | del sistema + mono | rótulo |
+
+Vive en `src/socio/piel.tsx`. Lo aplica `ReelSocio` (`Plancha`, `Esquina`), lo consumen las
+vistas (`socio/vistas.tsx`) y la tarjeta final (`socio/cromo.tsx`).
+
+### Por qué la piel cuelga del FORMATO y no del eje `visual`
+
+El cromo (fondo, dónde va el subtítulo, qué tamaño) ya cuelga del eje `visual`. Si la piel
+colgara del mismo eje, los dos cambiarían a la vez y habría **seis** aspectos posibles en
+total. Colgando del formato son **8 × 6 = 48**, y el formato ya tiene cuota propia en
+`scripts/reel_plan.py` (`_cuota`: ventana de 12, tope de 2), así que el material rota solo.
+Además es coherente con el contenido: el confesional ES una nota, el caso ES una página de
+revista. El material no decora el formato, lo nombra. El nicho sigue sin pintar nada más que
+el color de acento.
+
+### Tres trampas que ya costaron una pasada de hojas de contacto
+
+1. **El filtro de material invierte la luminancia** (`invert(1) hue-rotate(180deg)`): convierte
+   un vector pensado para fondo negro en tinta sobre papel sin redibujarlo. Pero **no se aplica
+   a lo que ya está escrito en tinta** (la palabra gigante, la cifra, el sello: `esVistaDeTexto`)
+   ni a las tres piezas que ya son de otro material (`lista`, `pedido`, `foto`:
+   `tieneMaterialPropio`) — el pedido a mano salía como una losa negra sobre el papel amarillo.
+2. **Las vistas no pueden llevar su ancho clavado.** Llevaban 900 / 920 / 960 px fijos; dentro
+   de una plancha de 968 px con relleno, el contenido se salía y `overflow: hidden` lo
+   recortaba ("Carpintero A" aparecía cortado por la izquierda). El ancho lo reparte quien
+   dibuja la plancha: `anchoDeContenido(piel, enPlancha)`.
+3. **El acento del nicho hay que corregirlo sobre soporte claro.** Los ocho acentos están
+   elegidos para brillar sobre `#08080b`; el amarillo `#e8c33a` sobre crema desaparece.
+   `acentoEn(piel, acento)` lo oscurece — pero solo para el texto nativo, porque lo que pasa
+   por el filtro ya se corrige solo.
+
+### La velocidad de voz: el eje `ritmo` por fin suena
+
+Hasta esta sesión `rapido`, `medio` y `pausado` decidían el cromo y la duración estimada del
+cuadro, y se locutaban **exactamente igual**. Ahora (`voice_engine.DELTAS_RATE_RITMO` y
+`FACTOR_PAUSA_RITMO`) mueven dos palancas, porque una sola no se oye: la tasa de palabra
+(+9 / 0 / −8 puntos sobre `VOICE_RATE`) y la respiración entre fases (×0,72 / ×1 / ×1,34). Un
+locutor rápido no solo habla rápido: respira menos.
+
+La dinámica de cuatro tiempos de §17 sigue montada encima, así que un reel `pausado` todavía
+acelera en el desarrollo y frena en el cierre; simplemente vive más abajo. Ninguna fase se
+solapa entre ritmos y ninguna llega a los topes de `ajustar_rate_relativo`
+(`scripts/test_autonomous_brain.py::test_el_eje_ritmo_cambia_de_verdad_la_voz`).
+
+**No es gusto, hay un dato**: de las cuatro piezas con insights reales, la de 16 s retuvo el
+53 % y la de 23,5 s el 27 % — y esa fue la única con 0 guardados y 0 compartidos. El ritmo no
+es decoración, es retención. (Cuatro piezas a 24 h no son muestra para decidir nada: el motor
+de aprendizaje sigue apagado a propósito, ver `ciclo-insights.md` §5.)
+
+### Cómo se revisa, y cómo se re-renderiza sin romper la cola
+
+```bash
+cd redes/video-logo && npx remotion still ContactoSocio ../hojas/piel_<clave>.png \
+  --props='{"clave":"<clave>"}' \
+  --browser-executable="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --gl=swiftshader
+```
+
+Para volver a renderizar un reel **que ya está en la cola**, nunca `generar_reel_socio.py`
+(escribiría una entrada duplicada en `reels_log.md` y pisaría el mp4 que el orquestador está a
+punto de publicar). Se usa:
+
+```bash
+python3 scripts/repiel_reels.py errores caso comparativo
+```
+
+Renderiza a un nombre temporal y solo pisa el definitivo al final, de un golpe, y únicamente si
+la pieza sigue en estado `generado`.

@@ -35,6 +35,7 @@ import panel_server  # noqa: E402
 import prospect_hunter  # noqa: E402
 import sales_agent  # noqa: E402
 import socio_cerebro  # noqa: E402
+import tunel_panel  # noqa: E402
 import voice_engine  # noqa: E402
 
 DB_REAL = PROJECT_ROOT / "data" / "el_socio.db"
@@ -294,6 +295,52 @@ class TestVozHumanaSincronizada(unittest.TestCase):
         self.assertGreater(fases[1]["delta_rate"], fases[3]["delta_rate"],
                            "el cierre debe bajar velocidad frente al desarrollo")
         self.assertAlmostEqual(fases[2]["pausa_previa_seg"], voice_engine.PAUSA_PIVOTE_AB_SEG)
+
+    def test_el_eje_ritmo_cambia_de_verdad_la_voz(self) -> None:
+        """Los tres ritmos del plan tienen que SONAR distinto, no solo verse distinto.
+
+        Hasta el 2026-11-29 `rapido`, `medio` y `pausado` se locutaban exactamente igual: el
+        eje decidía el cromo y nada más. Era la mitad de "son los mismos videos". Esta prueba
+        fija las dos palancas (tasa de palabra y respiración) y que no se pisen entre sí.
+        """
+        frases = [
+            "Cuarenta y ocho horas.",
+            "Ese es el promedio de una empresa mediana.",
+            "Nadie espera dos días.",
+            "El Socio hace que ninguno se quede sin respuesta.",
+        ]
+        base = "+4%"
+        tasas = {}
+        for ritmo in ("rapido", "medio", "pausado"):
+            fases = voice_engine.agrupar_fases_reel(frases, n_bloques=2, ritmo=ritmo)
+            rb = voice_engine.ajustar_rate_relativo(base, voice_engine.DELTAS_RATE_RITMO[ritmo])
+            tasas[ritmo] = [
+                int(voice_engine.ajustar_rate_relativo(rb, int(f["delta_rate"])).rstrip("%"))
+                for f in fases
+            ]
+            # la respiración acompaña a la tasa: un locutor rápido no solo habla rápido
+            self.assertAlmostEqual(
+                float(fases[-1]["pausa_previa_seg"]),
+                round(voice_engine.PAUSA_PRE_CIERRE_SEG * voice_engine.FACTOR_PAUSA_RITMO[ritmo], 3),
+                places=2,
+            )
+
+        # La comparación va FASE A FASE, no entre los rangos completos: el cierre de un reel
+        # rápido puede ir más lento que el desarrollo de uno medio, y eso es la dinámica de
+        # cuatro tiempos funcionando, no un fallo. Lo que no puede pasar es que la MISMA fase
+        # suene igual en dos ritmos — que es justo lo que pasaría si los topes de
+        # `ajustar_rate_relativo` clampearan y nadie se enterara.
+        for i in range(len(tasas["medio"])):
+            self.assertGreater(tasas["rapido"][i], tasas["medio"][i], f"fase {i}: {tasas}")
+            self.assertGreater(tasas["medio"][i], tasas["pausado"][i], f"fase {i}: {tasas}")
+        # y la dinámica de cuatro tiempos sobrevive dentro de cada ritmo
+        for ritmo, t in tasas.items():
+            self.assertGreater(t[1], t[-1], f"{ritmo}: el cierre debe frenar frente al desarrollo")
+
+        # un plan sin ritmo (o con uno inventado) no puede romper la locución
+        self.assertEqual(voice_engine.ritmo_de_props({"plan": {"ritmo": "pausado"}}), "pausado")
+        self.assertEqual(voice_engine.ritmo_de_props({"plan": {"ritmo": "turbo"}}), "medio")
+        self.assertEqual(voice_engine.ritmo_de_props({}), "medio")
 
     def test_esculpir_pausas_pcm_recorta_silencio_muerto_y_remapea_tiempos(self) -> None:
         import array
@@ -675,6 +722,121 @@ class TestPanelSeguridadYDryRuns(BaseAutonoma):
         database.update_content(cid, estado="generado", archivo=str(PROJECT_ROOT / ".env"))
         self.assertIsNone(panel_server._archivo_seguro_de_pieza(cid))
 
+    def test_panel_pin_bloquea_sin_sesion_y_permite_tras_login_con_cookie(self) -> None:
+        import io
+        import os
+        import urllib.parse
+
+        # Validar firma HMAC y expiración de cookie
+        tok = panel_server.crear_cookie_sesion("pin-demo-99", ahora=1000.0)
+        self.assertTrue(panel_server.verificar_cookie_sesion(tok, "pin-demo-99", ahora=1005.0))
+        self.assertFalse(panel_server.verificar_cookie_sesion(tok, "otro-pin", ahora=1005.0))
+        self.assertFalse(panel_server.verificar_cookie_sesion(tok, "pin-demo-99", ahora=1000.0 + 31 * 86400))
+        self.assertFalse(panel_server.verificar_cookie_sesion(tok + "x", "pin-demo-99", ahora=1005.0))
+
+        def pedir(metodo: str, ruta: str, *, headers: dict[str, str] | None = None, body: str = "") -> tuple[int, dict[str, str], bytes]:
+            hdrs = dict(headers or {})
+            body_bytes = body.encode("utf-8")
+            if body_bytes and "Content-Length" not in hdrs:
+                hdrs["Content-Length"] = str(len(body_bytes))
+            raw_req = f"{metodo} {ruta} HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+            for k, v in hdrs.items():
+                raw_req += f"{k}: {v}\r\n"
+            raw_req += "\r\n"
+
+            class _FakeSocket:
+                def __init__(self, payload: bytes) -> None:
+                    self._in = io.BytesIO(payload)
+                    self._out = io.BytesIO()
+
+                def makefile(self, mode: str, *_args: object, **_kw: object) -> io.BytesIO:
+                    return self._in if "r" in mode else self._out
+
+                def sendall(self, data: bytes) -> None:
+                    self._out.write(data)
+
+            sock = _FakeSocket(raw_req.encode("utf-8") + body_bytes)
+            panel_server.ManejadorPanel(sock, ("127.0.0.1", 55555), None)
+            crudo = sock._out.getvalue()
+            cabecera, _, cuerpo = crudo.partition(b"\r\n\r\n")
+            lineas = cabecera.decode("iso-8859-1").split("\r\n")
+            status = int(lineas[0].split(" ", 2)[1])
+            resp_hdrs: dict[str, str] = {}
+            for linea in lineas[1:]:
+                if ":" in linea:
+                    k, v = linea.split(":", 1)
+                    resp_hdrs[k.strip().lower()] = v.strip()
+            return status, resp_hdrs, cuerpo
+
+        panel_server._INTENTOS_FALLIDOS.clear()
+        try:
+            with mock.patch.dict(os.environ, {"PANEL_PIN": "pin-demo-99"}):
+                # 1. Assets PWA públicos (ícono + manifest) para que iOS/Android puedan instalar la app
+                st, _, _ = pedir("GET", "/assets/manifest.webmanifest")
+                self.assertEqual(st, 200)
+
+                # 2. /monitor.html sin cookie redirige a /login
+                st, hdrs, _ = pedir("GET", "/monitor.html")
+                self.assertEqual(st, 302)
+                self.assertIn("/login", hdrs.get("location", ""))
+
+                # 3. /api/estado sin cookie devuelve 401 JSON
+                st, _, cuerpo = pedir("GET", "/api/estado")
+                self.assertEqual(st, 401)
+                self.assertEqual(json.loads(cuerpo.decode("utf-8")).get("error"), "auth_required")
+
+                # 4. Login con clave mala -> 401
+                body_mal = urllib.parse.urlencode({"pin": "incorrecta", "next": "/monitor.html"})
+                st, _, _ = pedir("POST", "/login", body=body_mal, headers={
+                    "Content-Type": "application/x-www-form-urlencoded",
+                    "CF-Connecting-IP": "203.0.113.10",
+                })
+                self.assertEqual(st, 401)
+
+                # 5. Login con clave correcta -> 303 + cookie HttpOnly + Secure bajo HTTPS
+                body_ok = urllib.parse.urlencode({"pin": "pin-demo-99", "next": "/monitor.html"})
+                st, hdrs, _ = pedir("POST", "/login", body=body_ok, headers={
+                    "Content-Type": "application/x-www-form-urlencoded",
+                    "X-Forwarded-Proto": "https",
+                    "CF-Connecting-IP": "203.0.113.10",
+                })
+                self.assertEqual(st, 303)
+                self.assertEqual(hdrs.get("location"), "/monitor.html")
+                set_cookie = hdrs.get("set-cookie", "")
+                self.assertIn("elsocio_auth=", set_cookie)
+                self.assertIn("HttpOnly", set_cookie)
+                self.assertIn("Secure", set_cookie)
+                cookie_par = set_cookie.split(";", 1)[0]
+
+                # 6. Con la cookie, /api/estado devuelve 200 con JSON real
+                st, _, cuerpo = pedir("GET", "/api/estado", headers={"Cookie": cookie_par})
+                self.assertEqual(st, 200)
+                datos_ok = json.loads(cuerpo.decode("utf-8"))
+                self.assertIn("estado", datos_ok)
+                self.assertIn("metricas", datos_ok)
+
+                # 7. Fuerza bruta: 5 fallos seguidos desde otra IP -> 6to intento bloqueado (429)
+                for _ in range(5):
+                    st, _, _ = pedir("POST", "/login", body=body_mal, headers={
+                        "Content-Type": "application/x-www-form-urlencoded",
+                        "CF-Connecting-IP": "203.0.113.77",
+                    })
+                    self.assertEqual(st, 401)
+                st, _, _ = pedir("POST", "/login", body=body_ok, headers={
+                    "Content-Type": "application/x-www-form-urlencoded",
+                    "CF-Connecting-IP": "203.0.113.77",
+                })
+                self.assertEqual(st, 429)
+        finally:
+            panel_server._INTENTOS_FALLIDOS.clear()
+
+    def test_tunel_se_niega_a_abrir_sin_panel_pin(self) -> None:
+        import os
+
+        with mock.patch.dict(os.environ, {"PANEL_PIN": ""}):
+            rc = tunel_panel.ejecutar_tunel(port=8787)
+        self.assertEqual(rc, 2)
+
 
 class TestDryRunCLIReal(unittest.TestCase):
     def test_todos_los_modulos_nuevos_en_dry_run_respetan_bd_y_resultados_reales(self) -> None:
@@ -685,6 +847,7 @@ class TestDryRunCLIReal(unittest.TestCase):
             [sys.executable, str(PROJECT_ROOT / "scripts" / "ig_publisher.py"), "--dry-run"],
             [sys.executable, str(PROJECT_ROOT / "scripts" / "voice_engine.py"), "--texto", "Hola socio", "--dry-run"],
             [sys.executable, str(PROJECT_ROOT / "scripts" / "panel_server.py"), "--dry-run"],
+            [sys.executable, str(PROJECT_ROOT / "scripts" / "tunel_panel.py"), "--dry-run"],
             [sys.executable, str(PROJECT_ROOT / "scripts" / "instalar_piloto.py"), "--dry-run"],
         ]
         for cmd in comandos:
@@ -700,6 +863,7 @@ class TestDryRunCLIReal(unittest.TestCase):
         plists = instalar_piloto.construir_plists()
         self.assertIn("com.elsocio.cerebro", plists)
         self.assertIn("com.elsocio.panelserver", plists)
+        self.assertIn("com.elsocio.tunel", plists)
         self.assertIn("/usr/local/bin", plists["com.elsocio.cerebro"]["EnvironmentVariables"]["PATH"])
 
 

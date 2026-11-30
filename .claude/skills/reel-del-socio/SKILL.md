@@ -61,10 +61,46 @@ Todo esto está en `scripts/reel_plan.py` y se prueba con `scripts/test_reel_pla
 día se traba, **no se baja la regla: se amplían los ejes** (más cromos en `src/socio/cromo.tsx`,
 más vistas en `src/socio/vistas.tsx`). El límite real no es el plan — es el repertorio visual.
 
+## Paso 3 bis: la PIEL (añadido el 2026-11-29, tras la tercera queja)
+
+Los seis ejes varían el **esqueleto**. Con los seis variando, Raymond seguía viendo el mismo
+video — porque los seis reels compartían *cuerpo*: una tipografía, un subtítulo, la esquina
+`● RÓTULO … @elsociotuia`, todos los objetos del mismo material (vector plano, mismo gris,
+mismo borde), la misma tarjeta final y la misma voz a la misma velocidad.
+
+**Cada formato del Paso 1 es un objeto físico distinto**, y eso decide material, tipografía,
+esquina y tarjeta final. Está en código (`src/socio/piel.tsx`), no hace falta elegirlo:
+
+| Formato | Es, literalmente | Tipografía | Esquina |
+|---|---|---|---|
+| `primera` | una nota escrita a máquina | American Typewriter | sello |
+| `errores` | un bloc de taller amarillo | Marker Felt | ninguna |
+| `caso` | una copia de laboratorio | Didot | pie de foto |
+| `pregunta` | un retrato a contraluz | Baskerville cursiva | ninguna |
+| `b2b` | una hoja de especificación | Helvetica Neue | rótulo |
+| `mito` | una corrección en tinta roja | Gill Sans | sello |
+| `comparativo` | un cartel de imprenta | Futura | rótulo |
+| `demo` | una pantalla encendida | del sistema | rótulo |
+
+La piel cuelga del **formato** y el cromo del eje **visual**: dos campos distintos del plan, a
+propósito, para que se multipliquen (8 × 6 = 48 aspectos) en vez de moverse juntos.
+
+Y el eje `ritmo` **ya suena**: cambia la tasa de palabra y la respiración de la voz
+(`voice_engine.DELTAS_RATE_RITMO`), no solo el cromo. Un reel `rapido` dura de verdad menos.
+
+Si se añade un formato nuevo al Paso 1, **hay que darle piel**: `pielDe` cae en la del `b2b`
+sin avisar, y el fallo volvería con la cara del problema original. Lo vigila
+`scripts/test_reel_plan.py::PielPorFormato`.
+
 ## Paso 4: Guion pensado para animar
 Escribe el guion en bloques: [frase de voz] → [qué se ve exactamente] → [animación/transición]. Si un bloque no tiene qué mostrar, reescribe la frase o añade el visual antes de renderizar.
 
 ## Paso 5: Revisión antes de entregar
+- **Mira la hoja de contacto antes de renderizar** (25 s contra 30 min):
+  `cd redes/video-logo && npx remotion still ContactoSocio ../hojas/piel_<clave>.png --props='{"clave":"<clave>"}' --browser-executable="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --gl=swiftshader`
+- Si el reel YA está en la cola de publicación, re-renderizar solo con `scripts/repiel_reels.py`
+  (nunca `generar_reel_socio.py`: duplicaría la entrada del log y pisaría el mp4 que el
+  orquestador está a punto de publicar).
 - ¿El gancho es distinto a los últimos reels?
 - ¿Alguien que viera este y el anterior notaría que son el mismo video con otro nicho? Si sí, rehacer.
 - ¿Cada escena coincide con la voz?

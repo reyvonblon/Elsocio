@@ -44,6 +44,13 @@ una herramienta de búsqueda verificada — si no hay una disponible, se dice ex
   el ritmo y el cierre. La variación NO depende del nicho. `scripts/reel_plan.py` elige el plan y lleva
   `reels_log.md`; `redes/generar_reel_socio.py` valida, locuta y renderiza.
   Iterar sin quemar 30 min: `npx remotion still ContactoSocio hoja.png --props='{"clave":"demo"}'`.
+- `redes/video-logo/src/socio/piel.tsx` — **la piel**: de qué MATERIAL está hecho el reel (papel,
+  plancha fotográfica, línea técnica, cartel de imprenta, pantalla), con su tipografía, su esquina y
+  su tarjeta final. Cuelga del **formato**, no del eje `visual`, para que se multiplique con el cromo
+  (8 × 6 = 48 aspectos) en vez de moverse con él. §18 de `contexto/guia-estilo-video.md`.
+- `scripts/repiel_reels.py` — re-renderiza un reel **que ya está en la cola** sin romperla: nombre
+  temporal, `os.replace` solo si la pieza sigue `generado`, y sin anotar en `reels_log.md`. Para esto
+  NUNCA `generar_reel_socio.py`.
 - `scripts/reel_visual.py` — el vocabulario visual que comparten el cerebro y el motor. Si un plano no
   dice qué se ve, la pieza se rechaza: **nada se adivina**.
 - `scripts/reel_aprendizaje.py` — cruza `reels_log.md` (con qué plan se hizo) con `content_metrics` (cómo

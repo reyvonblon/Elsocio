@@ -54,6 +54,25 @@ def _ejecutar_seguro(fn, *args, **kwargs) -> dict[str, object]:
         return {"error": str(exc)[:300]}
 
 
+
+# ------------------------------------------------------------------ el cfg de Instagram
+#
+# `load_env_file()` devuelve SOLO lo que hay en `.env`. Para todo lo demás vale, pero para
+# Instagram no: el token vive en la BD (`settings.ig_access_token`) en cuanto se instala o se
+# renueva uno, y `ig_publisher.cargar_config_ig()` es quien resuelve "la BD manda sobre .env".
+#
+# Pasarle el cfg crudo de `.env` a `ig_publisher` saltaba esa resolución y publicaba con el
+# token VIEJO. El 2026-11-29 costó la tanda entera: a las 16:14 se instaló el token de usuario
+# del sistema (SUAT) —y `renovar_token_ig.py --estado`, que sí usa `cargar_config_ig()`, decía
+# "válido, no vence"— mientras el orquestador seguía intentándolo cada 15 minutos con el token
+# de página muerto y recibiendo 190/460. El diagnóstico se fue a "el token volvió a morir"
+# cuando el token estaba perfecto y lo que fallaba era de dónde lo sacaba este archivo.
+#
+# Regla: a `ig_publisher` nunca se le pasa el cfg de `.env`. O se le deja cargar el suyo, o se
+# le pasa el de `cargar_config_ig()`.
+def _cfg_ig() -> dict:
+    return ig_publisher.cargar_config_ig()
+
 def diagnostico_en_seco() -> dict[str, object]:
     """Inspección integral 100% libre de efectos secundarios."""
     cfg = autopilot_dispatcher.load_env_file()
@@ -63,7 +82,7 @@ def diagnostico_en_seco() -> dict[str, object]:
         "dry_run": True,
         "motor_ventas": base,
         "cerebro_contenido": cerebro.planear_y_crear_lote_diario(renderizar=False),
-        "instagram_oficial": ig_publisher.estado_ig(cfg),
+        "instagram_oficial": ig_publisher.estado_ig(_cfg_ig()),
         # Solo lectura: dice que token hay y cuando vence, sin tocar nada.
         # Sin `cfg`: lo carga con `cargar_config_ig()`, que resuelve BD sobre `.env`.
         "token_ig": renovar_token_ig.estado_token(),
@@ -121,7 +140,7 @@ def correr_latido_autonomo(*, dry_run: bool = False, sin_contenido: bool = False
                 cerebro_c.planear_y_crear_lote_diario, max_renders_video=1,
             )
             reporte["instagram"] = _ejecutar_seguro(
-                ig_publisher.ciclo_publicacion_autonoma, cfg=cfg,
+                ig_publisher.ciclo_publicacion_autonoma, cfg=_cfg_ig(),
             )
         else:
             reporte["cerebro_contenido"] = {
@@ -132,7 +151,7 @@ def correr_latido_autonomo(*, dry_run: bool = False, sin_contenido: bool = False
         reporte["silencios_correo"] = _ejecutar_seguro(
             autopilot_dispatcher.registrar_silencios_vencidos
         )
-        reporte["metricas_ig"] = _ejecutar_seguro(ig_publisher.sincronizar_resultados_ig, cfg=cfg)
+        reporte["metricas_ig"] = _ejecutar_seguro(ig_publisher.sincronizar_resultados_ig, cfg=_cfg_ig())
         _ejecutar_seguro(panel_mensajes.regenerate)
         reporte["paquete_manual"] = _ejecutar_seguro(content_manager.armar_paquete_pendiente)
         return reporte

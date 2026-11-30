@@ -4,6 +4,7 @@ import {
   FUENTE_UI, ListaVieja, NotaDeVoz, PALETA, PedidoAMano, Plano, Regla, Ventana,
 } from "../objetos/piezas";
 import type { MensajeChat, PiezaId, Ve } from "./tipos";
+import type { Piel } from "./piel";
 
 /**
  * LO QUE SE VE. Una vista por cada `Ve` del guion.
@@ -24,23 +25,35 @@ export const TEXTO_CLARO = PALETA.texto;
 
 export const PalabraGigante: React.FC<{
   texto: string; sub?: string; tachado?: string; acento: string; trazo: number;
-}> = ({ texto, sub, tachado, acento, trazo }) => {
-  // El tamaño lo manda la palabra más larga, no el largo total: "ya compraron" son 12
-  // caracteres y entraba en la regla de 170 px, pero "COMPRARON" sola mide 950 px y se salía
-  // del cuadro por los dos lados. 0,64 es el ancho medido de este tipo en mayúsculas.
+  piel: Piel; tinta: string; ancho: number;
+}> = ({ texto, sub, tachado, acento, trazo, piel, tinta, ancho }) => {
+  /*
+    El tamaño lo manda la palabra más larga, no el largo total: "ya compraron" son 12
+    caracteres y entraba en la regla de 170 px, pero "COMPRARON" sola mide 950 px y se salía
+    del cuadro por los dos lados.
+
+    El ancho medio por carácter ya NO es una constante (0,64 era el de la sans del sistema en
+    mayúsculas): con una familia por formato, una Didot en caja alta mide bastante más que una
+    Marker Felt en caja baja, y con 0,64 para todas la palabra se salía o quedaba enana. Es un
+    ancho aproximado por familia, medido a ojo sobre las hojas de contacto — basta, porque solo
+    decide el tamaño de arranque y la caja tiene 920 px de holgura.
+  */
+  const anchoChar = piel.mayusculas ? 0.66 : 0.56;
   const masLarga = Math.max(...texto.split(/\s+/).map((p) => p.length), 1);
-  const tam = Math.max(74, Math.min(texto.length > 18 ? 128 : 170, Math.floor(880 / (masLarga * 0.64))));
+  const tam = Math.max(74, Math.min(texto.length > 18 ? 128 : 170, Math.floor((ancho - 40) / (masLarga * anchoChar))));
   const tipo: React.CSSProperties = {
-    fontSize: tam,
-    fontWeight: 900,
-    lineHeight: 0.96,
-    letterSpacing: "-0.045em",
-    textTransform: "uppercase",
+    fontFamily: piel.fuente,
+    fontSize: Math.round(tam * piel.escalaTexto),
+    fontWeight: piel.pesoTitular,
+    fontStyle: piel.cursiva ? "italic" : "normal",
+    lineHeight: piel.mayusculas ? 0.96 : 1.02,
+    letterSpacing: piel.trackingTitular,
+    textTransform: piel.mayusculas ? "uppercase" : "none",
   };
   return (
-    <div style={{ width: 920, display: "flex", flexDirection: "column", alignItems: "center", gap: 28 }}>
+    <div style={{ width: ancho, display: "flex", flexDirection: "column", alignItems: "center", gap: 28 }}>
       <div style={{ position: "relative", textAlign: "center" }}>
-        <div style={{ ...tipo, color: TEXTO_CLARO }}>{texto}</div>
+        <div style={{ ...tipo, color: tinta }}>{texto}</div>
         {/*
           El tachado se dibuja con una COPIA encima, con line-through, descubierta de
           izquierda a derecha. Una barra absoluta solo cruzaba la primera línea: en
@@ -52,7 +65,7 @@ export const PalabraGigante: React.FC<{
               ...tipo,
               position: "absolute",
               inset: 0,
-              color: TEXTO_CLARO,
+              color: tinta,
               textDecoration: "line-through",
               textDecorationColor: PALETA.marca,
               textDecorationThickness: 12,
@@ -64,7 +77,7 @@ export const PalabraGigante: React.FC<{
         )}
       </div>
       {sub && (
-        <div style={{ fontFamily: FUENTE_UI, fontSize: 38, letterSpacing: "0.1em", color: acento, textTransform: "uppercase", textAlign: "center" }}>
+        <div style={{ fontFamily: piel.fuenteUI, fontSize: 38, letterSpacing: "0.1em", color: acento, textTransform: piel.mayusculas ? "uppercase" : "none", textAlign: "center" }}>
           {sub}
         </div>
       )}
@@ -86,16 +99,18 @@ const cuentaHasta = (valor: string, desde: string | undefined, revelado: number)
   return `${m[1]}${v.toFixed(dec).replace(".", ",")}${m[3]}`;
 };
 
-export const DatoGrande: React.FC<{ valor: string; pie: string; desde?: string; acento: string; revelado: number }> = ({
-  valor, pie, desde, acento, revelado,
-}) => (
-  <div style={{ width: 920, display: "flex", flexDirection: "column", alignItems: "center", gap: 10 }}>
+export const DatoGrande: React.FC<{
+  valor: string; pie: string; desde?: string; acento: string; revelado: number; piel: Piel; tinta: string; ancho: number;
+}> = ({ valor, pie, desde, acento, revelado, piel, tinta, ancho }) => (
+  <div style={{ width: ancho, display: "flex", flexDirection: "column", alignItems: "center", gap: 10 }}>
     <div
       style={{
-        fontSize: 250,
-        fontWeight: 900,
+        fontFamily: piel.fuente,
+        fontSize: Math.round(250 * piel.escalaTexto),
+        fontWeight: piel.pesoTitular,
+        fontStyle: piel.cursiva ? "italic" : "normal",
         lineHeight: 0.86,
-        letterSpacing: "-0.055em",
+        letterSpacing: piel.trackingTitular,
         color: acento,
         fontVariantNumeric: "tabular-nums",
       }}
@@ -103,16 +118,16 @@ export const DatoGrande: React.FC<{ valor: string; pie: string; desde?: string; 
       {cuentaHasta(valor, desde, revelado)}
     </div>
     <div style={{ width: 150, height: 7, backgroundColor: acento, marginTop: 20, marginBottom: 16 }} />
-    <div style={{ fontSize: 46, fontWeight: 700, lineHeight: 1.18, color: TEXTO_CLARO, textAlign: "center", maxWidth: 820 }}>
+    <div style={{ fontFamily: piel.fuente, fontSize: 46, fontWeight: Math.min(700, piel.pesoTitular), lineHeight: 1.18, color: tinta, textAlign: "center", maxWidth: ancho - 100 }}>
       {pie}
     </div>
   </div>
 );
 
 export const Barras: React.FC<{
-  items: { et: string; v: number; marcado?: boolean; valor?: string }[]; pie?: string; acento: string; revelado: number;
-}> = ({ items, pie, acento, revelado }) => (
-  <div style={{ width: 900, display: "flex", flexDirection: "column", gap: 30 }}>
+  items: { et: string; v: number; marcado?: boolean; valor?: string }[]; pie?: string; acento: string; revelado: number; ancho: number;
+}> = ({ items, pie, acento, revelado, ancho }) => (
+  <div style={{ width: ancho, display: "flex", flexDirection: "column", gap: 30 }}>
     {items.map((it, i) => {
       // cada barra arranca un poco después de la anterior: se leen en orden, no de golpe
       const paso = Math.min(1, Math.max(0, (revelado - i * 0.16) / 0.5));
@@ -183,13 +198,13 @@ const Burbuja: React.FC<{ m: MensajeChat; acento: string }> = ({ m, acento }) =>
 };
 
 export const ChatVivo: React.FC<{
-  contacto: string; estado: string; mensajes: MensajeChat[]; escribiendo?: boolean; acento: string; revelado: number;
-}> = ({ contacto, estado, mensajes, escribiendo, acento, revelado }) => {
+  contacto: string; estado: string; mensajes: MensajeChat[]; escribiendo?: boolean; acento: string; revelado: number; ancho: number;
+}> = ({ contacto, estado, mensajes, escribiendo, acento, revelado, ancho }) => {
   // los mensajes LLEGAN durante la frase, no están todos puestos desde el frame 0:
   // es la diferencia entre "una captura de pantalla" y "ver que alguien contesta"
   const visibles = Math.max(1, Math.ceil(revelado * mensajes.length));
   return (
-    <div style={{ width: 900, backgroundColor: "#101016", border: `3px solid ${PALETA.linea}`, borderRadius: 28, overflow: "hidden", boxShadow: "0 36px 80px rgba(0,0,0,0.85)" }}>
+    <div style={{ width: ancho, backgroundColor: "#101016", border: `3px solid ${PALETA.linea}`, borderRadius: 28, overflow: "hidden", boxShadow: "0 36px 80px rgba(0,0,0,0.85)" }}>
       <div style={{ display: "flex", alignItems: "center", gap: 20, padding: "24px 28px", backgroundColor: "#1a1a22", borderBottom: `2px solid ${PALETA.linea}` }}>
         <div style={{ width: 70, height: 70, borderRadius: 35, backgroundColor: acento, display: "flex", alignItems: "center", justifyContent: "center", color: "#14110a", fontSize: 34, fontWeight: 900 }}>
           {contacto.trim().charAt(0).toUpperCase()}
@@ -234,8 +249,8 @@ export const AgendaViva: React.FC<{ ocupados: number[]; nuevos?: number[]; acent
 export const Partido: React.FC<{
   a: { titulo: string; pie?: string; pieza?: PiezaId };
   b: { titulo: string; pie?: string; pieza?: PiezaId };
-  gana?: "a" | "b"; acento: string; revelado: number;
-}> = ({ a, b, gana, acento, revelado }) => {
+  gana?: "a" | "b"; acento: string; revelado: number; ancho: number;
+}> = ({ a, b, gana, acento, revelado, ancho }) => {
   /*
     Pantalla partida de verdad: dos columnas altas que ocupan el cuadro. La primera versión
     dibujaba dos cajas del alto de su texto y quedaban flotando en medio de un lienzo negro —
@@ -288,7 +303,7 @@ export const Partido: React.FC<{
     </div>
   );
   return (
-    <div style={{ width: 960, display: "flex", gap: 22, alignItems: "stretch" }}>
+    <div style={{ width: ancho, display: "flex", gap: 22, alignItems: "stretch" }}>
       {lado(a, gana === "a", "A", -1)}
       {lado(b, gana === "b", "B", 1)}
     </div>
@@ -297,10 +312,10 @@ export const Partido: React.FC<{
 
 // ------------------------------------------------------------------ lista
 
-export const ListaNumerada: React.FC<{ titulo?: string; items: string[]; marcado?: number; acento: string; revelado: number }> = ({
-  titulo, items, marcado, acento, revelado,
-}) => (
-  <div style={{ width: 900, display: "flex", flexDirection: "column", gap: 22 }}>
+export const ListaNumerada: React.FC<{
+  titulo?: string; items: string[]; marcado?: number; acento: string; revelado: number; ancho: number;
+}> = ({ titulo, items, marcado, acento, revelado, ancho }) => (
+  <div style={{ width: ancho, display: "flex", flexDirection: "column", gap: 22 }}>
     {titulo && (
       <div style={{ fontFamily: FUENTE_UI, fontSize: 32, letterSpacing: "0.12em", color: PALETA.textoApagado, textTransform: "uppercase", marginBottom: 6 }}>
         {titulo}
@@ -333,7 +348,9 @@ export const ListaNumerada: React.FC<{ titulo?: string; items: string[]; marcado
   </div>
 );
 
-export const Sello: React.FC<{ texto: string; pie?: string; acento: string }> = ({ texto, pie, acento }) => (
+export const Sello: React.FC<{ texto: string; pie?: string; acento: string; piel: Piel; tinta: string }> = ({
+  texto, pie, acento, piel, tinta,
+}) => (
   <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 24 }}>
     <div
       style={{
@@ -341,7 +358,7 @@ export const Sello: React.FC<{ texto: string; pie?: string; acento: string }> = 
         border: `6px solid ${acento}`,
         borderRadius: 14,
         rotate: "-4deg",
-        fontFamily: FUENTE_UI,
+        fontFamily: piel.fuenteUI,
         fontSize: 68,
         fontWeight: 900,
         letterSpacing: "0.08em",
@@ -351,7 +368,7 @@ export const Sello: React.FC<{ texto: string; pie?: string; acento: string }> = 
     >
       {texto}
     </div>
-    {pie && <div style={{ fontSize: 40, color: PALETA.textoApagado, textAlign: "center", maxWidth: 780 }}>{pie}</div>}
+    {pie && <div style={{ fontFamily: piel.fuente, fontSize: 40, color: tinta, opacity: 0.72, textAlign: "center", maxWidth: 780 }}>{pie}</div>}
   </div>
 );
 
@@ -414,28 +431,58 @@ const PIEZA_CHICA: Partial<Record<PiezaId, (acento: string) => React.ReactNode>>
 
 // ------------------------------------------------------------------ el despachador
 
-export const Vista: React.FC<{ ve: Ve; acento: string; revelado: number; trazo: number }> = ({
-  ve, acento, revelado, trazo,
-}) => {
+/**
+ * Las vistas que son TEXTO escrito nativamente (una palabra gigante, una cifra, un sello) no
+ * pueden pasar por el `filtroObjeto` de la piel: ese filtro invierte la luminancia para
+ * convertir un vector pensado para fondo negro en tinta sobre papel, y aplicado a un texto que
+ * YA está escrito en tinta lo devuelve a blanco — sobre papel crema, invisible. Estas tres
+ * reciben la tinta de la piel y se dibujan sin filtro; el resto son objetos y sí se filtran.
+ */
+export const esVistaDeTexto = (ve: Ve): boolean => ve.k === "palabra" || ve.k === "dato" || ve.k === "sello";
+
+/**
+ * Las tres piezas que YA están dibujadas en otro material: la lista vieja en papel manila
+ * (`#e7e0d0`), el pedido escrito a mano (`#efe7d4`) y la foto. Son precisamente las que
+ * Raymond señaló que resaltan en los seis reels, y resaltan por esto.
+ *
+ * Sobre una piel de soporte claro NO se invierten: invertirlas las devuelve a oscuro y se
+ * pierde justo lo que las hacía distintas — en la primera hoja de contacto de la piel de
+ * bloc, el pedido a mano salía como una losa negra encima del papel amarillo.
+ */
+const MATERIAL_PROPIO = new Set<PiezaId>(["lista", "pedido", "foto"]);
+
+export const tieneMaterialPropio = (ve: Ve): boolean =>
+  ve.k === "pieza" && MATERIAL_PROPIO.has(ve.id);
+
+/**
+ * `ancho` es el PRESUPUESTO de ancho que tiene la vista, y no un detalle de maquetación: las
+ * vistas lo llevaban clavado (900, 920, 960 px) y al meterlas dentro de la plancha de una
+ * piel el contenido se salía y `overflow: hidden` lo recortaba — en la primera hoja de
+ * contacto del cartel impreso, "Carpintero A" aparecía cortado por la izquierda. Quien
+ * dibuja la plancha sabe cuánto espacio queda dentro; la vista solo lo obedece.
+ */
+export const Vista: React.FC<{
+  ve: Ve; acento: string; revelado: number; trazo: number; piel: Piel; tinta: string; ancho: number;
+}> = ({ ve, acento, revelado, trazo, piel, tinta, ancho }) => {
   switch (ve.k) {
     case "palabra":
-      return <PalabraGigante texto={ve.texto} sub={ve.sub} tachado={ve.tachado} acento={acento} trazo={trazo} />;
+      return <PalabraGigante texto={ve.texto} sub={ve.sub} tachado={ve.tachado} acento={acento} trazo={trazo} piel={piel} tinta={tinta} ancho={ancho} />;
     case "dato":
-      return <DatoGrande valor={ve.valor} pie={ve.pie} desde={ve.desde} acento={acento} revelado={revelado} />;
+      return <DatoGrande valor={ve.valor} pie={ve.pie} desde={ve.desde} acento={acento} revelado={revelado} piel={piel} tinta={tinta} ancho={ancho} />;
     case "barras":
-      return <Barras items={ve.items} pie={ve.pie} acento={acento} revelado={revelado} />;
+      return <Barras items={ve.items} pie={ve.pie} acento={acento} revelado={revelado} ancho={ancho} />;
     case "chat":
-      return <ChatVivo contacto={ve.contacto} estado={ve.estado} mensajes={ve.mensajes} escribiendo={ve.escribiendo} acento={acento} revelado={revelado} />;
+      return <ChatVivo contacto={ve.contacto} estado={ve.estado} mensajes={ve.mensajes} escribiendo={ve.escribiendo} acento={acento} revelado={revelado} ancho={ancho} />;
     case "bandeja":
       return <Bandeja filas={ve.filas} sinLeer={ve.sinLeer} acento={acento} />;
     case "agenda":
       return <AgendaViva ocupados={ve.ocupados} nuevos={ve.nuevos} acento={acento} revelado={revelado} />;
     case "partido":
-      return <Partido a={ve.a} b={ve.b} gana={ve.gana} acento={acento} revelado={revelado} />;
+      return <Partido a={ve.a} b={ve.b} gana={ve.gana} acento={acento} revelado={revelado} ancho={ancho} />;
     case "lista":
-      return <ListaNumerada titulo={ve.titulo} items={ve.items} marcado={ve.marcado} acento={acento} revelado={revelado} />;
+      return <ListaNumerada titulo={ve.titulo} items={ve.items} marcado={ve.marcado} acento={acento} revelado={revelado} ancho={ancho} />;
     case "sello":
-      return <Sello texto={ve.texto} pie={ve.pie} acento={acento} />;
+      return <Sello texto={ve.texto} pie={ve.pie} acento={acento} piel={piel} tinta={tinta} />;
     default:
       return <>{PIEZA[ve.id](acento)}</>;
   }

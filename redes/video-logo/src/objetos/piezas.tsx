@@ -43,10 +43,13 @@ export const FUENTE_UI = "'SF Mono', 'Menlo', 'Consolas', monospace";
 // ---------------------------------------------------------------- piezas
 
 /** Píldora con borde y texto en monoespaciada: la etiqueta que nombra lo que se ve. */
-export const Pildora: React.FC<{ texto: string; color?: string; relleno?: string }> = ({
+export const Pildora: React.FC<{ texto: string; color?: string; relleno?: string; fuente?: string }> = ({
   texto,
   color = PALETA.texto,
   relleno = "transparent",
+  // La familia la puede mandar la piel del formato (`socio/piel.tsx`): con la monoespaciada
+  // fija, la etiqueta era idéntica en los ocho formatos y delataba el molde.
+  fuente = FUENTE_UI,
 }) => (
   <div
     style={{
@@ -56,7 +59,7 @@ export const Pildora: React.FC<{ texto: string; color?: string; relleno?: string
       borderRadius: 10,
       backgroundColor: relleno,
       color,
-      fontFamily: FUENTE_UI,
+      fontFamily: fuente,
       fontSize: 38,
       fontWeight: 700,
       letterSpacing: "0.1em",

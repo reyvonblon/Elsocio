@@ -1,6 +1,8 @@
 import React from "react";
-import { FUENTE_UI, LogoSocio, PALETA, SEGURO } from "../objetos/piezas";
+import { PALETA, SEGURO } from "../objetos/piezas";
 import type { Plan, TipoCierre, Visual } from "./tipos";
+import { acentoEn, LogoEnPiel, Plancha } from "./piel";
+import type { Piel } from "./piel";
 
 /**
  * EL CROMO: el marco del reel, que cambia con el eje `visual` del plan.
@@ -111,61 +113,94 @@ export const cromoDe = (plan: Plan, acento: string): Cromo => {
 // ------------------------------------------------------------------ tarjeta de cierre
 
 /**
- * El cierre vende, y vende DISTINTO según el eje `cierre` del plan. Antes era siempre la misma
- * tarjeta: logo, "EL SOCIO", raya, arroba. Con eso, el último segundo de todos los reels era
- * literalmente el mismo plano — que es lo primero que delata un video repetido.
+ * El cierre vende, y vende DISTINTO en dos ejes a la vez.
+ *
+ * `plan.cierre` decide la RETÓRICA (una marca, una pregunta que queda flotando, un resumen, un
+ * contraste) y la piel del formato decide el MATERIAL y la tipografía. Antes era una sola
+ * tarjeta para todo: logo, "EL SOCIO", raya, arroba — el último segundo de los seis reels era
+ * literalmente el mismo plano, que es lo primero que delata un video repetido. Con los dos
+ * ejes hay 5 retóricas × 8 materiales.
+ *
+ * La tarjeta va sobre la plancha de la piel cuando esa piel tiene soporte propio (el papel y
+ * el cartel impreso): un reel que ha sido una hoja de papel durante veinte segundos no puede
+ * acabar en una pantalla negra. Sin filtro, porque aquí todo es texto escrito en su tinta.
+ *
  * Sin "link en bio" en ninguna variante.
  */
-export const TarjetaCierre: React.FC<{ tipo: TipoCierre; remate: string; acento: string; vis: number }> = ({
-  tipo, remate, acento, vis,
-}) => {
+export const TarjetaCierre: React.FC<{
+  tipo: TipoCierre; remate: string; acento: string; vis: number; piel: Piel;
+}> = ({ tipo, remate, acento, vis, piel }) => {
+  const sobrePapel = piel.plancha === "siempre";
+  const tinta = sobrePapel ? piel.tinta : PALETA.texto;
+  const tintaSuave = sobrePapel ? piel.tintaSuave : PALETA.textoApagado;
+  const ac = sobrePapel ? acentoEn(piel, acento) : acento;
+  const titular = (tam: number, peso = piel.pesoTitular): React.CSSProperties => ({
+    fontFamily: piel.fuente,
+    fontSize: Math.round(tam * piel.escalaTexto),
+    fontWeight: peso,
+    fontStyle: piel.cursiva ? "italic" : "normal",
+    letterSpacing: piel.trackingTitular,
+    color: tinta,
+  });
+
   const arroba = (
-    <div style={{ fontSize: 40, fontWeight: 900, color: acento, fontFamily: FUENTE_UI, letterSpacing: "0.04em" }}>@elsociotuia</div>
+    <div style={{ fontFamily: piel.fuenteUI, fontSize: 40, fontWeight: 700, letterSpacing: "0.04em", color: ac }}>
+      @elsociotuia
+    </div>
   );
 
-  if (tipo === "pregunta-flotando") {
-    return (
-      <div style={{ opacity: vis, textAlign: "center", display: "flex", flexDirection: "column", alignItems: "center", gap: 60, padding: "0 90px" }}>
-        <div style={{ fontSize: 84, fontWeight: 900, lineHeight: 1.08, letterSpacing: "-0.03em", color: PALETA.texto }}>{remate}</div>
-        <div style={{ display: "flex", alignItems: "center", gap: 24 }}>
-          <LogoSocio alto={92} />
+  const dentro = (() => {
+    if (tipo === "pregunta-flotando") {
+      return (
+        <div style={{ textAlign: "center", display: "flex", flexDirection: "column", alignItems: "center", gap: 60, padding: sobrePapel ? 0 : "0 90px" }}>
+          <div style={{ ...titular(84), lineHeight: 1.08 }}>{remate}</div>
+          <div style={{ display: "flex", alignItems: "center", gap: 24 }}>
+            <LogoEnPiel piel={sobrePapel ? piel : { ...piel, soporteClaro: false }} alto={92} />
+            {arroba}
+          </div>
+        </div>
+      );
+    }
+
+    if (tipo === "resumen" || tipo === "giro") {
+      return (
+        <div style={{ textAlign: "center", display: "flex", flexDirection: "column", alignItems: "center", gap: 42, padding: sobrePapel ? 0 : "0 80px" }}>
+          <div style={{ width: 120, height: 6, backgroundColor: ac }} />
+          <div style={{ ...titular(66, Math.min(800, piel.pesoTitular)), lineHeight: 1.16, maxWidth: 880 }}>{remate}</div>
+          <LogoEnPiel piel={sobrePapel ? piel : { ...piel, soporteClaro: false }} alto={150} />
           {arroba}
         </div>
-      </div>
-    );
-  }
+      );
+    }
 
-  if (tipo === "resumen" || tipo === "giro") {
-    return (
-      <div style={{ opacity: vis, textAlign: "center", display: "flex", flexDirection: "column", alignItems: "center", gap: 42, padding: "0 80px" }}>
-        <div style={{ width: 120, height: 6, backgroundColor: acento }} />
-        <div style={{ fontSize: 66, fontWeight: 800, lineHeight: 1.16, color: PALETA.texto, maxWidth: 880 }}>{remate}</div>
-        <LogoSocio alto={150} />
-        {arroba}
-      </div>
-    );
-  }
-
-  if (tipo === "contraste") {
-    return (
-      <div style={{ opacity: vis, textAlign: "center", display: "flex", flexDirection: "column", alignItems: "center", gap: 34 }}>
-        <div style={{ fontFamily: FUENTE_UI, fontSize: 36, letterSpacing: "0.18em", color: PALETA.textoApagado, textTransform: "uppercase" }}>
-          {remate}
+    if (tipo === "contraste") {
+      return (
+        <div style={{ textAlign: "center", display: "flex", flexDirection: "column", alignItems: "center", gap: 34 }}>
+          <div style={{ fontFamily: piel.fuenteUI, fontSize: 36, letterSpacing: "0.14em", color: tintaSuave }}>{remate}</div>
+          <div style={{ ...titular(132, Math.max(piel.pesoTitular, 700)), lineHeight: 0.95, textTransform: "uppercase" }}>EL SOCIO</div>
+          <div style={{ width: 220, height: 8, backgroundColor: ac }} />
+          {arroba}
         </div>
-        <div style={{ fontSize: 132, fontWeight: 900, letterSpacing: "-0.04em", color: PALETA.texto, lineHeight: 0.95 }}>EL SOCIO</div>
-        <div style={{ width: 220, height: 8, backgroundColor: acento }} />
-        {arroba}
+      );
+    }
+
+    // "marca"
+    return (
+      <div style={{ textAlign: "center", display: "flex", flexDirection: "column", alignItems: "center" }}>
+        <LogoEnPiel piel={sobrePapel ? piel : { ...piel, soporteClaro: false }} alto={300} />
+        <div style={{ ...titular(98, Math.max(piel.pesoTitular, 700)), marginTop: 26, textTransform: "uppercase" }}>EL SOCIO</div>
+        <div style={{ margin: "16px auto 0", width: 170, height: 6, backgroundColor: ac }} />
+        <div style={{ marginTop: 34 }}>{arroba}</div>
       </div>
     );
-  }
+  })();
 
-  // "marca"
+  if (!sobrePapel) return <div style={{ opacity: vis }}>{dentro}</div>;
   return (
-    <div style={{ opacity: vis, textAlign: "center", display: "flex", flexDirection: "column", alignItems: "center" }}>
-      <LogoSocio alto={300} />
-      <div style={{ marginTop: 26, fontSize: 98, fontWeight: 900, letterSpacing: "-0.03em", color: PALETA.texto }}>EL SOCIO</div>
-      <div style={{ margin: "16px auto 0", width: 170, height: 6, backgroundColor: acento }} />
-      <div style={{ marginTop: 34 }}>{arroba}</div>
+    <div style={{ opacity: vis }}>
+      <Plancha piel={piel} acento={ac} ancho={880} filtrar={false}>
+        <div style={{ display: "flex", justifyContent: "center", padding: "40px 0" }}>{dentro}</div>
+      </Plancha>
     </div>
   );
 };

@@ -1,11 +1,12 @@
 import React from "react";
 import { AbsoluteFill, interpolate, useCurrentFrame } from "remotion";
-import { FUENTE } from "./comun";
-import { FUENTE_UI, PALETA, Pildora, SEGURO } from "./objetos/piezas";
+import { PALETA, Pildora, SEGURO } from "./objetos/piezas";
 import { ACENTO_NICHO, ACENTO_POR_DEFECTO } from "./objetos/elector";
 import { animar, salida } from "./socio/anim";
 import { cromoDe, TarjetaCierre } from "./socio/cromo";
-import { Vista } from "./socio/vistas";
+import { acentoEn, anchoDeContenido, Esquina, Plancha, pielDe } from "./socio/piel";
+import type { Piel } from "./socio/piel";
+import { esVistaDeTexto, tieneMaterialPropio, Vista } from "./socio/vistas";
 import type { Anim, Bloque, Plan, Ve } from "./socio/tipos";
 import { PLAN_POR_DEFECTO } from "./socio/tipos";
 import { GUIONES } from "./socio/guiones";
@@ -28,6 +29,15 @@ import { GUIONES } from "./socio/guiones";
  *         (`Bloque = {voz, ve, anim, marca}`). No hay expresiones regulares adivinando el
  *         objeto a partir de las palabras, que era lo que ponía una lista de precios sobre
  *         "el pedido se cae ahí, no en el precio".
+ *
+ *   «siguen pareciéndose» (2026-11-29, mirando los seis ya aprobados)
+ *      -> No era el esqueleto, era la PIEL: los seis compartían tipografía, subtítulo,
+ *         esquina, material de los objetos (vector plano, mismo gris, mismo borde), tarjeta
+ *         final y velocidad de voz. Eso vive ahora en `socio/piel.tsx`, colgado del eje
+ *         `formato` (ocho materiales: papel, foto, técnico, imprenta, pantalla), que es un
+ *         campo distinto del que manda el cromo — así los dos ejes se multiplican en vez de
+ *         moverse juntos. La velocidad de voz la pone `voice_engine.DELTAS_RATE_RITMO` desde
+ *         el eje `ritmo`.
  *
  * El tiempo lo sigue mandando la voz: `voice_engine.py` mide la locución real y devuelve
  * `tiemposBloques` / `tiempoCierre` / `duracionFrames`. Cada bloque dura lo que dura su frase.
@@ -169,11 +179,16 @@ const tramoMarcado = (palabras: string[], marca?: string): [number, number] => {
  * (`marca`), y el avance de la voz se muestra con un trazo que recorre la línea en proporción
  * a los CARACTERES, que se parece bastante más a cómo suena.
  */
-const Subtitulo: React.FC<{ bloque: Bloque; avance: number; tam: number; acento: string }> = ({
-  bloque, avance, tam, acento,
+const Subtitulo: React.FC<{ bloque: Bloque; avance: number; tam: number; acento: string; piel: Piel }> = ({
+  bloque, avance, tam, acento, piel,
 }) => {
   const palabras = bloque.voz.split(/\s+/);
   const marcado = tramoMarcado(palabras, bloque.marca);
+  // El subtítulo vive SIEMPRE sobre el fondo del cromo (oscuro), nunca sobre la plancha: por
+  // eso aquí la tinta es la clara de la paleta y no `piel.tinta`. Lo que sí cambia es la
+  // familia, el peso y el tamaño — una Didot a 46 px se lee más pequeña que una Helvetica, y
+  // con el tamaño fijo del cromo los formatos de serif salían chicos.
+  const cuerpo = Math.round(tam * piel.escalaTexto);
   return (
     <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 18 }}>
       {/*
@@ -182,15 +197,18 @@ const Subtitulo: React.FC<{ bloque: Bloque; avance: number; tam: number; acento:
       */}
       <div
         style={{
-          fontSize: tam, fontWeight: 700, lineHeight: 1.34, textAlign: "center",
-          color: PALETA.texto, wordSpacing: `${tam * 0.06}px`,
+          fontFamily: piel.fuente, fontSize: cuerpo,
+          fontWeight: Math.min(700, piel.pesoTitular),
+          fontStyle: piel.cursiva ? "italic" : "normal",
+          lineHeight: 1.34, textAlign: "center",
+          color: PALETA.texto, wordSpacing: `${cuerpo * 0.06}px`,
         }}
       >
         {marcado[0] > 0 && <span>{palabras.slice(0, marcado[0]).join(" ")} </span>}
         {marcado[0] >= 0 && (
           <span
             style={{
-              fontWeight: 900, color: "#14110a", backgroundColor: acento,
+              fontWeight: Math.max(piel.pesoTitular, 700), color: "#14110a", backgroundColor: acento,
               padding: "3px 14px", borderRadius: 6, boxDecorationBreak: "clone",
               WebkitBoxDecorationBreak: "clone",
             }}
@@ -219,6 +237,10 @@ export const CuadroSocio: React.FC<PropsSocio & { frame: number }> = (crudo) => 
   const plan = props.plan ?? PLAN_POR_DEFECTO;
   const acento = ACENTO_NICHO[(props.nicho ?? "").trim()] ?? ACENTO_POR_DEFECTO;
   const cromo = cromoDe(plan, acento);
+  // La piel (de qué material está hecho) cuelga del FORMATO; el cromo (el marco) cuelga del
+  // VISUAL. Dos campos distintos del plan a propósito: si colgaran del mismo, solo habría
+  // seis aspectos posibles en total en vez de 8 × 6.
+  const piel = pielDe(plan);
   const bloques = bloquesDe(props);
   const { tramos, fin } = linea(bloques, plan.ritmo, tiemposDeVoz(props));
 
@@ -231,30 +253,61 @@ export const CuadroSocio: React.FC<PropsSocio & { frame: number }> = (crudo) => 
   const { estilo, revelado, trazo } = animar(bloque.anim, t);
   const vis = interpolate(seg, [fin, fin + 0.45], [0, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp" });
 
+  /*
+    Qué se dibuja sobre la plancha de material y qué no.
+
+    `piel.plancha === "siempre"` (papel, cartel impreso) pone TODO sobre el soporte: un reel
+    que es una hoja de papel lo es también cuando la frase solo enseña una palabra. Las pieles
+    con soporte oscuro (foto, técnico, pantalla) solo enplanchan los objetos, porque un texto
+    claro sobre negro ya está en su material y meterlo en una caja lo encajonaría sin motivo.
+
+    El filtro va solo sobre los OBJETOS: invierte la luminancia para convertir un vector
+    pensado para fondo negro en tinta sobre papel, y sobre un texto ya escrito en tinta lo
+    devolvería a blanco (ver `esVistaDeTexto`).
+  */
+  const esTexto = esVistaDeTexto(bloque.ve);
+  const enPlancha = piel.plancha === "siempre" || !esTexto;
+  // Y tampoco se filtra lo que ya está dibujado en otro material (la lista vieja, el pedido
+  // a mano, la foto) cuando la piel es de soporte claro: el filtro lo invertiría y se
+  // perdería justo lo que las hacía resaltar.
+  const filtrar = !esTexto && !(piel.soporteClaro && tieneMaterialPropio(bloque.ve));
+  const ancho = anchoDeContenido(piel, enPlancha);
+  const tinta = enPlancha && piel.soporteClaro ? piel.tinta : PALETA.texto;
+  // Un objeto que pasa por el filtro se lleva el acento SIN corregir: el propio filtro le da
+  // la vuelta a la luminancia y lo deja en tinta. El texto nativo sobre papel claro sí lo
+  // necesita corregido, o el amarillo `#e8c33a` desaparece sobre el crema.
+  const acentoVista = enPlancha && piel.soporteClaro && !filtrar ? acentoEn(piel, acento) : acento;
+
+
+  const laVista = (
+    <>
+      <Vista ve={bloque.ve} acento={acentoVista} revelado={revelado} trazo={trazo} piel={piel} tinta={tinta} ancho={ancho} />
+      {"etiqueta" in bloque.ve && bloque.ve.etiqueta && (
+        <Pildora texto={bloque.ve.etiqueta} color={acentoVista} fuente={piel.fuenteUI} />
+      )}
+    </>
+  );
+
   return (
-    <AbsoluteFill style={{ backgroundColor: PALETA.fondo, fontFamily: FUENTE, overflow: "hidden" }}>
+    <AbsoluteFill style={{ backgroundColor: PALETA.fondo, fontFamily: piel.fuente, overflow: "hidden" }}>
       <AbsoluteFill>{cromo.fondo}</AbsoluteFill>
 
       {!enCierre && (
         <>
-          {/* rótulo del formato y arroba: cambian con el visual dominante, no son siempre "EP.xx/60" */}
-          <div
-            style={{
-              position: "absolute", top: SEGURO.arriba - 96, left: 64, right: 64,
-              display: "flex", justifyContent: "space-between",
-              fontFamily: FUENTE_UI, fontSize: 26, letterSpacing: "0.12em", color: PALETA.textoApagado,
-            }}
-          >
-            <span>
-              <span style={{ color: acento }}>●</span>{" "}
-              {cromo.rotulo === "EP" ? `EP.${String(props.numero ?? 1).padStart(2, "0")}/60` : cromo.rotulo}
-            </span>
-            <span>@elsociotuia</span>
-          </div>
+          {/*
+            La esquina: la FORMA la pone el formato (sello, pie de foto, rótulo o ninguna) y el
+            TEXTO lo sigue poniendo el visual. En tres de los ocho formatos no hay esquina.
+          */}
+          <Esquina
+            piel={piel}
+            acento={acento}
+            arriba={SEGURO.arriba}
+            rotulo={cromo.rotulo === "EP" ? `EP.${String(props.numero ?? 1).padStart(2, "0")}/60` : cromo.rotulo}
+          />
 
           {cromo.subtitulo === "arriba" && (
             <div style={{ position: "absolute", top: SEGURO.arriba, left: 80, right: 80 }}>
-              <Subtitulo bloque={bloque} avance={t} tam={cromo.tamSubtitulo} acento={acento} />
+              <Subtitulo bloque={bloque} avance={t} tam={cromo.tamSubtitulo} acento={acento} piel={piel} />
             </div>
           )}
 
@@ -264,9 +317,16 @@ export const CuadroSocio: React.FC<PropsSocio & { frame: number }> = (crudo) => 
             Juntos en uno solo, el `translate` del verbo `entra` pisaba al del centrado y la
             vista se iba al borde derecho del cuadro.
           */}
+          {/*
+            El centro vertical lo pone el cromo, pero la plancha de la piel añade su propio
+            marco (el margen de copia fotográfica son 16 px por lado) y con el subtítulo
+            ABAJO el canto de la plancha acababa pisando la primera línea. Se sube el
+            conjunto cuando se dan las dos cosas; con el subtítulo arriba no hace falta.
+          */}
           <div
             style={{
-              position: "absolute", left: "50%", top: cromo.centroY,
+              position: "absolute", left: "50%",
+              top: cromo.centroY - (enPlancha && cromo.subtitulo === "abajo" ? 64 : 0),
               translate: "-50% -50%",
             }}
           >
@@ -277,14 +337,19 @@ export const CuadroSocio: React.FC<PropsSocio & { frame: number }> = (crudo) => 
                 ...salida(plan.ritmo, t),
               }}
             >
-              <Vista ve={bloque.ve} acento={acento} revelado={revelado} trazo={trazo} />
-              {"etiqueta" in bloque.ve && bloque.ve.etiqueta && <Pildora texto={bloque.ve.etiqueta} color={acento} />}
+              {enPlancha ? (
+                <Plancha piel={piel} acento={acento} filtrar={filtrar}>
+                  <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 32 }}>{laVista}</div>
+                </Plancha>
+              ) : (
+                laVista
+              )}
             </div>
           </div>
 
           {cromo.subtitulo === "abajo" && (
             <div style={{ position: "absolute", bottom: SEGURO.abajo, left: 80, right: 80 }}>
-              <Subtitulo bloque={bloque} avance={t} tam={cromo.tamSubtitulo} acento={acento} />
+              <Subtitulo bloque={bloque} avance={t} tam={cromo.tamSubtitulo} acento={acento} piel={piel} />
             </div>
           )}
 
@@ -298,7 +363,7 @@ export const CuadroSocio: React.FC<PropsSocio & { frame: number }> = (crudo) => 
             <div
               style={{
                 position: "absolute", bottom: SEGURO.abajo + 24, left: 110, right: 110,
-                textAlign: "center", fontFamily: FUENTE_UI, fontSize: 32, lineHeight: 1.35,
+                textAlign: "center", fontFamily: piel.fuenteUI, fontSize: Math.round(38 * piel.escalaTexto), lineHeight: 1.35,
                 color: PALETA.textoApagado,
               }}
             >
@@ -329,6 +394,7 @@ export const CuadroSocio: React.FC<PropsSocio & { frame: number }> = (crudo) => 
             remate={props.remate ?? "El Socio consigue el cliente. Tú haces el trabajo."}
             acento={acento}
             vis={vis}
+            piel={piel}
           />
         </AbsoluteFill>
       )}

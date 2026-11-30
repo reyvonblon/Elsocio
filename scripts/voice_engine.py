@@ -90,6 +90,44 @@ DELTAS_RATE_FASE = {
     "cierre": -6,
 }
 
+# ------------------------------------------------------------------ el eje `ritmo` del plan
+#
+# Hasta el 2026-11-29 los tres ritmos del plan (`rapido` / `medio` / `pausado`) sonaban
+# EXACTAMENTE igual: el eje decidía el cromo y la duración estimada del cuadro, pero la voz
+# salía siempre a la misma tasa. Era la mitad del "son los mismos videos": dos reels pueden
+# tener otro fondo y otra tipografía y seguir sonando como el mismo locutor leyendo lo mismo.
+#
+# Hay un dato que lo respalda, no es gusto: de las cuatro piezas con insights reales, la de
+# 16 s retuvo el 53% y la de 23,5 s el 27% (y esa fue la única con 0 guardados y 0
+# compartidos). El ritmo no es decoración, es retención.
+#
+# Dos palancas por ritmo, porque una sola no se oye:
+#   - `rate`: puntos porcentuales sobre la tasa base (`VOICE_RATE`, hoy +4%).
+#   - `pausas`: factor sobre las pausas humanas entre fases. Un locutor rápido no solo habla
+#     rápido: respira menos. Subir la tasa y dejar la respiración de 0,38 s suena a audio
+#     acelerado, no a otra persona.
+#
+# Los topes vienen de `ajustar_rate_relativo` (-18%..+22%): con base +4% y el delta de fase
+# `lado_a` (+4), `rapido` llega a +17% y `pausado` baja a -4%, los dos dentro del rango humano
+# de Edge. Más de +20% empieza a sonar a ardilla y menos de -12% a cinta gastada.
+DELTAS_RATE_RITMO = {
+    "rapido": 9,
+    "medio": 0,
+    "pausado": -8,
+}
+FACTOR_PAUSA_RITMO = {
+    "rapido": 0.72,
+    "medio": 1.0,
+    "pausado": 1.34,
+}
+
+
+def ritmo_de_props(props: dict) -> str:
+    """El eje `ritmo` del plan, tal como viaja en los props del reel. `medio` si no viene."""
+    plan = props.get("plan") if isinstance(props.get("plan"), dict) else {}
+    ritmo = str(props.get("ritmo") or (plan or {}).get("ritmo") or "medio").strip().lower()
+    return ritmo if ritmo in DELTAS_RATE_RITMO else "medio"
+
 # Cadena vocal cálida de podcast cercano + suavizado de sibilancia metálica TTS + EBU R128 a -14 LUFS.
 FILTRO_CADENA_VOZ = (
     "highpass=f=85,"
@@ -298,13 +336,18 @@ def ajustar_rate_relativo(rate_base: str, delta_pct: int) -> str:
 
 
 def agrupar_fases_reel(
-    frases_locucion: list[str], n_bloques: int,
+    frases_locucion: list[str], n_bloques: int, ritmo: str = "medio",
 ) -> list[dict[str, object]]:
     """Agrupa `[gancho, *bloques, cierre]` en las fases narrativas de Raymond (4 tiempos).
 
     Cada fase lleva su rol (`gancho`, `lado_a`, `pivote_b`, `cierre`), los índices de frase que
     contiene, el texto unido, la pausa humana previa (`pausa_previa_seg`), la pausa máxima
     interna permitida (`max_pausa_interna_seg`) y el delta de velocidad (`delta_rate`).
+
+    `ritmo` es el eje del plan (`rapido` / `medio` / `pausado`) y aquí decide SOLO las pausas:
+    el locutor rápido respira menos y el pausado deja el silencio puesto. La tasa de palabra
+    la aplica `narrar_reel` sumando `DELTAS_RATE_RITMO` a la base, porque ahí es donde se
+    sintetiza cada fase.
     """
     if not frases_locucion:
         return []
@@ -388,6 +431,14 @@ def agrupar_fases_reel(
             "max_pausa_interna_seg": PAUSA_CIERRE_GOLPE_SEG,
             "delta_rate": DELTAS_RATE_FASE["cierre"],
         })
+
+    # Las pausas se escalan AQUÍ y no al escribirlas: así los tres ritmos comparten la misma
+    # tabla de respiración (`PAUSA_*_SEG`) y lo único que cambia es cuánto se estira.
+    factor = FACTOR_PAUSA_RITMO.get(ritmo, 1.0)
+    if factor != 1.0:
+        for f in fases:
+            f["pausa_previa_seg"] = round(float(f["pausa_previa_seg"]) * factor, 3)
+            f["max_pausa_interna_seg"] = round(float(f["max_pausa_interna_seg"]) * factor, 3)
 
     return fases
 
@@ -1438,10 +1489,14 @@ def narrar_reel(
     frases_locucion = [
         humanizar_texto_para_voz(t, rol=rol) for t, rol in zip(textos_crudos, roles)
     ]
-    fases = agrupar_fases_reel(frases_locucion, len(bloques))
+    ritmo = ritmo_de_props(props)
+    fases = agrupar_fases_reel(frases_locucion, len(bloques), ritmo)
     proveedor = elegir_proveedor(cfg)
     if dry_run:
-        dur_estimadas = [max(1.4, len(f.split()) * 0.38) for f in frases_locucion]
+        # la estimación sin voz también cambia con el ritmo: si no, un `--dry-run` decía que
+        # los tres ritmos duran lo mismo y la hoja de contacto mentía sobre el reparto
+        paso = 0.38 * (1 - DELTAS_RATE_RITMO[ritmo] / 100.0)
+        dur_estimadas = [max(1.4, len(f.split()) * paso) for f in frases_locucion]
         tl = calcular_timeline_reel(dur_estimadas, len(bloques))
         cortes_dry = calcular_cortes_visuales(
             list(tl["tiemposBloques"]), float(tl["tiempoCierre"]), float(tl["duracion_total_seg"])
@@ -1455,6 +1510,7 @@ def narrar_reel(
         })
         return {
             "ok": True, "dry_run": True, "proveedor": proveedor,
+            "ritmo": ritmo, "delta_rate_ritmo": DELTAS_RATE_RITMO[ritmo],
             "frases": frases_limpias, "frases_locucion": frases_locucion,
             "fases_narrativas": [
                 {"fase": f["fase"], "delta_rate": f["delta_rate"], "pausa_previa_seg": f["pausa_previa_seg"]}
@@ -1471,6 +1527,12 @@ def narrar_reel(
         sr_trabajo = 24000
         voz_cfg = (cfg.get("VOICE_NAME") or VOZ_EDGE_DEFECTO).strip()
         rate_base = (cfg.get("VOICE_RATE") or ("+4%" if es_voz_multilingual(voz_cfg) else "+6%")).strip()
+        # El ritmo del plan desplaza la tasa BASE; los deltas de fase (gancho/lado_a/cierre)
+        # siguen montándose encima, así que la dinámica de cuatro tiempos no se pierde: un
+        # reel `pausado` sigue acelerando en el desarrollo y frenando en el cierre, solo que
+        # todo él vive más abajo. Si se sumaran los dos deltas por separado, el cierre de un
+        # `pausado` se saldría del rango y lo acabaría clampando al mismo valor que `medio`.
+        rate_base = ajustar_rate_relativo(rate_base, DELTAS_RATE_RITMO[ritmo])
         pitch_base = (cfg.get("VOICE_PITCH") or "+0Hz").strip()
 
         if proveedor == "edge_neural":

@@ -23,3 +23,6 @@ redes/voz/*.m4a
 redes/voz/*.mp3
 redes/voz/*.wav
 redes/video-logo/out/
+
+# Hojas de contacto de los reels: se regeneran en 25 s con `remotion still ContactoSocio`
+redes/hojas/
