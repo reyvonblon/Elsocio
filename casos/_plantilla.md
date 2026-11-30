@@ -20,6 +20,11 @@ datos, no se escribe.
 
 ## Lo que NO se puede decir
 - Nombres, cifras privadas, lo que el cliente no autorizó.
+- **Y el trabajo en sí, si es confidencial.** `permiso` solo tapa el NOMBRE. Un diseño privado se
+  tapa con la lista `prohibido`, que bloquea igual aunque haya permiso: ahí van las palabras de
+  las piezas, los materiales y los mecanismos. El reel puede contar *que la ficha existe y para
+  qué sirve*; nunca *qué dice la ficha*. Si el proyecto entero es privado, ponle un archivo
+  `.sin-casos` en su carpeta y Lui no lo mirará nunca.
 
 ```caso
 clave: nombre-corto-con-guiones

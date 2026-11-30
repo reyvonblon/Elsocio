@@ -193,6 +193,14 @@ class TestPruebaDeEntregable(unittest.TestCase):
         (self.banco / "mio.md").write_text(ficha, encoding="utf-8")
         self.assertEqual(self._veredicto("Carpeta Vieja")["veredicto"], "ya_en_el_banco")
 
+    def test_un_proyecto_marcado_como_privado_no_se_mira(self) -> None:
+        """El trabajo confidencial existe y es buen caso, pero el modelo no sabe qué es secreto."""
+        ruta = self._proyecto("Disenos Privados", entregables=9)
+        (ruta / ".sin-casos").write_text("", encoding="utf-8")
+        v = self._veredicto("Disenos Privados")
+        self.assertEqual(v["veredicto"], "privado")
+        self.assertEqual(v["docs"], "", "ni siquiera se leyeron sus documentos")
+
     def test_sin_api_key_no_escribe_nada(self) -> None:
         self._proyecto("Hecho De Verdad", entregables=4)
         res = casos_scout.incorporar(cfg={})
@@ -208,6 +216,12 @@ class TestPruebaDeEntregable(unittest.TestCase):
             self.assertFalse(casos_scout.incorporar(cfg={"ANTHROPIC_API_KEY": "k"})["ok"])
         self.assertEqual(self._veredicto("Imposible")["veredicto"], "descartado")
         self.assertEqual(casos_scout.incorporar(cfg={"ANTHROPIC_API_KEY": "k"})["nuevos"], 0)
+        # pero pedirlo por su nombre sí vuelve a intentarlo: la cuarentena frena el ciclo
+        # automático, no a Raymond
+        with mock.patch.object(casos_scout, "redactar",
+                               return_value={"ok": False, "error": "otra vez"}) as redactar:
+            casos_scout.incorporar("Imposible", cfg={"ANTHROPIC_API_KEY": "k"})
+        self.assertEqual(redactar.call_count, 1)
 
 
 class TestRevisarBorrador(unittest.TestCase):

@@ -28,6 +28,13 @@ el modelo escribe sale de los propios documentos del proyecto.
 permiso escrito es una conversación con una persona y eso no lo decide un script. Cambiar un
 caso a `permiso: si` es una línea en su archivo, y la decide Raymond.
 
+## Cómo dejar un proyecto fuera para siempre
+
+Un archivo vacío llamado `.sin-casos` (o `NO_CASOS.md`) en la raíz del proyecto y Lui no lo
+vuelve a mirar. Es para el trabajo real que no se puede contar: diseños privados, material de un
+cliente bajo acuerdo, cualquier cosa cuyo secreto no esté escrito en el README — porque lo que no
+está escrito, el modelo no lo puede respetar.
+
 Uso:
     python3 scripts/casos_scout.py --escanear          # qué hay, qué entra y qué no (sin API)
     python3 scripts/casos_scout.py --incorporar        # redacta el siguiente caso nuevo
@@ -59,6 +66,16 @@ RAICES = (Path.home() / "Desktop" / "Proyectos_IA", RAIZ / "clientes")
 
 # Carpetas que no son proyectos (o que son este mismo).
 IGNORAR = {"El Socio", "_plantillas", "Contexto", "node_modules", ".git", "__pycache__"}
+
+# El freno de mano para un proyecto privado. Un archivo con cualquiera de estos nombres en la
+# raíz del proyecto y Lui no lo mira nunca más.
+#
+# Por qué hace falta: hay trabajo real que NO se puede contar. Los diseños de VBLON son el
+# ejemplo — las fichas técnicas existen, están entregadas y son un caso excelente, pero las
+# piezas, las medidas y los mecanismos son privados. La guarda `prohibido` de un caso escrito a
+# mano tapa eso; un caso redactado solo por el modelo no sabe qué es secreto, porque el secreto
+# no está marcado en ninguna parte del README. Ante la duda, el proyecto se marca y no entra.
+MARCAS_PRIVADO = (".sin-casos", "NO_CASOS.md", "NO_CASOS.txt")
 
 # Donde un proyecto deja lo que entregó.
 DIRS_ENTREGABLE = ("out", "outputs", "clientes", "docs", "assets", "renders", "public",
@@ -200,6 +217,13 @@ def escanear() -> list[dict]:
             if slug in vistos:
                 continue
             vistos.add(slug)
+            if any((ruta / m).exists() for m in MARCAS_PRIVADO):
+                candidatos.append({
+                    "slug": slug, "nombre": ruta.name, "ruta": str(ruta),
+                    "veredicto": "privado", "motivo": "marcado como privado por Raymond",
+                    "entregables": [], "n_entregables": 0, "venta": False, "docs": "",
+                })
+                continue
             docs = _docs(ruta)
             entregables = _entregables(ruta)
             venta = ventas.get(slug)
@@ -519,7 +543,10 @@ prohibido: {prohibido}
 
 def incorporar(slug: str | None = None, cfg: dict | None = None, *, seco: bool = False) -> dict:
     """Redacta y guarda la ficha del siguiente proyecto que pase la prueba de entregable."""
-    candidatos = [c for c in escanear() if c["veredicto"] == "si"]
+    # La cuarentena frena el ciclo automático, no a Raymond: si pide un proyecto por su nombre,
+    # se intenta igual. Lo que NUNCA se salta es la marca de privado.
+    admitidos = ("si", "descartado") if slug else ("si",)
+    candidatos = [c for c in escanear() if c["veredicto"] in admitidos]
     if slug:
         candidatos = [c for c in candidatos if c["slug"] == slug or _slug(c["nombre"]) == _slug(slug)]
     if not candidatos:
@@ -559,7 +586,8 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.escanear:
         etiqueta = {"si": "✓ ENTRA", "todavia_no": "· todavía no", "no": "· no",
-                    "descartado": "· cuarentena", "ya_en_el_banco": "• ya está"}
+                    "descartado": "· cuarentena", "privado": "· privado",
+                    "ya_en_el_banco": "• ya está"}
         for c in sorted(escanear(), key=lambda x: x["veredicto"]):
             print(f"{etiqueta[c['veredicto']]:14} {c['nombre']:38} {c['motivo']}")
         return 0
