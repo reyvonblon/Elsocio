@@ -2,7 +2,7 @@ import React from "react";
 import { AbsoluteFill, interpolate, useCurrentFrame } from "remotion";
 import { PALETA, Pildora, SEGURO } from "./objetos/piezas";
 import { ACENTO_NICHO, ACENTO_POR_DEFECTO } from "./objetos/elector";
-import { animar, salida } from "./socio/anim";
+import { animar, ESCALA_MAX_ANIM, salida } from "./socio/anim";
 import { cromoDe, LUGAR, TarjetaCierre } from "./socio/cromo";
 import { acentoEn, ANCHO_PLANCHA, Esquina, Plancha, pielDe } from "./socio/piel";
 import { esVistaDeTexto, tieneMaterialPropio, Vista } from "./socio/vistas";
@@ -211,7 +211,11 @@ export const CuadroSocio: React.FC<PropsSocio & { frame: number }> = (crudo) => 
     ? lugar.soporte.ancho
     : lugar.desborda
       ? lugar.plancha
-      : Math.min(lugar.plancha ?? ANCHO_PLANCHA, Math.floor(1012 / lugar.escala));
+      // El tope cuenta también con el acercamiento del verbo `empuja`, que se monta encima
+      // del de la composición: sin eso la plancha se salía del lienzo por los dos lados
+      // durante casi todo el bloque, y eso no se lee como un movimiento de cámara sino como
+      // un recorte.
+      : Math.min(lugar.plancha ?? ANCHO_PLANCHA, Math.floor(1012 / (lugar.escala * ESCALA_MAX_ANIM)));
   const ancho = (subEnSoporte ? lugar.soporte.ancho : anchoPlancha ?? lugar.ancho) - (enPlancha ? 2 * piel.relleno : 0);
 
   const elSubtitulo = (

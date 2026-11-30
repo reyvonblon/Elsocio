@@ -502,6 +502,14 @@ export const Plancha: React.FC<{
     <div
       style={{
         position: "relative",
+        /*
+          `border-box` o el ancho miente. Con la caja por defecto, `width: 872` más 46 px de
+          relleno por lado más el margen de 16 px de la copia fotográfica son 996 px reales;
+          escalados por 1,16 se salen del lienzo de 1080 por los dos lados. Quien reparte el
+          sitio (`LUGAR`) razona en píxeles de pantalla, así que la caja tiene que medir lo
+          que dice que mide.
+        */
+        boxSizing: "border-box",
         width: ancho ?? (propio ? ANCHO_PLANCHA : undefined),
         minHeight: propio ? minAlto : undefined,
         display: propio ? "flex" : undefined,

@@ -63,7 +63,10 @@ export const animar = (anim: Anim, t: number): EstadoAnim => {
       return {
         estilo: {
           opacity: interpolate(e, [0, 1], [0, 1], { easing: SUAVE, extrapolateRight: "clamp" }),
-          scale: interpolate(q, [0, 1], [1, 1.14], { extrapolateRight: "clamp", output: "perceptual-scale" }),
+          // 1,08 y no 1,14: este acercamiento se SUMA al de la composición (`LUGAR.escala`), y
+          // 1,16 x 1,14 sacaba la plancha del lienzo durante casi todo el bloque. Un empuje
+          // más corto se sigue notando y no obliga a encoger el objeto para compensar.
+          scale: interpolate(q, [0, 1], [1, 1.08], { extrapolateRight: "clamp", output: "perceptual-scale" }),
         },
         revelado: 1,
         trazo: 0,
@@ -141,3 +144,13 @@ export const salida = (ritmo: string, t: number): React.CSSProperties => {
     opacity: interpolate(t, [0.9, 1], [1, 0.82], { extrapolateLeft: "clamp", extrapolateRight: "clamp" }),
   };
 };
+
+/**
+ * El acercamiento máximo SOSTENIDO que puede añadir un verbo de animación (`empuja`). Lo usa
+ * `ReelSocio` para acotar el ancho de la plancha: el escalado de la composición y el del verbo
+ * se multiplican, y entre los dos sacaban el objeto del lienzo.
+ *
+ * `golpe` arranca en 1,28 pero cae a 1 en unos pocos frames: ese rebase dura lo que dura el
+ * impacto y se lee como impacto, no como un recorte. Por eso no cuenta aquí.
+ */
+export const ESCALA_MAX_ANIM = 1.08;

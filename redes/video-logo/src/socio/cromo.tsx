@@ -174,7 +174,7 @@ export const LUGAR: Record<Composicion, {
 }> = {
   centro: {
     ancho: 940,
-    objeto: { left: "50%", top: 850, translate: "-50% -50%" },
+    objeto: { left: "50%", top: 788, translate: "-50% -50%" },
     sub: { left: 80, right: 170, bottom: 400 },
     escala: 1.16, origen: "center center",
     soporte: { ancho: 940, objeto: { left: "50%", top: 900, translate: "-50% -50%" } },
