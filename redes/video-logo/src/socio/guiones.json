@@ -779,5 +779,159 @@
         "marca": "se caen de una vez"
       }
     ]
+  },
+  "mito": {
+    "plan": {
+      "formato": "mito",
+      "publico": "empresa",
+      "estructura": "comparacion",
+      "narrador": "tercera",
+      "gancho": "polemica",
+      "visual": "tipografia",
+      "ritmo": "pausado",
+      "cierre": "contraste"
+    },
+    "nicho": "modelado-3d-espacios",
+    "numero": 57,
+    "remate": "La obra no se rehace. Se decide antes.",
+    "bloques": [
+      {
+        "voz": "El render no se hace para enamorar al cliente.",
+        "ve": {
+          "k": "palabra",
+          "texto": "para enamorar",
+          "tachado": "sí",
+          "sub": "el mito de siempre"
+        },
+        "anim": "tacha",
+        "marca": "enamorar al cliente"
+      },
+      {
+        "voz": "Se hace para que el cliente deje de imaginar.",
+        "ve": {
+          "k": "pieza",
+          "id": "bocetoCocina",
+          "etiqueta": "LO QUE SE IMAGINA"
+        },
+        "anim": "barre",
+        "marca": "imaginar"
+      },
+      {
+        "voz": "Un cliente que imagina cambia de opinión en la obra.",
+        "ve": {
+          "k": "palabra",
+          "texto": "en la obra",
+          "sub": "ahí cambia de opinión"
+        },
+        "anim": "cae",
+        "marca": "en la obra"
+      },
+      {
+        "voz": "Uno que ya lo vio, cambia de opinión en la pantalla.",
+        "ve": {
+          "k": "pieza",
+          "id": "planoCocina",
+          "etiqueta": "LO QUE YA VIO"
+        },
+        "anim": "empuja"
+      },
+      {
+        "voz": "No es un dibujo para gustar. Es una decisión tomada a tiempo.",
+        "ve": {
+          "k": "sello",
+          "texto": "a tiempo",
+          "pie": "una decisión tomada antes de la obra, no dentro"
+        },
+        "anim": "golpe",
+        "marca": "un dibujo para gustar"
+      }
+    ]
+  },
+  "pregunta": {
+    "plan": {
+      "formato": "pregunta",
+      "publico": "local",
+      "estructura": "pregunta-respuesta",
+      "narrador": "primera",
+      "gancho": "pregunta",
+      "visual": "objeto",
+      "ritmo": "rapido",
+      "cierre": "giro"
+    },
+    "nicho": "home-staging-inmobiliario",
+    "numero": 58,
+    "remate": "La foto ya la tienes. Falta lo de dentro.",
+    "bloques": [
+      {
+        "voz": "¿Por qué un apartamento vacío recibe clics y ninguna visita?",
+        "ve": {
+          "k": "pieza",
+          "id": "ventana",
+          "etiqueta": "CLICS, NINGUNA VISITA"
+        },
+        "anim": "entra",
+        "marca": "ninguna visita"
+      },
+      {
+        "voz": "Yo también creí que era la foto.",
+        "ve": {
+          "k": "pieza",
+          "id": "foto",
+          "etiqueta": "ESO CREÍ YO"
+        },
+        "anim": "late",
+        "marca": "era la foto"
+      },
+      {
+        "voz": "La foto está bien. El problema es lo que no hay dentro.",
+        "ve": {
+          "k": "palabra",
+          "texto": "lo que no hay",
+          "sub": "eso es lo que falta"
+        },
+        "anim": "cae",
+        "marca": "lo que no hay dentro"
+      },
+      {
+        "voz": "Paredes blancas y piso desnudo no se dejan imaginar.",
+        "ve": {
+          "k": "pieza",
+          "id": "cuarto",
+          "etiqueta": "PISO DESNUDO"
+        },
+        "anim": "barre",
+        "marca": "no se dejan imaginar"
+      },
+      {
+        "voz": "Lo amoblo sin mover un solo mueble de verdad.",
+        "ve": {
+          "k": "pieza",
+          "id": "cuartoOk",
+          "etiqueta": "LA MISMA FOTO"
+        },
+        "anim": "empuja",
+        "marca": "sin mover un solo mueble"
+      },
+      {
+        "voz": "Y no, no es engañar: el apartamento es el mismo.",
+        "ve": {
+          "k": "palabra",
+          "texto": "no es engañar",
+          "sub": "el apartamento es el mismo"
+        },
+        "anim": "late",
+        "marca": "el apartamento es el mismo"
+      },
+      {
+        "voz": "La publicación no estaba mala. Estaba vacía.",
+        "ve": {
+          "k": "palabra",
+          "texto": "estaba vacía",
+          "sub": "no estaba mala"
+        },
+        "anim": "golpe",
+        "marca": "Estaba vacía."
+      }
+    ]
   }
 }

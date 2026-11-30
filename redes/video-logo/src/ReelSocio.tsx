@@ -223,7 +223,11 @@ export const CuadroSocio: React.FC<PropsSocio & { frame: number }> = (crudo) => 
   // hoja ya crece con lo que lleva dentro) y sin salirse del cuadro.
   const sitio = subEnSoporte
     ? { ...lugar.soporte.objeto, transform: "none" }
-    : { ...lugar.objeto, transform: `scale(${lugar.escala})`, transformOrigin: lugar.origen };
+    // Sin plancha la vista es texto escrito en el cuadro, y el texto no se sale ni se estira:
+    // la composición que desplaza el objeto le da su propio sitio centrado (`LUGAR.texto`).
+    : !enPlancha && lugar.texto
+      ? { ...lugar.texto, transform: "none" }
+      : { ...lugar.objeto, transform: `scale(${lugar.escala})`, transformOrigin: lugar.origen };
   const anchoPlancha = subEnSoporte
     ? lugar.soporte.ancho
     : lugar.desborda

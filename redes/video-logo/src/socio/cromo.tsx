@@ -171,6 +171,15 @@ export const LUGAR: Record<Composicion, {
    * centrada.
    */
   soporte: { ancho: number; objeto: React.CSSProperties };
+  /**
+   * Dónde va la vista cuando NO lleva plancha: una palabra gigante, una cifra, un sello.
+   *
+   * Solo hace falta donde la composición saca el objeto por el borde. Un objeto cortado está
+   * bien —es el efecto— pero una PALABRA cortada se lee como un fallo de maquetación, y en la
+   * hoja de contacto del formato `pregunta` se leía «engañar» sin la primera letra. La vista
+   * de texto no es un objeto: no se desplaza y no se agranda, se centra.
+   */
+  texto?: React.CSSProperties;
 }> = {
   centro: {
     ancho: 940,
@@ -205,10 +214,25 @@ export const LUGAR: Record<Composicion, {
     soporte: { ancho: 888, objeto: { left: 96, top: 470 } },
   },
   desplazado: {
-    // el objeto se sale POR LA IZQUIERDA (nunca por la derecha, ahí está la botonera de IG)
+    /*
+      El objeto se sale POR LA IZQUIERDA (nunca por la derecha, ahí está la botonera de IG).
+
+      Pero se sale MENOS de lo que se salía, y por una razón que solo apareció al mirar la
+      hoja de contacto del formato `pregunta`: la etiqueta del objeto viaja DENTRO de la
+      plancha, así que se iba fuera del cuadro con ella y se leía «LICS, NINGUNA VISITA». La
+      regla de §18 ter es "el objeto puede salirse del cuadro, el texto no", y una etiqueta es
+      texto. Con 92 px de sangrado la plancha visible va de −92 a 831 y la etiqueta, centrada
+      en ~370, cabe entera aunque gaste los 22 caracteres que permite el vocabulario.
+
+      Y el objeto SUBE. Antes arrancaba en 610 y con el alto de la plancha acababa pisando el
+      subtítulo, que no se puede bajar para hacerle sitio: a menos de `SEGURO.abajo` (400 px)
+      está la botonera de Instagram. Así que lo que se mueve es el objeto.
+    */
     ancho: 900,
-    objeto: { left: -150, top: 610 },
-    sub: { left: 300, right: 170, bottom: 400 },
+    objeto: { left: -92, top: 392 },
+    // el texto ya no tiene que esquivar al objeto por la derecha: cabe centrado en el cuadro
+    sub: { left: 110, right: 170, bottom: 400 },
+    texto: { left: 70, right: 70, top: 430 },
     escala: 1.24, origen: "left top",
     soporte: { ancho: 848, objeto: { left: 40, top: 520 } },
   },

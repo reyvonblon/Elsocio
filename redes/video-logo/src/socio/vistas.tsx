@@ -1,11 +1,12 @@
 import React from "react";
 import {
-  Agenda, AntesDespues, Bandeja, BotonGrande, Cuadricula, FichaTecnica, FotoBorrosa, Galeria,
+  Agenda, Bandeja, BotonGrande, Cuadricula, FichaTecnica, FotoBorrosa, Galeria,
   FUENTE_UI, ListaVieja, NotaDeVoz, PALETA, PedidoAMano, Plano, Regla, Ventana,
 } from "../objetos/piezas";
 import type { MensajeChat, PiezaId, Ve } from "./tipos";
 import type { Piel } from "./piel";
 import { Croquis } from "./croquis";
+import { Habitacion } from "./habitacion";
 
 /**
  * LO QUE SE VE. Una vista por cada `Ve` del guion.
@@ -294,7 +295,9 @@ export const Partido: React.FC<{
       {/* El objeto manda sobre el texto: es lo que hace dinámica la comparación. */}
       {l.pieza && (
         <div style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", overflow: "hidden" }}>
-          {(PIEZA_CHICA[l.pieza] ?? PIEZA[l.pieza])(acento)}
+          {/* 376 px es lo que mide una columna del partido: la pieza que no tenga versión chica
+              al menos se dibuja al tamaño que cabe, en vez de a los 760 del cuadro entero. */}
+          {(PIEZA_CHICA[l.pieza] ?? PIEZA[l.pieza])(acento, 376)}
         </div>
       )}
       {!l.pieza && <div style={{ flex: 1 }} />}
@@ -375,12 +378,19 @@ export const Sello: React.FC<{ texto: string; pie?: string; acento: string; piel
 
 // ------------------------------------------------------------------ piezas ya dibujadas
 
-const PIEZA: Record<PiezaId, (acento: string) => React.ReactNode> = {
+/*
+  La pieza recibe el ANCHO que le queda dentro de la plancha, igual que el resto de vistas
+  (§18, trampa 2). Lo llevaban clavado —760 px— y dentro de una plancha de 744 el dibujo se
+  recortaba por los dos lados; en la composición `pleno` sobraban en cambio 90 px de hueco
+  que nadie usaba. Las piezas que no saben dibujarse a otro tamaño ignoran el segundo
+  argumento y se quedan como estaban.
+*/
+const PIEZA: Record<PiezaId, (acento: string, ancho: number) => React.ReactNode> = {
   ficha: (a) => <FichaTecnica campos={["MEDIDAS", "TELAS", "COSTURAS", "AVÍOS"]} acento={a} sello="EXACTO" />,
   agenda: (a) => <Agenda ocupados={[1, 4, 9, 13, 18, 21]} acento={a} />,
   plano: (a) => <Plano resaltado={2} acento={a} />,
-  cuarto: (a) => <AntesDespues acento={a} />,
-  cuartoOk: (a) => <AntesDespues amoblado acento={a} />,
+  cuarto: (a, w) => <Habitacion acento={a} ancho={w} />,
+  cuartoOk: (a, w) => <Habitacion amoblada acento={a} ancho={w} />,
   grid: () => <Cuadricula filas={5} cols={6} />,
   gridMal: () => <Cuadricula filas={5} cols={6} falladas={[2, 7, 11, 14, 19, 23, 26]} />,
   lista: () => <ListaVieja lineas={7} />,
@@ -392,8 +402,8 @@ const PIEZA: Record<PiezaId, (acento: string) => React.ReactNode> = {
   galeria: (a) => <Galeria acento={a} />,
   galeriaOk: (a) => <Galeria ordenada acento={a} />,
   pedido: (a) => <PedidoAMano acento={a} />,
-  bocetoCocina: (a) => <Croquis acabado="mano" acento={a} ancho={760} />,
-  planoCocina: (a) => <Croquis acabado="plano" acento={a} ancho={760} />,
+  bocetoCocina: (a, w) => <Croquis acabado="mano" acento={a} ancho={w} />,
+  planoCocina: (a, w) => <Croquis acabado="plano" acento={a} ancho={w} />,
 };
 
 /**
@@ -413,10 +423,13 @@ const Chica: React.FC<{ esc: number; children: React.ReactNode }> = ({ esc, chil
 );
 
 /** Versión reducida de cada pieza, para que quepa dentro de una columna del partido. */
-const PIEZA_CHICA: Partial<Record<PiezaId, (acento: string) => React.ReactNode>> = {
+const PIEZA_CHICA: Partial<Record<PiezaId, (acento: string, ancho: number) => React.ReactNode>> = {
   plano: (a) => <Chica esc={0.42}><Plano resaltado={2} acento={a} /></Chica>,
-  cuarto: (a) => <Chica esc={0.42}><AntesDespues acento={a} /></Chica>,
-  cuartoOk: (a) => <Chica esc={0.42}><AntesDespues amoblado acento={a} /></Chica>,
+  // Como el croquis: la habitacion no se encoge con `scale`, se le pide el ancho que cabe.
+  // Escalada, el rodapie y las patas se vuelven un pelo y el cuarto amoblado deja de
+  // distinguirse del vacio, que es lo unico que este par tiene que conseguir.
+  cuarto: (a) => <Habitacion acento={a} ancho={376} />,
+  cuartoOk: (a) => <Habitacion amoblada acento={a} ancho={376} />,
   ficha: (a) => <Chica esc={0.48}><FichaTecnica campos={["MEDIDAS", "TELAS", "COSTURAS"]} acento={a} /></Chica>,
   foto: () => <Chica esc={1}><FotoBorrosa ancho={230} semilla={4} /></Chica>,
   grid: () => <Chica esc={0.46}><Cuadricula filas={4} cols={5} /></Chica>,
@@ -492,7 +505,7 @@ export const Vista: React.FC<{
     case "sello":
       return <Sello texto={ve.texto} pie={ve.pie} acento={acento} piel={piel} tinta={tinta} />;
     default:
-      return <>{PIEZA[ve.id](acento)}</>;
+      return <>{PIEZA[ve.id](acento, ancho)}</>;
   }
 };
 

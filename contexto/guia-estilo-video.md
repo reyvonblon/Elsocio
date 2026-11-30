@@ -736,3 +736,74 @@ presupuesto si el guion ya está registrado: es una pieza ya locutada y renderiz
 publicada), rechazarla no la acorta y solo bloquearía un `repiel_reels.py` que es seguro. Los
 cuatro de la cola (25 demo, 27 comparativo, 28 caso, 29 errores) salen como están, por decisión
 de Raymond el 30-nov. La regla aplica desde el reel #30.
+
+---
+
+## §20 EL MOTOR TIENE QUE SABER DIBUJAR LO QUE LA VOZ NOMBRA (2026-11-30)
+
+§18 bis dejó escrita la regla —*"si la voz nombra una cosa concreta, esa cosa se dibuja"*— y la
+aplicó a la cocina. Lo que no hizo fue repasar el resto del repertorio. Al escribir los guiones
+de `mito` y `pregunta`, los dos primeros formatos que nunca se habían renderizado, el fallo
+volvió con otra cara: la voz decía *"lo amoblo"* y en pantalla había **cuatro rectángulos de
+colores** (`AntesDespues`). Exactamente el mismo fallo, en la pieza de al lado.
+
+Raymond, viendo la hoja de contacto: *"enséñale al motor a dibujar, siento que eso puede ser lo
+principal"*. Tenía razón en el orden: el guion no se puede arreglar si el motor no sabe dibujar.
+
+### Lo que se construyó: `socio/habitacion.tsx`
+
+La misma habitación, vacía y amoblada, con la misma receta que el croquis de la cocina: **una
+sola geometría, dos lecturas**. Si fueran dos habitaciones distintas el reel diría "dos sitios",
+y lo que tiene que decir es "el mismo sitio, y uno de los dos se deja imaginar".
+
+Perspectiva de un punto construida con **dos funciones**, `piso(u, t)` y `subir(h, t)`, no a
+ojo: los muebles se colocan en coordenadas de PLANTA y la perspectiva los sitúa sola. Poner
+cada mueble en coordenadas de pantalla a mano es como se consigue que una silla flote.
+
+### Tres cosas que costaron tres pasadas de hoja de contacto
+
+1. **Un volumen translúcido no es un mueble, es una caja de cristal.** La primera versión tenía
+   los rellenos entre 0,13 y 0,34: se veían las aristas de la cara de atrás a través del sofá y
+   el cuarto amoblado se leía como un armazón de vidrio. No era falta de dibujo — era que
+   **ningún plano tapaba**. Tapa 0,88 · frente ×0,72 · costado ×0,46: tres valores de la misma
+   tinta, que es lo mismo que ya había aprendido el plano de la cocina.
+2. **Lo que importa tiene que ser lo más marcado del cuadro.** Las paredes tenían casi el mismo
+   valor que los muebles. Se APAGÓ el cuarto (paredes a 0,03-0,07, aristas a 0,3) para que lo
+   que se mete dentro resalte. Un cuarto vacío con las esquinas muy marcadas se come a su propio
+   sofá.
+3. **Menos cosas y que se lean.** La planta de la esquina quedaba detrás de la lámpara y solo
+   metía ruido; fuera. Y el respaldo del sofá subió de 52 a 84: con 52 la silueta se leía como
+   un banco, y lo que hace reconocible un sofá de un vistazo es que el respaldo sea claramente
+   más alto que los brazos.
+
+### Y la maquetación: el objeto se sale, el texto NO (otra vez)
+
+La regla de §18 ter estaba escrita y se incumplía en dos sitios, los dos sacados por la misma
+hoja de contacto. Los dos solo se disparan con `visual: objeto` (composición `desplazado`) sobre
+una piel **sin soporte propio** —foto, técnico, pantalla—, que son 5 de los 8 formatos; por eso
+no había salido antes: el único reel con ese eje era el del bloc de taller, que sí tiene hoja.
+
+- **La etiqueta del objeto viaja dentro de la plancha**, así que se iba del cuadro con ella: se
+  leía «LICS, NINGUNA VISITA». Una etiqueta es texto. `desplazado` sangra ahora 92 px en vez de
+  150, con lo que la etiqueta cabe entera aunque gaste los 22 caracteres del vocabulario.
+- **El objeto pisaba el subtítulo**, y el subtítulo no se puede bajar para hacerle sitio: por
+  debajo de `SEGURO.abajo` (400 px) está la botonera de Instagram. Lo que se mueve es el objeto
+  (de 610 a 392).
+- **Una vista de texto no es un objeto**: no se desplaza ni se agranda. `LUGAR.texto` le da su
+  propio sitio centrado cuando la composición saca el objeto por el borde — si no, una palabra
+  gigante se salía por la izquierda y se leía «engañar» sin la primera letra.
+
+### Lo que la pieza recibe ahora
+
+`PIEZA` pasó de `(acento)` a `(acento, ancho)`. Las piezas llevaban el ancho clavado (760 px) y
+dentro de una plancha de 744 se recortaban por los dos lados, mientras que en `pleno` sobraban
+90 px que nadie usaba. Es la trampa 2 de §18, que estaba arreglada para las vistas y no para las
+piezas. Las que no saben dibujarse a otro tamaño ignoran el segundo argumento.
+
+### Lo que esto deja escrito para la próxima
+
+El repertorio visual es el cuello de botella, no el plan — la skill ya lo decía. Al escribir
+`pregunta` NO había ningún objeto libre: `ficha` y `regla` salieron en el #24, `galeria` en el
+#28, `pedido` en el #29 y la cocina se la acababa de llevar el `mito`. Un formato nuevo no se
+puede escribir sin mirar antes qué objetos quedan, y si no queda ninguno **lo que toca es
+dibujar uno**, no reciclar el de hace dos reels.
