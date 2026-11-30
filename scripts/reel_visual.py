@@ -47,6 +47,16 @@ FAMILIA_VISUAL: dict[str, tuple[str, ...]] = {
     "zoom": ("pieza", "palabra"),
 }
 
+def texto_familias() -> str:
+    """La tabla `FAMILIA_VISUAL` escrita para el prompt del cerebro.
+
+    Se genera y no se escribe a mano por lo mismo que `reel_plan.texto_presupuesto()`: estaba
+    copiada en el prompt, y una copia se desincroniza del código en la primera familia nueva
+    — entonces el modelo escribe contra una tabla y la guarda rechaza contra otra.
+    """
+    return " · ".join(f"{visual} -> {'/'.join(vistas)}" for visual, vistas in FAMILIA_VISUAL.items())
+
+
 # Campos que cada vista NECESITA. Lo que no está aquí es opcional.
 OBLIGATORIOS: dict[str, tuple[str, ...]] = {
     "palabra": ("texto",),
@@ -58,6 +68,24 @@ OBLIGATORIOS: dict[str, tuple[str, ...]] = {
     "partido": ("a_titulo", "b_titulo"),
     "lista": ("puntos",),
     "pieza": ("pieza",),
+    "sello": ("texto",),
+}
+
+# Lo mismo que `OBLIGATORIOS`, pero para la vista YA ARMADA (la forma que viaja en
+# `guiones.json` y que lee el motor, que no es la del esquema del cerebro: ahí `pieza` es
+# `pieza` y aquí es `id`, ahí `puntos` y aquí `items`). Hace falta por separado porque un
+# guion escrito a mano entra por esa rama y hasta el 30-nov nadie le miraba los campos: un
+# `{"k": "dato"}` sin valor ni pie pasaba la revisión y el motor dibujaba un número vacío.
+OBLIGATORIOS_ARMADA: dict[str, tuple[str, ...]] = {
+    "palabra": ("texto",),
+    "dato": ("valor", "pie"),
+    "barras": ("items",),
+    "chat": ("contacto", "mensajes"),
+    "bandeja": (),
+    "agenda": (),
+    "partido": ("a", "b"),
+    "lista": ("items",),
+    "pieza": ("id",),
     "sello": ("texto",),
 }
 
@@ -174,8 +202,15 @@ def normalizar_plano(bruto: dict, i: int) -> tuple[dict, str, str]:
     # para el pipeline, y no hay dos formatos que mantener sincronizados.
     if isinstance(bruto.get("ve"), dict):
         armada = dict(bruto["ve"])
-        if str(armada.get("k")) not in VISTAS:
+        vista_armada = str(armada.get("k"))
+        if vista_armada not in VISTAS:
             raise VisualInvalido(f"bloque {i}: vista desconocida {armada.get('k')!r}")
+        for campo in OBLIGATORIOS_ARMADA[vista_armada]:
+            if not armada.get(campo):
+                raise VisualInvalido(
+                    f"bloque {i}: la vista {vista_armada!r} necesita {campo!r} y vino vacío")
+        if vista_armada == "pieza" and str(armada.get("id")) not in PIEZAS:
+            raise VisualInvalido(f"bloque {i}: pieza desconocida {armada.get('id')!r}")
         anim_ya = str(bruto.get("anim") or "").strip()
         if anim_ya not in ANIMACIONES:
             raise VisualInvalido(f"bloque {i}: 'anim' es {anim_ya!r} y tiene que ser una de {', '.join(ANIMACIONES)}")

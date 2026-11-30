@@ -151,6 +151,19 @@ export const LUGAR: Record<Composicion, {
    */
   escala: number;
   origen: string;
+  /**
+   * El ALTO que tiene el objeto, en píxeles del LIENZO (1920 de alto), ya descontados
+   * la zona segura de arriba (`SEGURO.arriba`, donde va la esquina) y la de abajo
+   * (`SEGURO.abajo` = 400 px, donde Instagram pone su botonera) más el sitio del subtítulo.
+   *
+   * Es UN número por composición —seis en total— y no uno por pieza: quien sabe cuánto hueco
+   * hay es la maquetación, no el dibujo. Quien lo usa lo pasa a píxeles de la vista
+   * dividiéndolo entre `escala` y el acercamiento del verbo, igual que ya se hacía con el
+   * ancho. `Encaja` (socio/encaja.tsx) mide la vista y la encoge si no cabe, así que una
+   * pieza nueva nunca puede volver a pisar el texto.
+   */
+  alto: number;
+
   /** Ancho forzado de la plancha de material, cuando la composición lo pide. */
   plancha?: number;
   /**
@@ -186,6 +199,7 @@ export const LUGAR: Record<Composicion, {
     objeto: { left: "50%", top: 752, translate: "-50% -50%" },
     sub: { left: 80, right: 170, bottom: 400 },
     escala: 1.16, origen: "center center",
+    alto: 1044,
     soporte: { ancho: 940, objeto: { left: "50%", top: 900, translate: "-50% -50%" } },
   },
   pleno: {
@@ -193,6 +207,7 @@ export const LUGAR: Record<Composicion, {
     objeto: { left: "50%", top: 800, translate: "-50% -50%" },
     sub: { left: 110, right: 190, bottom: 330 },
     escala: 1, origen: "center center",
+    alto: 1120,
     soporte: { ancho: 976, objeto: { left: "50%", top: 880, translate: "-50% -50%" } },
   },
   sangre: {
@@ -202,6 +217,7 @@ export const LUGAR: Record<Composicion, {
     objeto: { left: "50%", top: 340, translate: "-50% 0" },
     sub: { left: 60, right: 170, bottom: 400 },
     escala: 1.08, origen: "center top",
+    alto: 950,
     plancha: 1000, desborda: true,
     soporte: { ancho: 1000, objeto: { left: "50%", top: 400, translate: "-50% 0" } },
   },
@@ -211,6 +227,7 @@ export const LUGAR: Record<Composicion, {
     objeto: { left: 96, top: 640 },
     sub: { left: 96, right: 180, top: 268 },
     escala: 1.2, origen: "left top",
+    alto: 985,
     soporte: { ancho: 888, objeto: { left: 96, top: 470 } },
   },
   desplazado: {
@@ -234,6 +251,7 @@ export const LUGAR: Record<Composicion, {
     sub: { left: 110, right: 170, bottom: 400 },
     texto: { left: 70, right: 70, top: 430 },
     escala: 1.24, origen: "left top",
+    alto: 895,
     soporte: { ancho: 848, objeto: { left: 40, top: 520 } },
   },
   apaisado: {
@@ -241,6 +259,7 @@ export const LUGAR: Record<Composicion, {
     objeto: { left: "50%", top: 1120, translate: "-50% -50%" },
     sub: { left: 80, right: 170, top: 258 },
     escala: 1.04, origen: "center center",
+    alto: 800,
     soporte: { ancho: 968, objeto: { left: "50%", top: 1020, translate: "-50% -50%" } },
   },
 };

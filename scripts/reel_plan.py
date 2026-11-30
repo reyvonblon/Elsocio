@@ -534,8 +534,30 @@ def revisar_guion(clave: str, g: dict) -> list[str]:
         fallos += [f"presupuesto: {m}"
                    for m in revisar_presupuesto(g.get("plan", {}).get("ritmo"),
                                                 [b.get("voz", "") for b in bloques])]
-    # la guarda de precios, sobre la voz Y sobre lo que se lee en pantalla
+    # Que cada escena se pueda DIBUJAR y que el plan no quede de adorno.
+    #
+    # Esto ya se le exigía al cerebro (`reel_visual.construir_visuales`) y no a los guiones
+    # escritos a mano, que entraban directos a `guiones.json`. Es justo al revés de como
+    # tenía que ser: el guion a mano es el que nadie valida dos veces. Comprueba lo mismo —
+    # que la vista existe, que trae los campos que necesita, que la animación es un verbo
+    # del vocabulario y que al menos la mitad de los bloques salen de la familia que pidió el
+    # eje `visual`, porque si no el plan de seis ejes sería decorativo.
     sys.path.insert(0, str(RAIZ / "scripts"))
+    import reel_visual  # noqa: PLC0415
+    for i, b in enumerate(bloques):
+        try:
+            reel_visual.normalizar_plano(b, i)
+        except reel_visual.VisualInvalido as e:
+            fallos.append(f"escena: {e}")
+    familia = reel_visual.FAMILIA_VISUAL.get(g.get("plan", {}).get("visual", ""), ())
+    if familia and bloques:
+        dentro = sum(1 for b in bloques if isinstance(b.get("ve"), dict) and b["ve"].get("k") in familia)
+        if dentro * 2 < len(bloques):
+            fallos.append(
+                f"el plan pide visual {g['plan']['visual']!r} ({', '.join(familia)}) y solo "
+                f"{dentro} de {len(bloques)} bloques lo usan: el plan quedaría de adorno")
+
+    # la guarda de precios, sobre la voz Y sobre lo que se lee en pantalla
     import sales_agent  # noqa: PLC0415 — se importa aquí para no exigirlo en un --proponer
     motivos = sales_agent.revisar_guarda_precios(*textos_del_guion(g))
     fallos += [f"guarda de precios: {m}" for m in motivos]
@@ -565,6 +587,12 @@ def main(argv: list[str] | None = None) -> int:
         claves = args.revisar or list(guiones)
         previas = leer_log()
         malos = 0
+        # Los guiones de la tanda que YA están en el log no se encadenan como si fueran
+        # nuevos: ya salieron por `previas`, y contarlos dos veces disparaba las cuotas
+        # («gancho='polemica' ya salió 2 veces») en un `--revisar` sin argumentos, que revisa
+        # los ocho de golpe. Solo encadena lo que de verdad va a entrar al log después.
+        nuevas = [c for c in claves
+                  if guiones.get(c) and not ya_registrado(guiones[c]["bloques"][0]["voz"], previas)]
         for i, clave in enumerate(claves):
             g = guiones.get(clave)
             if not g:
@@ -578,7 +606,8 @@ def main(argv: list[str] | None = None) -> int:
                 continue
             fallos = revisar_guion(clave, g)
             # contra el log Y contra los guiones anteriores de esta misma tanda
-            contexto = [{**guiones[c]["plan"]} for c in claves[:i]][::-1] + previas
+            anteriores = [c for c in nuevas[:nuevas.index(clave)]] if clave in nuevas else []
+            contexto = [{**guiones[c]["plan"]} for c in anteriores][::-1] + previas
             fallos += validar(g["plan"], contexto)
             if fallos:
                 malos += 1

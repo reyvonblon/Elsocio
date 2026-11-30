@@ -240,5 +240,110 @@ class TestPresupuestoDeDuracion(unittest.TestCase):
             self.assertIn(f"{cmin} a {cmax} bloques", texto)
 
 
+class LaGuardaDeEscena(unittest.TestCase):
+    """La guarda que antes solo corría en la vía automática y ahora también sobre `guiones.json`.
+
+    Nace del 30-nov: los guiones escritos a mano entraban directos al motor sin que nadie
+    comprobara que la escena se podía dibujar ni que el eje `visual` del plan se respetaba.
+    Era justo al revés de como tenía que ser — el guion a mano es el que nadie revisa dos
+    veces. Estas pruebas rompen el guion a propósito y exigen que la guarda lo vea.
+    """
+
+    @staticmethod
+    def _guion_bueno() -> dict:
+        import copy
+        g = copy.deepcopy(rp.cargar_guiones()["mito"])
+        return g
+
+    def test_una_escena_sin_campos_no_pasa(self):
+        g = self._guion_bueno()
+        g["bloques"][1]["ve"] = {"k": "dato"}          # `dato` necesita valor y pie
+        fallos = rp.revisar_guion("prueba", g)
+        self.assertTrue(any("escena" in f for f in fallos), fallos)
+
+    def test_una_vista_inventada_no_pasa(self):
+        g = self._guion_bueno()
+        g["bloques"][1]["ve"] = {"k": "collage"}
+        fallos = rp.revisar_guion("prueba", g)
+        self.assertTrue(any("escena" in f for f in fallos), fallos)
+
+    def test_una_animacion_que_no_es_un_verbo_no_pasa(self):
+        g = self._guion_bueno()
+        g["bloques"][1]["anim"] = "fundido"
+        fallos = rp.revisar_guion("prueba", g)
+        self.assertTrue(any("escena" in f for f in fallos), fallos)
+
+    def test_el_plan_no_puede_quedar_de_adorno(self):
+        """Si el plan pide `tipografia` y las escenas son otra cosa, el eje no pinta nada."""
+        g = self._guion_bueno()
+        for b in g["bloques"]:
+            b["ve"] = {"k": "pieza", "id": "ficha"}
+            b["anim"] = "entra"
+        fallos = rp.revisar_guion("prueba", g)
+        self.assertTrue(any("de adorno" in f for f in fallos), fallos)
+
+    def test_los_guiones_de_verdad_siguen_pasandola(self):
+        for clave, g in rp.cargar_guiones().items():
+            fallos = [f for f in rp.revisar_guion(clave, g)
+                      if f.startswith(("escena:",)) or "de adorno" in f]
+            self.assertEqual(fallos, [], f"{clave}: {fallos}")
+
+
+class LoQueLuiSabe(unittest.TestCase):
+    """El prompt del cerebro y el código tienen que decir lo mismo.
+
+    Es la lección de §19 escrita como prueba: la tabla de familias estaba COPIADA a mano en el
+    prompt, y una copia se desincroniza en la primera familia nueva — el modelo escribe contra
+    una tabla y la guarda rechaza contra otra, que es un día sin contenido por una coma.
+    """
+
+    def test_el_prompt_lleva_todas_las_familias_del_codigo(self):
+        import content_brain
+        import reel_visual
+        prompt = content_brain.construir_system_prompt_contenido()
+        for visual, vistas in reel_visual.FAMILIA_VISUAL.items():
+            self.assertIn(f"{visual} -> {'/'.join(vistas)}", prompt,
+                          f"el prompt no le enseña a Lui la familia {visual!r}")
+
+    def test_el_prompt_le_dice_que_el_motor_encoge_solo(self):
+        import content_brain
+        prompt = content_brain.construir_system_prompt_contenido()
+        self.assertIn("UNA cosa por plano", prompt)
+
+    def test_le_dice_que_no_se_preocupe_del_tamano(self):
+        import reel_visual
+        self.assertIn("tipografia -> palabra/sello", reel_visual.texto_familias())
+
+
+class ElAltoDeCadaComposicion(unittest.TestCase):
+    """`LUGAR` tiene que declarar cuánto sitio hay, o `Encaja` no puede encajar nada.
+
+    El 30-nov el objeto pisaba el subtítulo y se arregló subiéndolo 218 px A OJO, contra las
+    piezas que existían ese día. La pieza más alta siguiente lo habría roto otra vez. Ahora
+    cada composición declara su `alto` y el motor encoge lo que no quepa; esta prueba es lo
+    que impide que una composición nueva se quede sin declararlo.
+    """
+
+    def test_las_seis_composiciones_declaran_su_alto(self):
+        src = (rp.RAIZ / "redes" / "video-logo" / "src" / "socio" / "cromo.tsx").read_text(encoding="utf-8")
+        import re
+        # desde el objeto literal, no desde el tipo: dentro del tipo hay un campo `soporte` que
+        # el regex confundía con una composición más.
+        ini = src.index("}> = {", src.index("export const LUGAR"))
+        bloque = src[ini:src.index("// ------", ini)]
+        composiciones = re.findall(r"^  (\w+): \{", bloque, re.M)
+        self.assertEqual(len(composiciones), 6, composiciones)
+        for c in composiciones:
+            trozo = bloque[bloque.index(f"  {c}: {{"):]
+            trozo = trozo[:trozo.index("\n  },")]
+            self.assertRegex(trozo, r"alto: \d+", f"la composición {c!r} no declara `alto`")
+
+    def test_el_motor_usa_encaja(self):
+        """Si alguien quita `Encaja` del cuadro, la guarda estructural desaparece sin ruido."""
+        src = (rp.RAIZ / "redes" / "video-logo" / "src" / "ReelSocio.tsx").read_text(encoding="utf-8")
+        self.assertIn("<Encaja caja={caja}>", src)
+        self.assertIn("lugar.alto", src)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

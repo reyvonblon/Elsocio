@@ -287,10 +287,10 @@ export const SiluetaProducto: React.FC<{ i: number; color: string }> = ({ i, col
  * Es lo que hacía falta para la frase "tu catálogo no necesita más fotos" — una sola foto
  * borrosa no decía nada, seis desparejas lo dicen solas.
  */
-export const Galeria: React.FC<{ filas?: number; cols?: number; ordenada?: boolean; acento?: string }> = ({
-  filas = 3, cols = 3, ordenada = false, acento = PALETA.acento,
+export const Galeria: React.FC<{ filas?: number; cols?: number; ordenada?: boolean; acento?: string; ancho?: number }> = ({
+  filas = 3, cols = 3, ordenada = false, acento = PALETA.acento, ancho = 720,
 }) => (
-  <div style={{ display: "grid", gridTemplateColumns: `repeat(${cols}, 1fr)`, gap: 14, width: 720 }}>
+  <div style={{ display: "grid", gridTemplateColumns: `repeat(${cols}, 1fr)`, gap: 14, width: ancho }}>
     {Array.from({ length: filas * cols }).map((_, i) => (
       <div
         key={i}
@@ -341,12 +341,12 @@ export const Galeria: React.FC<{ filas?: number; cols?: number; ordenada?: boole
  * tener que volver a sacar la cuadrícula de celdas rojas cada vez que algo sale mal: Raymond
  * la vio repetida entre reels ("los mismos folderes rojos").
  */
-export const PedidoAMano: React.FC<{ lineas?: number; errorEn?: number; acento?: string }> = ({
-  lineas = 6, errorEn = 3, acento = PALETA.acento,
+export const PedidoAMano: React.FC<{ lineas?: number; errorEn?: number; acento?: string; ancho?: number }> = ({
+  lineas = 6, errorEn = 3, acento = PALETA.acento, ancho = 760,
 }) => (
   <div
     style={{
-      width: 760, padding: "30px 34px", borderRadius: 6,
+      width: ancho, padding: "30px 34px", borderRadius: 6,
       background: "linear-gradient(180deg,#efe7d4 0%,#e4dac3 100%)",
       boxShadow: "0 20px 50px rgba(0,0,0,0.6)", rotate: "-1.2deg",
     }}
@@ -447,14 +447,15 @@ export const Cuadricula: React.FC<{ filas?: number; cols?: number; falladas?: nu
 );
 
 /** La ficha técnica: el objeto que resuelve el capítulo. Campos, no párrafos. */
-export const FichaTecnica: React.FC<{ campos: string[]; acento?: string; sello?: string }> = ({
+export const FichaTecnica: React.FC<{ campos: string[]; acento?: string; sello?: string; ancho?: number }> = ({
   campos,
   acento = PALETA.acento,
   sello,
+  ancho = 840,
 }) => (
   <div
     style={{
-      width: 840,
+      width: ancho,
       backgroundColor: "#f4f1ea",
       borderRadius: 18,
       padding: "40px 46px",
@@ -508,12 +509,13 @@ export const FichaTecnica: React.FC<{ campos: string[]; acento?: string; sello?:
 );
 
 /** Bandeja de mensajes sin responder: el objeto del nicho de agendamiento. */
-export const Bandeja: React.FC<{ filas?: number; sinLeer?: number; acento?: string }> = ({
+export const Bandeja: React.FC<{ filas?: number; sinLeer?: number; acento?: string; ancho?: number }> = ({
   filas = 5,
   sinLeer = 4,
   acento = PALETA.acento,
+  ancho = 840,
 }) => (
-  <div style={{ width: 840, display: "flex", flexDirection: "column", gap: 16 }}>
+  <div style={{ width: ancho, display: "flex", flexDirection: "column", gap: 16 }}>
     {Array.from({ length: filas }).map((_, i) => (
       <div
         key={i}
@@ -539,8 +541,8 @@ export const Bandeja: React.FC<{ filas?: number; sinLeer?: number; acento?: stri
 );
 
 /** Agenda semanal con huecos: se usa para "la agenda vacía" y para "la agenda llena". */
-export const Agenda: React.FC<{ ocupados?: number[]; acento?: string }> = ({ ocupados = [], acento = PALETA.acento }) => (
-  <div style={{ width: 820, backgroundColor: "#13131a", border: `3px solid ${PALETA.linea}`, borderRadius: 18, padding: 26 }}>
+export const Agenda: React.FC<{ ocupados?: number[]; acento?: string; ancho?: number }> = ({ ocupados = [], acento = PALETA.acento, ancho = 820 }) => (
+  <div style={{ width: ancho, backgroundColor: "#13131a", border: `3px solid ${PALETA.linea}`, borderRadius: 18, padding: 26 }}>
     <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 20 }}>
       {["L", "M", "M", "J", "V", "S"].map((d, i) => (
         <div key={i} style={{ width: 118, textAlign: "center", fontFamily: FUENTE_UI, fontSize: 30, color: PALETA.textoApagado }}>
@@ -594,8 +596,8 @@ export const Plano: React.FC<{ resaltado?: number; acento?: string }> = ({ resal
 };
 
 /** Lista de precios vieja: hojas apiladas con tachones. Sin cifras, solo barras tachadas. */
-export const ListaVieja: React.FC<{ lineas?: number }> = ({ lineas = 8 }) => (
-  <div style={{ position: "relative", width: 720 }}>
+export const ListaVieja: React.FC<{ lineas?: number; ancho?: number }> = ({ lineas = 8, ancho = 720 }) => (
+  <div style={{ position: "relative", width: ancho }}>
     <div style={{ position: "absolute", left: 18, top: 18, width: "100%", height: "100%", backgroundColor: "#cfc7b4", borderRadius: 10, opacity: 0.45 }} />
     <div style={{ position: "relative", backgroundColor: "#e7e0d0", borderRadius: 10, padding: "34px 38px", display: "flex", flexDirection: "column", gap: 20 }}>
       {Array.from({ length: lineas }).map((_, i) => (

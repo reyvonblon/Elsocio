@@ -3,6 +3,7 @@ import { AbsoluteFill, interpolate, useCurrentFrame } from "remotion";
 import { PALETA, Pildora, SEGURO } from "./objetos/piezas";
 import { ACENTO_NICHO, ACENTO_POR_DEFECTO } from "./objetos/elector";
 import { animar, ESCALA_MAX_ANIM, salida } from "./socio/anim";
+import { Encaja } from "./socio/encaja";
 import { cromoDe, LUGAR, TarjetaCierre } from "./socio/cromo";
 import { acentoEn, ANCHO_PLANCHA, Esquina, Plancha, pielDe } from "./socio/piel";
 import { esVistaDeTexto, tieneMaterialPropio, Vista } from "./socio/vistas";
@@ -253,9 +254,26 @@ export const CuadroSocio: React.FC<PropsSocio & { frame: number }> = (crudo) => 
     />
   );
 
+  /*
+    El sitio que tiene la vista. El ancho ya lo repartía la plancha; el alto es lo que
+    faltaba, y es de donde salían los choques con el subtítulo (§20). Se le descuenta la
+    etiqueta cuando la hay, porque va debajo del objeto y dentro de la misma caja.
+
+    Va en píxeles de la VISTA: lo que se dibuja aquí lo escala después la composición
+    (`lugar.escala`) y, encima, el acercamiento del verbo de animación. Por eso el alto
+    disponible se divide entre los dos, igual que ya se hacía con el ancho.
+  */
+  const hayEtiqueta = "etiqueta" in bloque.ve && Boolean(bloque.ve.etiqueta);
+  const caja = {
+    w: ancho,
+    h: Math.floor(lugar.alto / (subEnSoporte ? 1 : lugar.escala * ESCALA_MAX_ANIM)) - (hayEtiqueta ? 118 : 0),
+  };
+
   const laVista = (
     <>
-      <Vista ve={bloque.ve} acento={acentoVista} revelado={revelado} trazo={trazo} piel={piel} tinta={tinta} ancho={ancho} />
+      <Encaja caja={caja}>
+        <Vista ve={bloque.ve} acento={acentoVista} revelado={revelado} trazo={trazo} piel={piel} tinta={tinta} ancho={ancho} />
+      </Encaja>
       {/*
         La etiqueta LLEGA DESPUÉS, no con el objeto.
 
@@ -264,7 +282,7 @@ export const CuadroSocio: React.FC<PropsSocio & { frame: number }> = (crudo) => 
         guía §1 dice "ningún plano estático más de 90 frames". Además tiene sentido narrativo:
         primero se ve la cosa, después se nombra.
       */}
-      {"etiqueta" in bloque.ve && bloque.ve.etiqueta && (
+      {hayEtiqueta && "etiqueta" in bloque.ve && bloque.ve.etiqueta && (
         <div
           style={{
             opacity: interpolate(t, [0.46, 0.58], [0, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp" }),

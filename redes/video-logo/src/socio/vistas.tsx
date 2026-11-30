@@ -386,22 +386,22 @@ export const Sello: React.FC<{ texto: string; pie?: string; acento: string; piel
   argumento y se quedan como estaban.
 */
 const PIEZA: Record<PiezaId, (acento: string, ancho: number) => React.ReactNode> = {
-  ficha: (a) => <FichaTecnica campos={["MEDIDAS", "TELAS", "COSTURAS", "AVÍOS"]} acento={a} sello="EXACTO" />,
-  agenda: (a) => <Agenda ocupados={[1, 4, 9, 13, 18, 21]} acento={a} />,
+  ficha: (a, w) => <FichaTecnica campos={["MEDIDAS", "TELAS", "COSTURAS", "AVÍOS"]} acento={a} sello="EXACTO" ancho={w} />,
+  agenda: (a, w) => <Agenda ocupados={[1, 4, 9, 13, 18, 21]} acento={a} ancho={w} />,
   plano: (a) => <Plano resaltado={2} acento={a} />,
   cuarto: (a, w) => <Habitacion acento={a} ancho={w} />,
   cuartoOk: (a, w) => <Habitacion amoblada acento={a} ancho={w} />,
   grid: () => <Cuadricula filas={5} cols={6} />,
   gridMal: () => <Cuadricula filas={5} cols={6} falladas={[2, 7, 11, 14, 19, 23, 26]} />,
-  lista: () => <ListaVieja lineas={7} />,
-  regla: (a) => <Regla ancho={880} marcaEn={0.74} acento={a} />,
+  lista: (_a, w) => <ListaVieja lineas={7} ancho={w} />,
+  regla: (a, w) => <Regla ancho={w} marcaEn={0.74} acento={a} />,
   boton: (a) => <BotonGrande texto="RESUELTO" color={a} />,
-  ventana: (a) => <Ventana ancho={860} lineas={6} acento={a} />,
-  foto: () => <FotoBorrosa ancho={560} semilla={2} />,
-  bandeja: (a) => <Bandeja filas={5} sinLeer={4} acento={a} />,
-  galeria: (a) => <Galeria acento={a} />,
-  galeriaOk: (a) => <Galeria ordenada acento={a} />,
-  pedido: (a) => <PedidoAMano acento={a} />,
+  ventana: (a, w) => <Ventana ancho={w} lineas={6} acento={a} />,
+  foto: (_a, w) => <FotoBorrosa ancho={Math.min(560, w)} semilla={2} />,
+  bandeja: (a, w) => <Bandeja filas={5} sinLeer={4} acento={a} ancho={w} />,
+  galeria: (a, w) => <Galeria acento={a} ancho={w} />,
+  galeriaOk: (a, w) => <Galeria ordenada acento={a} ancho={w} />,
+  pedido: (a, w) => <PedidoAMano acento={a} ancho={w} />,
   bocetoCocina: (a, w) => <Croquis acabado="mano" acento={a} ancho={w} />,
   planoCocina: (a, w) => <Croquis acabado="plano" acento={a} ancho={w} />,
 };
@@ -495,7 +495,7 @@ export const Vista: React.FC<{
     case "chat":
       return <ChatVivo contacto={ve.contacto} estado={ve.estado} mensajes={ve.mensajes} escribiendo={ve.escribiendo} acento={acento} revelado={revelado} ancho={ancho} />;
     case "bandeja":
-      return <Bandeja filas={ve.filas} sinLeer={ve.sinLeer} acento={acento} />;
+      return <Bandeja filas={ve.filas} sinLeer={ve.sinLeer} acento={acento} ancho={ancho} />;
     case "agenda":
       return <AgendaViva ocupados={ve.ocupados} nuevos={ve.nuevos} acento={acento} revelado={revelado} />;
     case "partido":
