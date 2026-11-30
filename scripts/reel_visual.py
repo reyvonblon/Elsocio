@@ -192,6 +192,50 @@ def esquema_plano() -> dict:
     }
 
 
+def guia_plano_texto() -> str:
+    """El esquema de UN plano, escrito para el prompt en vez de como casillas de la herramienta.
+
+    Por qué existe (2026-11-30): el storyboard viajaba como un array de objetos tipados, con
+    un campo por cada cosa que puede verse en cualquier vista. Eran 37 campos opcionales, y la
+    API los cuenta todos: `Schemas contains too many optional parameters (40), limit: 24` —
+    HTTP 400 en cada intento. El pipeline automático no habría escrito una sola pieza, y se
+    habría descubierto con un día entero sin contenido.
+
+    La salida no es recortar el vocabulario (el vocabulario es lo que impide las escenas
+    vacías): es que el storyboard viaje como TEXTO JSON en un solo campo. Lo que se pierde del
+    tipado lo pone `normalizar_plano`, que ya era estricto y ahora además es el único portero.
+    La tabla de campos se genera de `esquema_plano()`, así que sigue habiendo una sola fuente
+    de verdad y no dos que se desincronizan.
+    """
+    esq = esquema_plano()
+    lineas = []
+    for campo, d in esq["properties"].items():
+        tipo = d.get("type", "")
+        if d.get("enum"):
+            tipo = "uno de: " + " / ".join(str(x) for x in d["enum"])
+        elif tipo == "array":
+            tipo = "lista"
+        lineas.append(f"  · {campo} ({tipo}): {d.get('description', '')}")
+    return "\n".join(lineas)
+
+
+def leer_planos(valor) -> list[dict]:
+    """El storyboard venga como lista (vía antigua) o como texto JSON (la de ahora)."""
+    if isinstance(valor, list):
+        return [p for p in valor if isinstance(p, dict)]
+    if not isinstance(valor, str) or not valor.strip():
+        return []
+    try:
+        datos = json.loads(valor)
+    except json.JSONDecodeError as e:
+        raise VisualInvalido(
+            f"`planos` no es JSON válido ({e.msg}, línea {e.lineno}). Tiene que ser un ARRAY "
+            "de objetos, uno por frase, sin texto alrededor ni ```json.") from e
+    if not isinstance(datos, list):
+        raise VisualInvalido("`planos` tiene que ser un ARRAY JSON, uno por frase.")
+    return [p for p in datos if isinstance(p, dict)]
+
+
 # ------------------------------------------------------------------ normalización
 
 def _texto(v, limite: int) -> str:

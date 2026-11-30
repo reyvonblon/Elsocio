@@ -51,7 +51,13 @@ FRASES_FILE = PROJECT_ROOT / "redes" / "FRASES.md"
 RESULTADOS_FILE = PROJECT_ROOT / "contexto" / "RESULTADOS_MERCADO.md"
 
 MAX_TURNOS_CONTENIDO = 2
-MAX_TOKENS_CONTENIDO = 1600
+# 1600 daba para un guion con el storyboard en casillas tipadas. Desde que el storyboard viaja
+# como TEXTO JSON (ver `planos` en `_PROPIEDADES_PIEZA`) ocupa bastante más —las comillas y las
+# llaves son tokens— y el 2026-11-30 la primera pieza del ensayo se cortó en `stop=max_tokens`:
+# 0,1370 USD pagados por una respuesta a medias. Es exactamente lo que ya le había pasado al
+# plan diario el 25-nov, y la lección es la misma: un tope alto NO cuesta más (solo se paga lo
+# que el modelo escribe de verdad) y evita pagar dos veces por lo mismo.
+MAX_TOKENS_CONTENIDO = 4000
 # 4400 era justo el largo de un mix completo con carrusel: el 2026-11-25 la respuesta se cortó
 # en `stop=max_tokens` y se pagaron 0.1111 USD por un plan inservible (más el reintento). Un tope
 # alto no cuesta más —solo se paga lo que el modelo escribe— y evita pagar por respuestas a medias.
@@ -128,16 +134,27 @@ _PROPIEDADES_PIEZA = {
             "storyboard para ese plan."
         ),
     },
+    # EL STORYBOARD VIAJA COMO TEXTO JSON, no como casillas tipadas.
+    #
+    # Iba como un array de objetos con un campo por cada cosa que puede verse en cualquier
+    # vista: 37 campos opcionales, y sumados a los de la pieza daban 40. La API los cuenta y
+    # los corta en 24 — `Schemas contains too many optional parameters`, HTTP 400 en cada
+    # intento. El pipeline automático no habría escrito una sola pieza.
+    #
+    # Recortar el vocabulario no era opción: el vocabulario es justo lo que impide las escenas
+    # vacías. Así que el storyboard entero va en un campo de texto y lo valida
+    # `reel_visual.normalizar_plano`, que ya era el portero estricto. La tabla de campos se
+    # genera del mismo esquema de siempre, así que no hay dos listas que se desincronicen.
     "planos": {
-        "type": "array",
+        "type": "string",
         "description": (
-            "SOLO para 'video'. EL STORYBOARD, y es obligatorio: UN plano por frase, en el mismo "
-            "orden (gancho, cada bloque, y el cierre). Cada plano dice QUÉ SE VE y CÓMO SE MUEVE "
-            "mientras la voz dice esa frase exacta. Si una frase no tiene nada que enseñar, "
-            "REESCRIBE LA FRASE: no hay escenas vacías ni relleno. "
-            "Para 'post', 'historia' y 'carrusel': lista vacía []."
+            "SOLO para 'video'. EL STORYBOARD, y es obligatorio: un ARRAY JSON (texto plano, sin "
+            "```json alrededor) con UN objeto por frase, en el mismo orden (gancho, cada bloque, "
+            "y el cierre). Cada plano dice QUÉ SE VE y CÓMO SE MUEVE mientras la voz dice esa "
+            "frase exacta. Si una frase no tiene nada que enseñar, REESCRIBE LA FRASE: no hay "
+            "escenas vacías ni relleno. Para 'post', 'historia' y 'carrusel': \"[]\".\n"
+            "Campos de cada objeto:\n" + reel_visual.guia_plano_texto()
         ),
-        "items": reel_visual.esquema_plano(),
     },
     "remate": {
         "type": "string",
@@ -1084,7 +1101,10 @@ class CerebroContenido:
         # ella es una decisión humana (`generar --formato`), no del cerebro.
         formato_pieza = (content_manager.elegir_formato(str(datos.get("formato") or ""))
                          if tipo == "video" else "")
-        planos = content_manager.normalizar_planos(datos.get("planos") or [], formato_pieza) if tipo == "video" else []
+        planos = (
+            content_manager.normalizar_planos(reel_visual.leer_planos(datos.get("planos")), formato_pieza)
+            if tipo == "video" else []
+        )
         socio: dict = {}
         textos_pantalla: list[str] = []
         if formato_pieza == "socio":
