@@ -199,6 +199,8 @@ def cmd_build(args):
 
     new_doc_xml = ET.tostring(root, encoding="utf-8", xml_declaration=True).decode("utf-8")
     new_doc_xml = re.sub(r'w:val="es-[A-Za-z_]+"', f'w:val="{meta["w_lang"]}"', new_doc_xml)
+    new_doc_xml = re.sub(r'descr="[A-Za-z]:\\[^"]*"', 'descr=""', new_doc_xml)
+    new_doc_xml = re.sub(r'descr="file:///[^"]*"', 'descr=""', new_doc_xml)
 
     os.makedirs(os.path.dirname(os.path.abspath(args.out_docx)), exist_ok=True)
     with zipfile.ZipFile(args.source, "r") as zin, zipfile.ZipFile(args.out_docx, "w", zipfile.ZIP_DEFLATED) as zout:
