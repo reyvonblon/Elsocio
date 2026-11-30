@@ -646,7 +646,18 @@ export const AntesDespues: React.FC<{ amoblado?: boolean; acento?: string }> = (
  * icono y no se vuelve a dibujar. El PNG trae alfa, así que se monta sobre un disco oscuro —
  * la cabeza del logo es negra y sobre el fondo negro del formato se perdería.
  */
-export const LogoSocio: React.FC<{ alto?: number }> = ({ alto = 300 }) => (
+/**
+ * `sinDisco` para las pieles de soporte claro (papel, bloc, cartel impreso).
+ *
+ * El disco oscuro de detrás está pensado para fondo negro, y sobre una hoja crema se veía como
+ * un pegote: invertirlo para adaptarlo lo dejaba BLANCO encima del papel amarillo, que es lo
+ * que Raymond vio en el reel del bloc. El dibujo en sí —cabeza negra, sombrero y gafas
+ * blancos, corbata roja— funciona tal cual sobre papel; lo que sobra es el disco.
+ */
+export const LogoSocio: React.FC<{ alto?: number; sinDisco?: boolean }> = ({ alto = 300, sinDisco = false }) =>
+  sinDisco ? (
+    <Img src={staticFile("logo-socio.png")} style={{ width: alto, height: alto, display: "block" }} />
+  ) : (
   <div
     style={{
       width: alto * 1.22,

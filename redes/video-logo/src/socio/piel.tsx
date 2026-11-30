@@ -635,11 +635,14 @@ export const Esquina: React.FC<{ piel: Piel; rotulo: string; acento: string; arr
 // ------------------------------------------------------------------ el logo, en su material
 
 /**
- * El logo sobre un soporte claro. `LogoSocio` es un PNG pensado para fondo negro; sobre papel
- * crema quedaba un cuadro oscuro flotando. Se invierte igual que los objetos.
+ * El logo, según sobre qué esté.
+ *
+ * Sobre fondo oscuro va con su disco, como siempre. Sobre un soporte claro va **sin disco y
+ * sin filtro**: el dibujo (cabeza negra, sombrero y gafas blancos, corbata roja) ya funciona
+ * sobre papel, y lo único que estorbaba era el disco oscuro de detrás. El primer intento lo
+ * invertía todo para "adaptarlo" y lo que conseguía era dejar el disco BLANCO encima del
+ * papel amarillo — que es como un sello puesto sobre una pegatina.
  */
 export const LogoEnPiel: React.FC<{ piel: Piel; alto: number }> = ({ piel, alto }) => (
-  <div style={{ filter: piel.soporteClaro ? "invert(1) hue-rotate(180deg) contrast(1.1)" : "none" }}>
-    <LogoSocio alto={alto} />
-  </div>
+  <LogoSocio alto={piel.soporteClaro ? alto * 1.34 : alto} sinDisco={piel.soporteClaro} />
 );
