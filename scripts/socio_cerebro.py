@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Orquestador Maestro Autónomo de El Socio (`socio_cerebro.py`).
+"""**Lui** — el orquestador de El Socio (`socio_cerebro.py`).
+
+Lui es el nombre del motor, no de la marca: **nunca aparece delante de un cliente**. El cliente
+compra El Socio y habla con El Socio; Lui es quien hace el trabajo por dentro. El nombre sirve
+para los avisos al celular, el panel y estas notas, donde "el orquestador" no decía nada.
 
 Un solo latido que ejecuta TODO el trabajo comercial y creativo sin intervención
 humana, respetando prioridades, ventana horaria y todos los topes duros en código:
@@ -15,11 +19,14 @@ humana, respetando prioridades, ventana horaria y todos los topes duros en códi
      cero cifras y renderiza post o Reel con voz humana neuronal.
   7. Publicación oficial en Instagram (`ig_publisher`): si `ig_auto_publish=1` y hay
      credenciales de Meta Graph API, publica solo respetando el tope diario.
+  5 bis. Casos nuevos (`casos_scout`): una vez al día mira el trabajo real de Raymond en el
+     disco y escribe la ficha del caso que falte en `casos/`. Exige prueba en disco: un README
+     sin entregables es un proyecto planeado, no un caso.
   8. Memoria real de mercado + Panel (`RESULTADOS_MERCADO.md` + `panel/mensajes.html`) y el
      paquete `redes/paquete_hoy/` (todo lo `generado` sin publicar, listo para subir a mano
      mientras no haya claves de Instagram).
 
-`--dry-run` inspecciona los 8 frentes en seco: 0 tokens, 0 red de envío, 0 BD tocada.
+`--dry-run` inspecciona los frentes en seco: 0 tokens, 0 red de envío, 0 BD tocada.
 """
 
 from __future__ import annotations
@@ -28,6 +35,7 @@ import argparse
 import fcntl
 import json
 import sys
+from datetime import date
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -37,10 +45,12 @@ if str(PROJECT_ROOT / "scripts") not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT / "scripts"))
 
 import autopilot_dispatcher  # noqa: E402
+import casos_scout  # noqa: E402
 import content_brain  # noqa: E402
 import content_manager  # noqa: E402
 import database  # noqa: E402
 import ig_publisher  # noqa: E402
+import notificar  # noqa: E402
 import panel_mensajes  # noqa: E402
 import renovar_token_ig  # noqa: E402
 import voice_engine  # noqa: E402
@@ -93,6 +103,28 @@ def diagnostico_en_seco() -> dict[str, object]:
     }
 
 
+def buscar_casos_nuevos(cfg: dict, ajustes: dict) -> dict[str, object]:
+    """Un escaneo al día del trabajo real de Raymond, y como máximo un caso nuevo por día.
+
+    El tope de uno no es por el dinero (una llamada vale centavos): es porque un caso trae cinco
+    ángulos nuevos al banco y meter cuatro casos de golpe inundaría el feed de "mira lo que hice"
+    durante dos semanas. El techo de concentración de `ciclo-insights.md` §5 manda.
+    """
+    hoy = date.today().isoformat()
+    if (ajustes or {}).get("casos_scout_ultimo") == hoy:
+        return {"ran": False, "reason": "ya_corrio_hoy"}
+    # La fecha se marca ANTES de llamar al modelo: si la redacción falla, no se reintenta en el
+    # siguiente latido (son quince minutos) sino mañana. `casos_scout` ya guarda su cuarentena.
+    database.update_settings({"casos_scout_ultimo": hoy})
+    res = casos_scout.incorporar(cfg=cfg)
+    if res.get("nuevos"):
+        notificar.notificar_fallo(
+            f"Caso nuevo en el banco: {res['slug']} ({res['angulos']} angulos). "
+            "Revisa casos/ y corrige lo que no sea exacto.",
+            titulo="Lui encontro un caso nuevo")
+    return res
+
+
 def correr_latido_autonomo(*, dry_run: bool = False, sin_contenido: bool = False) -> dict[str, object]:
     if dry_run:
         return diagnostico_en_seco()
@@ -132,6 +164,12 @@ def correr_latido_autonomo(*, dry_run: bool = False, sin_contenido: bool = False
         # y si es un token de usuario al que le queda poco se cambia solo por uno de pagina
         # (que no vence). Nunca mas enterarse por casualidad.
         reporte["token_ig"] = _ejecutar_seguro(renovar_token_ig.vigilar_token)
+
+        # 5 bis: una vez al día, Lui mira si Raymond terminó un trabajo nuevo y le escribe su
+        # ficha de caso (`casos/`). Va ANTES de planear el contenido para que el caso nuevo
+        # pueda salir el mismo día. Una vez al día y no cada latido: cuesta una llamada al
+        # modelo y los proyectos no aparecen cada quince minutos.
+        reporte["casos_nuevos"] = _ejecutar_seguro(buscar_casos_nuevos, cfg, ajustes)
 
         # 6 y 7: Contenido + Instagram (SOLO dentro de ventana 8:00-21:00 y tras atender ventas).
         if not sin_contenido and en_ventana:

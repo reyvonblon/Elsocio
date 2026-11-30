@@ -26,3 +26,6 @@ redes/video-logo/out/
 
 # Hojas de contacto de los reels: se regeneran en 25 s con `remotion still ContactoSocio`
 redes/hojas/
+
+# Estado de ejecucion del scout de casos (no es documentacion)
+data/casos_descartados.json

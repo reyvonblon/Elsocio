@@ -23,11 +23,13 @@ if str(PROJECT_ROOT / "scripts") not in sys.path:
 
 import autopilot_dispatcher  # noqa: E402
 import content_manager
+import casos  # noqa: E402
 import reel_plan  # noqa: E402
 import database  # noqa: E402
 import panel_mensajes  # noqa: E402
 
 REELS_LOG_REAL = reel_plan.LOG
+CASOS_LOG_REAL = casos.LOG
 DB_REAL = PROJECT_ROOT / "data" / "el_socio.db"
 RESULTADOS_REAL = PROJECT_ROOT / "contexto" / "RESULTADOS_MERCADO.md"
 
@@ -74,6 +76,7 @@ class BaseContenido(unittest.TestCase):
         self.run.return_value = mock.Mock(returncode=0, stdout="ok", stderr="")
 
         self.log_antes = huella(REELS_LOG_REAL)
+        self.casos_antes = huella(CASOS_LOG_REAL)
         self.addCleanup(self._reales_intactos, huella(DB_REAL), huella(RESULTADOS_REAL))
         self.addCleanup(self.parche_run.stop)
         self.addCleanup(self.parche_resultados.stop)
@@ -82,6 +85,7 @@ class BaseContenido(unittest.TestCase):
 
     def _reales_intactos(self, db_antes: str, md_antes: str) -> None:
         self.assertEqual(huella(REELS_LOG_REAL), self.log_antes, "una prueba tocó reels_log.md")
+        self.assertEqual(huella(CASOS_LOG_REAL), self.casos_antes, "una prueba tocó casos_log.md")
         self.assertEqual(huella(DB_REAL), db_antes, "una prueba tocó data/el_socio.db")
         self.assertEqual(huella(RESULTADOS_REAL), md_antes,
                          "una prueba escribió en contexto/RESULTADOS_MERCADO.md")

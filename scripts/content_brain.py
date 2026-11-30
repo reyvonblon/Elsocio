@@ -39,6 +39,7 @@ if str(PROJECT_ROOT / "scripts") not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT / "scripts"))
 
 import autopilot_dispatcher  # noqa: E402
+import casos  # noqa: E402
 import content_manager
 import reel_plan
 import reel_visual  # noqa: E402
@@ -436,6 +437,43 @@ def elegir_formato_sugerido(conf: dict[str, object] | None = None) -> str:
     return "video"
 
 
+# Qué formatos de reel tiran del banco de casos reales (`casos/*.md`, `scripts/casos.py`).
+#
+# Solo DOS de los ocho, y es a propósito. `caso` ya existía en la rotación pero no tenía de
+# dónde sacar un caso y se inventaba un taller genérico; `demo` es el otro que pide una cosa que
+# de verdad funcione delante de la cámara. Si los ocho tiraran de casos, el feed entero sería
+# "mira lo que hice" — que es justo lo que el techo de concentración de `ciclo-insights.md` §5
+# prohíbe (ningún tema pasa del 40% de un ciclo). Con dos de ocho y la cuota del planificador,
+# un caso real sale aproximadamente en uno de cada cuatro reels.
+FORMATOS_CON_CASO = ("caso", "demo")
+
+
+def asignar_casos(planes: list[dict]) -> list[dict]:
+    """Le cuelga un caso real (y su ángulo sin usar) a los planes que lo piden.
+
+    El caso viaja DENTRO del plan a propósito: el plan ya llega al prompt y a
+    `_validar_propuesta`, así que no hay que pasar una segunda lista en paralelo y es imposible
+    que el guion se valide contra un caso distinto del que se le pidió escribir. `reel_plan`
+    ignora las claves que no son suyas.
+
+    Si el banco se queda sin ángulos libres, el plan se queda SIN caso y el reel se escribe como
+    cualquier otro: nunca se inventa un caso que no pasó.
+    """
+    previas = casos.leer_log()
+    for plan in planes:
+        if plan.get("formato") not in FORMATOS_CON_CASO:
+            continue
+        try:
+            elegido = casos.elegir(previas=previas, nicho=plan.get("nicho"))
+        except casos.SinCasos:
+            break
+        plan["caso"] = elegido
+        # Se simula la entrada para que dos reels del mismo día no repitan caso ni ángulo.
+        previas.insert(0, {"caso": elegido["caso"], "angulo": elegido["angulo"],
+                           "n": "0", "fecha": "", "pieza": "-"})
+    return planes
+
+
 def construir_contexto_creativo(*, tipo_forzado: str = "", formatos_lote: list[str] | None = None,
                                planes: list[dict] | None = None) -> str:
     nichos_txt = sales_agent.cargar_todos_los_nichos_sin_precios() or "(usa enfoque universal para dueños de negocio)"
@@ -500,6 +538,11 @@ def construir_contexto_creativo(*, tipo_forzado: str = "", formatos_lote: list[s
             f"cierre={pl['cierre']} · formato={pl['formato']} · público={pl['publico']}"
             for i, pl in enumerate(planes)
         ]
+        # El caso real, si al plan le toca uno. Va pegado a su REEL y con sus prohibiciones
+        # ESCRITAS, para que la guarda no tenga que rechazar lo que se pudo evitar en el prompt.
+        for i, pl in enumerate(planes):
+            if pl.get("caso"):
+                filas.append(f"  REEL {i + 1} — " + casos.texto_para_prompt(pl["caso"]))
         partes.append(
             "PLAN OBLIGATORIO de cada REEL de hoy (lo eligió el código, no se cambia; escribe el "
             "guion y el storyboard PARA este plan):\n" + "\n".join(filas)
@@ -678,7 +721,7 @@ class CerebroContenido:
         system_prompt = construir_system_prompt_contenido()
         # Un plan por reel, elegido por el código contra `reels_log.md`. Si la pieza de hoy no
         # es un reel no se gasta ninguno: el log solo cuenta reels.
-        planes = reel_plan.proponer_varios(1) if formato_elegido == "video" else []
+        planes = asignar_casos(reel_plan.proponer_varios(1)) if formato_elegido == "video" else []
         contexto = construir_contexto_creativo(tipo_forzado=formato_elegido, planes=planes)
 
         if self.simulado:
@@ -845,7 +888,7 @@ class CerebroContenido:
 
         system_prompt = construir_system_prompt_contenido()
         # Los reels del día se encadenan entre sí: sin esto los dos saldrían con el mismo plan.
-        planes = reel_plan.proponer_varios(sum(1 for t in faltantes if t == "video"))
+        planes = asignar_casos(reel_plan.proponer_varios(sum(1 for t in faltantes if t == "video")))
         contexto = construir_contexto_creativo(formatos_lote=faltantes, planes=planes)
         api_key = (self.cfg.get("ANTHROPIC_API_KEY") or "").strip()
         mensajes: list[dict] = [{"role": "user", "content": contexto}]
@@ -1065,11 +1108,19 @@ class CerebroContenido:
             guion = "\n".join(bloques)
         else:
             guion = "\n".join(bloques) if tipo in ("video", "historia") else ""
+        quemado = list(textos_pantalla if socio else content_manager.tooltips_de(planos))
         motivos = sales_agent.revisar_guarda_precios(
-            gancho, guion, cierre, caption, *etiquetas,
-            *(textos_pantalla if socio else content_manager.tooltips_de(planos)))
+            gancho, guion, cierre, caption, *etiquetas, *quemado)
         if motivos:
             return False, "; ".join(motivos[:5])
+        # La guarda del caso: sin permiso escrito no sale el nombre del cliente, ni dicho ni
+        # quemado en pantalla. Se revisa lo mismo que la de precios y por el mismo motivo.
+        caso_asignado = (socio.get("plan", {}) if socio else {}).get("caso")
+        if caso_asignado:
+            motivos_caso = casos.revisar_textos(
+                caso_asignado["caso"], gancho, guion, cierre, caption, *etiquetas, *quemado)
+            if motivos_caso:
+                return False, "; ".join(motivos_caso[:4])
 
         caption_completo = cierre if tipo == "historia" else (caption or cierre)
         return True, {

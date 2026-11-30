@@ -26,6 +26,7 @@ if str(PROJECT_ROOT / "scripts") not in sys.path:
 import autopilot_dispatcher  # noqa: E402
 import content_brain  # noqa: E402
 import content_manager
+import casos  # noqa: E402
 import reel_plan  # noqa: E402
 import database  # noqa: E402
 import ig_publisher  # noqa: E402
@@ -82,6 +83,14 @@ class BaseAutonoma(unittest.TestCase):
         self.parche_log = mock.patch.object(reel_plan, "LOG", self.reels_log)
         self.parche_log.start()
         self.addCleanup(self.parche_log.stop)
+
+        # `casos_log.md` es lo mismo para el banco de casos: un ángulo anotado por una prueba
+        # queda quemado PARA SIEMPRE (un ángulo se usa una vez y no vuelve). Pasó el 30-nov:
+        # las pruebas se comieron cuatro ángulos reales antes de que nadie publicara nada.
+        self.casos_log = Path(self.tmp.name) / "casos_log.md"
+        self.parche_casos = mock.patch.object(casos, "LOG", self.casos_log)
+        self.parche_casos.start()
+        self.addCleanup(self.parche_casos.stop)
 
         # El plan de seis ejes es aleatorio por diseño (dentro de lo que permite el registro),
         # que es lo que queremos en producción y lo que haría inestables estas pruebas.

@@ -38,6 +38,7 @@ if str(PROJECT_ROOT / "scripts") not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT / "scripts"))
 
 import autopilot_dispatcher  # noqa: E402
+import casos  # noqa: E402
 import database
 import reel_plan
 import reel_visual  # noqa: E402
@@ -758,6 +759,13 @@ def generar(
                                        pieza["gancho"], content_id=int(content_id))
         except Exception as exc:  # noqa: BLE001 — el registro no puede tumbar un render bueno
             print(f"aviso: no se pudo anotar en reels_log.md: {exc}")
+        caso_usado = socio_ok["plan"].get("caso")
+        if caso_usado:
+            # El ángulo se quema aquí y no al encolar: si el render falla, el ángulo sigue libre.
+            try:
+                casos.registrar(caso_usado["caso"], caso_usado["angulo"], content_id)
+            except Exception as exc:  # noqa: BLE001
+                print(f"aviso: no se pudo anotar en casos_log.md: {exc}")
 
     nota_final = componer_nota(
         pieza["nota"], escena_ok, etiquetas_ok, planos_ok,
