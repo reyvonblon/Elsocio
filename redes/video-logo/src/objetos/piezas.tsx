@@ -242,6 +242,47 @@ export const FotoBorrosa: React.FC<{
 };
 
 /**
+ * NUEVE PRODUCTOS, no nueve rectángulos.
+ *
+ * La galería ya tenía bien la idea (cada foto sobre un fondo distinto contra todas iguales),
+ * pero el "producto" era un rectángulo redondeado. En pantalla, la voz decía "los puse todos
+ * en el mismo plano, con la misma luz" y se veían **nueve cuadrados blancos**. Raymond lo
+ * resumió el 2026-11-29: *"¿se le podría agregar aún más detalle?"*.
+ *
+ * Siluetas simples a propósito: a 60 px de lado, una silla con detalle es una mancha. Lo que
+ * tiene que leerse es "son cosas distintas y están fotografiadas distinto", no qué cosa es
+ * cada una.
+ */
+export const SiluetaProducto: React.FC<{ i: number; color: string }> = ({ i, color }) => {
+  const f = { fill: color } as const;
+  const cuerpos = [
+    // silla
+    <g key="a" {...f}><rect x={28} y={20} width={9} height={42} /><rect x={28} y={20} width={32} height={8} /><rect x={28} y={54} width={46} height={9} /><rect x={31} y={63} width={7} height={17} /><rect x={66} y={63} width={7} height={17} /></g>,
+    // lámpara
+    <g key="b" {...f}><path d="M30 44 L42 22 L58 22 L70 44 Z" /><rect x={47} y={44} width={6} height={28} /><rect x={36} y={72} width={28} height={6} rx={3} /></g>,
+    // taza
+    <g key="c" {...f}><path d="M30 34 h34 v26 a17 17 0 0 1 -34 0 Z" /><path d="M64 40 a12 12 0 0 1 0 18" fill="none" stroke={color} strokeWidth={6} /></g>,
+    // bolso
+    <g key="d" {...f}><path d="M28 44 h44 l5 34 h-54 Z" /><path d="M40 44 a10 12 0 0 1 20 0" fill="none" stroke={color} strokeWidth={5} /></g>,
+    // zapato
+    <g key="e" {...f}><path d="M24 62 q4 -18 16 -18 q6 0 9 8 q14 4 26 10 q4 2 4 8 h-55 Z" /></g>,
+    // botella
+    <g key="f" {...f}><rect x={45} y={20} width={10} height={16} /><path d="M38 36 h24 v38 a6 6 0 0 1 -6 6 h-12 a6 6 0 0 1 -6 -6 Z" /></g>,
+    // maceta con planta
+    <g key="g" {...f}><path d="M36 56 h28 l-5 24 h-18 Z" /><circle cx={50} cy={40} r={13} /><rect x={47} y={40} width={6} height={18} /></g>,
+    // marco
+    <g key="h"><rect x={28} y={26} width={44} height={50} fill="none" stroke={color} strokeWidth={7} /><rect x={38} y={36} width={24} height={30} {...f} opacity={0.5} /></g>,
+    // cojín
+    <g key="i" {...f}><path d="M30 32 q20 -5 40 0 q5 20 0 40 q-20 5 -40 0 q-5 -20 0 -40 Z" /></g>,
+  ];
+  return (
+    <svg viewBox="0 0 100 100" width="100%" height="100%" style={{ display: "block" }}>
+      {cuerpos[i % cuerpos.length]}
+    </svg>
+  );
+};
+
+/**
  * La galería del celular: las fotos que el negocio YA tiene, cada una sobre un fondo distinto.
  * Es lo que hacía falta para la frase "tu catálogo no necesita más fotos" — una sola foto
  * borrosa no decía nada, seis desparejas lo dicen solas.
@@ -266,20 +307,30 @@ export const Galeria: React.FC<{ filas?: number; cols?: number; ordenada?: boole
             // exactamente el problema del que habla el reel.
             background: ordenada
               ? "linear-gradient(180deg,#3a3a42 0%,#3a3a42 60%,#2a2a31 60.5%,#2a2a31 100%)"
-              : `linear-gradient(180deg,${["#4b4038", "#3c4348", "#5a4a3a", "#2f3a44", "#4a4440", "#39414a", "#53463c", "#36404a", "#45413c"][i % 9]} 0%,#22201e 62%)`,
+              : `linear-gradient(${150 + (i % 4) * 20}deg,${["#6b5a46", "#39434c", "#7a6246", "#232a33", "#5c544a", "#2b333e", "#6e5b44", "#303a46", "#514a40"][i % 9]} 0%,${["#2a241d", "#161c22", "#332a20", "#11151a", "#262219", "#141922", "#2e2518", "#171d24", "#232019"][i % 9]} 70%)`,
             filter: ordenada ? "none" : `blur(${(i % 3) * 0.9}px)`,
           }}
         />
+        {/*
+          Ordenada: todas al mismo tamaño, derechas, con la sombra cayendo para el mismo lado
+          y la misma luz. Desordenada: cada una a su tamaño, torcida y con la sombra por donde
+          le dio. La diferencia entre un catálogo y una carpeta de fotos no es la calidad de
+          cada foto — es que se parezcan entre ellas, que es justo lo que dice la voz.
+        */}
         <div
           style={{
-            position: "absolute", left: "50%", top: "46%", translate: "-50% -50%",
-            width: ordenada ? "44%" : `${34 + (i % 4) * 7}%`,
-            height: ordenada ? "52%" : `${40 + (i % 3) * 9}%`,
-            borderRadius: 6,
-            background: ordenada ? "#cfc8ba" : ["#c9c2b4", "#a8b0b6", "#cbb79a", "#9fb0a6"][i % 4],
-            rotate: ordenada ? "0deg" : `${((i % 5) - 2) * 3}deg`,
+            position: "absolute", left: "50%", top: ordenada ? "46%" : `${44 + (i % 3) * 5}%`,
+            translate: "-50% -50%",
+            width: ordenada ? "58%" : `${44 + (i % 4) * 9}%`,
+            height: ordenada ? "58%" : `${44 + (i % 3) * 11}%`,
+            rotate: ordenada ? "0deg" : `${((i % 5) - 2) * 7 + (i % 2 ? 2 : -3)}deg`,
+            filter: ordenada
+              ? "drop-shadow(0 4px 3px rgba(0,0,0,0.55))"
+              : `drop-shadow(${((i % 3) - 1) * 5}px ${2 + (i % 4) * 2}px 4px rgba(0,0,0,0.5))`,
           }}
-        />
+        >
+          <SiluetaProducto i={i} color={ordenada ? "#d6cfc0" : ["#c9c2b4", "#a8b0b6", "#cbb79a", "#9fb0a6"][i % 4]} />
+        </div>
       </div>
     ))}
   </div>

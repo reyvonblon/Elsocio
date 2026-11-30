@@ -5,6 +5,7 @@ import {
 } from "../objetos/piezas";
 import type { MensajeChat, PiezaId, Ve } from "./tipos";
 import type { Piel } from "./piel";
+import { Croquis } from "./croquis";
 
 /**
  * LO QUE SE VE. Una vista por cada `Ve` del guion.
@@ -391,6 +392,8 @@ const PIEZA: Record<PiezaId, (acento: string) => React.ReactNode> = {
   galeria: (a) => <Galeria acento={a} />,
   galeriaOk: (a) => <Galeria ordenada acento={a} />,
   pedido: (a) => <PedidoAMano acento={a} />,
+  bocetoCocina: (a) => <Croquis acabado="mano" acento={a} ancho={760} />,
+  planoCocina: (a) => <Croquis acabado="plano" acento={a} ancho={760} />,
 };
 
 /**
@@ -427,6 +430,11 @@ const PIEZA_CHICA: Partial<Record<PiezaId, (acento: string) => React.ReactNode>>
   pedido: (a) => <Chica esc={0.46}><PedidoAMano lineas={5} acento={a} /></Chica>,
   galeria: (a) => <Chica esc={0.46}><Galeria filas={3} cols={3} acento={a} /></Chica>,
   galeriaOk: (a) => <Chica esc={0.46}><Galeria filas={3} cols={3} ordenada acento={a} /></Chica>,
+  // El croquis no se encoge con `scale`: se le pide el ancho que cabe y se dibuja a ese
+  // tamaño. Un SVG escalado pierde el grosor relativo del trazo —la línea de lápiz se vuelve
+  // un pelo y el plano deja de distinguirse del boceto, que es justo lo que hay que ver.
+  bocetoCocina: (a) => <Croquis acabado="mano" acento={a} ancho={376} />,
+  planoCocina: (a) => <Croquis acabado="plano" acento={a} ancho={376} />,
 };
 
 // ------------------------------------------------------------------ el despachador

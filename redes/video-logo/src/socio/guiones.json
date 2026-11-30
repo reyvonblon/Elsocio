@@ -464,12 +464,12 @@
           "a": {
             "titulo": "Un dibujo a mano",
             "pie": "«más o menos así»",
-            "pieza": "plano"
+            "pieza": "bocetoCocina"
           },
           "b": {
             "titulo": "La cocina, vista",
             "pie": "antes de cortar nada",
-            "pieza": "cuartoOk"
+            "pieza": "planoCocina"
           }
         },
         "anim": "parte",
@@ -558,12 +558,12 @@
           "a": {
             "titulo": "Trabaja igual de bien",
             "pie": "nadie lo discute",
-            "pieza": "plano"
+            "pieza": "bocetoCocina"
           },
           "b": {
             "titulo": "Enseña lo que va a entregar",
             "pie": "esa es toda la diferencia",
-            "pieza": "cuartoOk"
+            "pieza": "planoCocina"
           },
           "gana": "b"
         },

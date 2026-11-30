@@ -34,7 +34,7 @@ VISTAS = ("palabra", "dato", "barras", "chat", "bandeja", "agenda", "partido", "
 ANIMACIONES = ("entra", "golpe", "apila", "cuenta", "barre", "tacha", "empuja", "cae", "late", "escribe", "parte")
 PIEZAS = ("ficha", "agenda", "plano", "cuarto", "cuartoOk", "grid", "gridMal",
           "lista", "regla", "boton", "ventana", "foto", "bandeja",
-          "galeria", "galeriaOk", "pedido")
+          "galeria", "galeriaOk", "pedido", "bocetoCocina", "planoCocina")
 
 # Qué vistas pertenecen a cada visual dominante del plan. Al menos la mitad de los bloques
 # tiene que salir de la familia que pidió el plan; el resto puede respirar.
@@ -117,7 +117,10 @@ def esquema_plano() -> dict:
                           "boton = resuelto · ventana = una aplicación · foto = una foto de producto de verdad · "
                           "bandeja = bandeja · galeria = las fotos que el negocio ya tiene, cada una sobre otro "
                           "fondo · galeriaOk = esas mismas fotos ya parejas · pedido = pedido escrito a mano con "
-                          "una referencia tachada.")},
+                          "una referencia tachada · bocetoCocina = un alzado de cocina tanteado a pulso "
+                          "(línea temblorosa, esquinas pasadas, «más o menos así») · planoCocina = ESE MISMO "
+                          "alzado ya medido (cotas, ejes, cajetín). Los dos juntos en un `partido` son lo que "
+                          "hace VER la diferencia entre adivinar y enseñar, en vez de contarla.")},
             "items": {"type": "array", "description": "barras: 2 o 3 barras comparadas.",
                       "items": {"type": "object", "additionalProperties": False, "properties": {
                           "et": {**txt, "description": "Nombre de la barra, corto."},

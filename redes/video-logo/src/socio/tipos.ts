@@ -94,7 +94,14 @@ export type PiezaId =
   /** La galería del celular: las fotos que el negocio ya tiene, cada una por su lado. */
   | "galeria" | "galeriaOk"
   /** El pedido escrito a mano, con una referencia tachada. */
-  | "pedido";
+  | "pedido"
+  /**
+   * LA MISMA COCINA, dibujada de dos maneras (`socio/croquis.tsx`). No son dos muebles
+   * distintos: es el mismo alzado, uno tanteado a pulso (línea temblorosa, esquinas pasadas,
+   * "más o menos así") y otro medido (cotas, ejes, cajetín). Es lo que hace visible la
+   * diferencia entre los dos carpinteros, en vez de prometerla con la voz.
+   */
+  | "bocetoCocina" | "planoCocina";
 
 export type MensajeChat = {
   de: "ellos" | "tu" | "socio";

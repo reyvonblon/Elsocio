@@ -518,3 +518,46 @@ python3 scripts/repiel_reels.py errores caso comparativo
 
 Renderiza a un nombre temporal y solo pisa el definitivo al final, de un golpe, y únicamente si
 la pieza sigue en estado `generado`.
+
+### §18 bis — La piel tiene que llegar al OBJETO, no solo al marco
+
+Raymond, viendo los reels ya con piel: *"mejoraron mucho pero siento que se puede mejorar"*, y
+acto seguido el diagnóstico exacto: *"¿se le podría agregar aún más detalle? en el del carpintero
+que se vea el dibujo a mano y en el B que se vea como un plano hecho"*.
+
+Tenía razón y el fallo se veía solo al mirar un fotograma a tamaño real: la voz decía **"los puse
+todos en el mismo plano, con la misma luz"** y en pantalla había **nueve cuadrados blancos**. El
+papel, la plancha fotográfica y el cartel impreso estaban preciosos — y dentro seguía habiendo
+cajas genéricas. La piel llegaba al marco y se paraba ahí.
+
+**Regla nueva: si la voz nombra una cosa concreta, esa cosa se dibuja.** Un rectángulo redondeado
+no es un producto, y una caja con líneas rectas no es un plano.
+
+#### Lo que se construyó
+
+- **`socio/trazo.ts`** — convierte una geometría exacta en línea a pulso. La diferencia entre un
+  boceto y un plano no es el contenido, es el **trazo**: temblor, esquinas que se pasan, y dos
+  pasadas porque nadie acierta a la primera. Es determinista (la semilla manda): una línea que
+  tiemble distinta en cada frame se vería como ruido de video, no como un dibujo. Sin librerías
+  (`rough.js` son sesenta líneas y una dependencia nueva en un render de 25 min sale cara).
+- **`socio/croquis.tsx`** — la **misma cocina** (una sola tabla de coordenadas, `G`) en dos
+  acabados: `bocetoCocina` y `planoCocina`. Que la geometría sea la misma es el punto entero: si
+  fueran dos cocinas distintas el reel diría "dos cosas distintas", y lo que tiene que decir es
+  "lo mismo, enseñado de dos maneras, y una te ahorra rehacer la puerta".
+- **`SiluetaProducto`** en `objetos/piezas.tsx` — nueve productos reconocibles (silla, lámpara,
+  taza, bolso, zapato, botella, maceta, marco, cojín) para la galería del catálogo. Siluetas
+  **simples a propósito**: a 60 px de lado, una silla con detalle es una mancha.
+
+#### Dos cosas que costaron una pasada de hojas de contacto
+
+1. **Un dibujo se diseña para el tamaño en que se va a ver, no para el lienzo.** Dentro de un
+   `partido` cada columna mide ~376 px de los 1080: el cajetín de tres líneas, los cuatro fuegos
+   y las sub-cotas se fundían en una mancha gris y el plano dejaba de distinguirse del boceto —
+   que es lo ÚNICO que ese par de piezas tiene que conseguir. Por debajo de 480 px el croquis
+   **recorta el encuadre** sobre la cocina y se queda solo con lo que se lee.
+2. **"Más recto" no basta para que algo se vea terminado.** La primera versión del lado B era un
+   dibujo de líneas limpio, y de lejos los dos lados se leían igual: los dos eran dibujos. Lo que
+   hace que algo parezca acabado es el **valor**, no el color: superficies rellenas en cuatro
+   tonos de la misma tinta, sombra proyectada bajo los muebles altos y reflejo en el suelo. Sin
+   meter un tono nuevo en la paleta — importante, porque la piel de cartel impreso le da la vuelta
+   a la luminancia y un color inventado sale por donde no se espera.
