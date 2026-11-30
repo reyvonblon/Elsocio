@@ -37,6 +37,9 @@ Skill estándar de **El Socio** para transformar cualquier manuscrito en españo
 4. **Revisa párrafos partidos por error en el original** (oraciones cortadas con Enter a mitad de frase) y correos con mayúscula inicial en la página de derechos (`Nombre@...` → minúscula).
 
 ### Paso 2 — Traducción y humanización (reglas anti-detector)
+0. **REGLA DE ORO — CERO SUAVIZADO (fidelidad total al impacto del autor):**
+   - **NUNCA suavices, atenúes ni autocensures** afirmaciones médicas, espirituales, testimonios o datos escritos por el autor en el original (por ejemplo, nunca cambiar *"está comprobado que cualquier enfermedad puede ser sanada"* por *"puede apoyar procesos de sanación"*, ni *"enfermos terminales"* por *"casos graves"*, ni *"exactamente igual"* por *"muy parecida"*, ni *"medicina alternativa"* por *"enfoque integrativo"*).
+   - El criterio debe ser **100% idéntico en todos los idiomas**: el lector en inglés, portugués, alemán, francés o italiano debe recibir exactamente la misma fuerza y convicción que el autor puso en español.
 1. **Si el cliente ya tiene una traducción humana previa (actualización):**
    - **NUNCA reescribas todo desde cero.** Conserva la traducción humana original como base en los párrafos sin cambios y haz solo **correcciones quirúrgicas** de errores reales + traducción de los párrafos nuevos del español. Esto preserva la perplejidad humana real (0% IA en ZeroGPT).
 2. **Si es traducción nueva desde español (PT, DE, FR, IT, EN):**
