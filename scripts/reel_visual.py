@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import json
 import re
+from datetime import date as _date
 from pathlib import Path
 
 RAIZ = Path(__file__).resolve().parent.parent
@@ -40,7 +41,55 @@ PIEZAS = ("ficha", "agenda", "plano", "cuarto", "cuartoOk", "grid", "gridMal",
           "plato", "platoOk", "mesaPuesta", "taza", "barra",
           "carpetas", "carpetasOk", "archivador", "tablero", "caja",
           "casa", "edificio", "local", "localLleno", "mapaPunto",
-          "carro", "perro", "gato", "telefono", "reloj", "persona")
+          "carro", "perro", "gato", "telefono", "reloj", "persona",
+          # ESTILO ALTERNATIVO (`socio/cine.tsx`): planos nocturnos con su propio fotograma.
+          # No se mezclan con las piezas planas dentro del mismo reel — ver la nota del campo
+          # `pieza` más abajo y §21 de la guía de estilo.
+          "casaCine", "tazaCine", "localCine", "localCineLleno")
+
+
+# ------------------------------------------------------------------ el estilo del día
+#
+# `socio/cine.tsx` es un ESTILO ALTERNATIVO, no el estándar: planos nocturnos con su propio
+# fotograma, una sola luz y siluetas a contraluz (§21 de la guía de estilo). Raymond, viendo
+# las tres velocidades: *"el 4 y el 7 para videos más movidos no está nada mal, se lo puedes
+# enseñar a Lui para que alterne este estilo 1-2 veces a la semana"*.
+#
+# Se decide POR DÍA DE LA SEMANA y no por cuota en el log, a propósito:
+#
+#   - No hace falta estado nuevo ni una columna más en `reels_log.md`, que lee media docena
+#     de scripts. El día de la semana ya lo sabe todo el mundo.
+#   - Si un día salen dos reels, los dos van en el mismo estilo. Eso es lo correcto: lo que
+#     se publica junto se ve junto, y medio día en cada estilo se lee como descuido.
+PIEZAS_CINE = ("casaCine", "tazaCine", "localCine", "localCineLleno")
+DIAS_CINE = (1, 4)   # martes y viernes: dos veces por semana, repartidas
+
+# Cuántas piezas de la familia hacen falta para que el estilo se pueda activar.
+#
+# ESTA GUARDA ES EL MOTIVO DE QUE HOY NO SE ACTIVE, y no es un detalle: un reel gasta cinco o
+# seis vistas, y la regla del estilo es «o todas las piezas son de la familia, o ninguna».
+# Con las cuatro que hay dibujadas, un reel en modo cine repetiría objeto dos veces — que es
+# exactamente lo que el motor entero existe para evitar. En cuanto haya ocho, se enciende
+# solo: no hay que acordarse de nada.
+MIN_PIEZAS_CINE = 8
+
+
+def estilo_del_dia(hoy=None) -> str:
+    """"cine" o "plano". Se apaga solo mientras el repertorio de cine no dé para un reel."""
+    if len(PIEZAS_CINE) < MIN_PIEZAS_CINE:
+        return "plano"
+    dia = (hoy or _date.today()).weekday()
+    return "cine" if dia in DIAS_CINE else "plano"
+
+
+def piezas_del_dia(hoy=None) -> tuple[str, ...]:
+    """Las piezas que el cerebro puede pedir hoy. Las dos familias NO se mezclan: una pieza
+    nocturna con su fotograma entre piezas planas no se lee como variedad, se lee como un
+    error de montaje."""
+    if estilo_del_dia(hoy) == "cine":
+        return PIEZAS_CINE
+    return tuple(p for p in PIEZAS if p not in PIEZAS_CINE)
+
 
 # Qué vistas pertenecen a cada visual dominante del plan. Al menos la mitad de los bloques
 # tiene que salir de la familia que pidió el plan; el resto puede respirar.
@@ -143,7 +192,7 @@ def esquema_plano() -> dict:
             "desde": {**txt, "description": "dato: desde qué número sube la cuenta (con anim 'cuenta')."},
             "pie": {**txt, "description": f"dato/barras/sello: la línea explicativa de abajo (máx {MAX_PIE})."},
             "etiqueta": {**txt, "description": f"pieza/bandeja/agenda: la píldora bajo el objeto, mayúsculas, máx {MAX_ETIQUETA}."},
-            "pieza": {"type": "string", "enum": list(PIEZAS),
+            "pieza": {"type": "string", "enum": list(piezas_del_dia()),
                       "description": (
                           "pieza: cuál. ficha = ficha técnica · agenda = semana · plano = planta · "
                           "cuarto = espacio vacío · cuartoOk = espacio amoblado · grid = lote correcto · "
@@ -182,7 +231,13 @@ def esquema_plano() -> dict:
                           "con un punto marcado · carro = un carro · perro y gato = la mascota de "
                           "un cliente · telefono = un teléfono con un aviso entrando · reloj = el "
                           "tiempo que pasa · persona = una figura de pie, sin cara ni gesto: "
-                          "«alguien», el dueño, el que contesta.")},
+                          "«alguien», el dueño, el que contesta. "
+                          "— ESTILO ALTERNATIVO, plano de película (fondo nocturno propio, una "
+                          "sola luz, siluetas a contraluz): casaCine · tazaCine · localCine = un "
+                          "local cerrado de noche · localCineLleno = ESE MISMO local con cola en "
+                          "la puerta, recortada contra la luz del escaparate. REGLA: si un reel "
+                          "usa una de estas, TODAS sus piezas tienen que ser de esta familia — una "
+                          "pieza nocturna entre piezas planas se lee como un error de montaje.")},
             "items": {"type": "array", "description": "barras: 2 o 3 barras comparadas.",
                       "items": {"type": "object", "additionalProperties": False, "properties": {
                           "et": {**txt, "description": "Nombre de la barra, corto."},
@@ -209,10 +264,10 @@ def esquema_plano() -> dict:
             "nuevos": {"type": "array", "items": {"type": "integer"}, "description": "agenda: casillas que se encienden en esta frase."},
             "a_titulo": {**txt, "description": "partido: título del lado A (el negocio sin resolver)."},
             "a_pie": {**txt, "description": "partido: línea pequeña del lado A."},
-            "a_pieza": {"type": "string", "enum": list(PIEZAS),
+            "a_pieza": {"type": "string", "enum": list(piezas_del_dia()),
                         "description": "partido: el objeto que se ve en el lado A. Úsalo casi siempre: "
                                        "dos columnas de texto se leen como una diapositiva, no como una comparación."},
-            "b_pieza": {"type": "string", "enum": list(PIEZAS),
+            "b_pieza": {"type": "string", "enum": list(piezas_del_dia()),
                         "description": "partido: el objeto que se ve en el lado B."},
             "b_titulo": {**txt, "description": "partido: título del lado B (el que sí lo resolvió)."},
             "b_pie": {**txt, "description": "partido: línea pequeña del lado B."},
@@ -287,8 +342,10 @@ def normalizar_plano(bruto: dict, i: int) -> tuple[dict, str, str]:
             if not armada.get(campo):
                 raise VisualInvalido(
                     f"bloque {i}: la vista {vista_armada!r} necesita {campo!r} y vino vacío")
-        if vista_armada == "pieza" and str(armada.get("id")) not in PIEZAS:
-            raise VisualInvalido(f"bloque {i}: pieza desconocida {armada.get('id')!r}")
+        if vista_armada == "pieza" and str(armada.get("id")) not in piezas_del_dia():
+            raise VisualInvalido(
+                f"bloque {i}: pieza {armada.get('id')!r} no es de la familia de hoy "
+                f"({estilo_del_dia()}). Las dos familias no se mezclan dentro de un reel.")
         anim_ya = str(bruto.get("anim") or "").strip()
         if anim_ya not in ANIMACIONES:
             raise VisualInvalido(f"bloque {i}: 'anim' es {anim_ya!r} y tiene que ser una de {', '.join(ANIMACIONES)}")
@@ -374,7 +431,7 @@ def normalizar_plano(bruto: dict, i: int) -> tuple[dict, str, str]:
         if bruto.get("b_pie"):
             ve["b"]["pie"] = _texto(bruto["b_pie"], 48)
         for lado, campo in (("a", "a_pieza"), ("b", "b_pieza")):
-            if str(bruto.get(campo) or "") in PIEZAS:
+            if str(bruto.get(campo) or "") in piezas_del_dia():
                 ve[lado]["pieza"] = str(bruto[campo])
         if bruto.get("gana") in ("a", "b"):
             ve["gana"] = bruto["gana"]
@@ -386,8 +443,10 @@ def normalizar_plano(bruto: dict, i: int) -> tuple[dict, str, str]:
         if bruto.get("marcado") is not None and 0 <= int(bruto["marcado"]) < len(puntos):
             ve["marcado"] = int(bruto["marcado"])
     else:  # pieza
-        if str(bruto["pieza"]) not in PIEZAS:
-            raise VisualInvalido(f"bloque {i}: pieza desconocida {bruto['pieza']!r}")
+        if str(bruto["pieza"]) not in piezas_del_dia():
+            raise VisualInvalido(
+                f"bloque {i}: pieza {bruto['pieza']!r} no es de la familia de hoy "
+                f"({estilo_del_dia()}). Las dos familias no se mezclan dentro de un reel.")
         ve["id"] = str(bruto["pieza"])
 
     if bruto.get("etiqueta") and vista in ("pieza", "bandeja", "agenda"):

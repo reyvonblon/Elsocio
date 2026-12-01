@@ -998,3 +998,67 @@ Por encima de **vigor 9** el parallax 2D **se destapa**: las capas se separan ta
 el hueco detrás de la de delante, y el roll empieza a marear en vertical. Eso no se arregla
 con gusto, se arregla sobredimensionando las capas — y llega un punto en que lo que hace falta
 es 3D de verdad, no capas.
+
+### §21 ter — Y se queda como ESTILO ALTERNATIVO, no como el estándar
+
+Raymond, después de ver las tres velocidades: *"si mejor no lo llevemos tan complicado, dame
+los 3 ejemplos y lo dejamos como una animación alternativa para tener más estilos para
+reels"*.
+
+Es la decisión correcta y conviene dejar escrito por qué, porque la tentación de convertir
+las 48 piezas era real:
+
+- **Las piezas planas no estaban rotas.** Funcionan en las ocho pieles, se leen a 376 px
+  dentro de un `partido` y son baratas de dibujar. El modo cine no las sustituye: hace otra
+  cosa.
+- **El modo cine no sirve para todo.** Trae su propio fotograma, así que **no se tiñe con la
+  piel** — y la piel es la mitad de la variación del motor. Un reel entero en modo cine
+  renuncia a eso a cambio de un plano de película.
+- **Y es más caro**: capas, luces prácticas y motion blur por capa. Para una columna de
+  comparación es gasto tirado.
+
+**La regla de uso es una sola, y es dura: o todas las piezas de un reel son de la familia
+cine, o ninguna.** Una pieza nocturna con su fotograma metida entre piezas planas no se lee
+como variedad, se lee como un error de montaje. Está escrita en la descripción del campo
+`pieza` de `scripts/reel_visual.py`, que es lo único que el cerebro lee.
+
+Queda disponible: `casaCine`, `tazaCine`, `localCine`, `localCineLleno`, con el vigor de
+cámara regulable (4 se nota, 7 es acción, 10 destapa el parallax).
+
+### §21 quater — Cómo alterna, y por qué todavía no alterna
+
+Raymond: *"el 4 y el 7 para videos más movidos no está nada mal, se lo puedes enseñar a Lui
+para que alterne este estilo 1-2 veces a la semana"*.
+
+**Se decide por día de la semana** (`estilo_del_dia()` en `scripts/reel_visual.py`): martes y
+viernes. No por cuota en `reels_log.md`, y las dos razones importan:
+
+- No hace falta estado nuevo ni una columna más en el log, que lee media docena de scripts.
+- **Si un día salen dos reels, los dos van en el mismo estilo.** Lo que se publica junto se ve
+  junto, y medio día en cada estilo se lee como descuido, no como variedad.
+
+El enganche no tocó ni el plan ni el cerebro: el cerebro ya leía `guia_plano_texto()`, así que
+basta con que el **enum del campo `pieza` sea el de la familia de hoy**. Y el portero
+(`normalizar_plano`) rechaza una pieza de la otra familia con el motivo escrito. Las dos
+familias no se mezclan: una pieza nocturna con su fotograma entre piezas planas no se lee como
+variedad, se lee como un error de montaje.
+
+#### La guarda que lo mantiene apagado hoy
+
+`MIN_PIEZAS_CINE = 8`, y hay **cuatro** dibujadas. Un reel gasta cinco o seis vistas y la regla
+es «todas de la familia o ninguna»: con cuatro piezas, un reel en modo cine repetiría objeto
+dos veces — que es justo lo que el motor entero existe para evitar.
+
+**Se enciende solo** en cuanto haya ocho. No hay que acordarse de nada ni cambiar una línea:
+está probado que el martes y el viernes pasan a `cine` en el momento en que el repertorio
+llega. Mientras tanto el cerebro sigue viendo exactamente las 48 piezas planas de siempre.
+
+Faltan cuatro. Las candidatas obvias son las que ya tienen una luz práctica dentro, que es de
+lo que vive este estilo: la **barra** de un bar de noche, el **teléfono** sonando a oscuras, la
+**pantalla de montaje** encendida en un cuarto sin luz y el **carro** con los faros dados.
+
+#### El vigor
+
+Queda fijo en 7 (`VIGOR_POR_DEFECTO` en `socio/cine.tsx`), que es el de acción. El 4 también
+gustó, pero alternar el vigor por reel obligaría a pasar un prop nuevo por toda la cadena y
+Raymond pidió explícitamente no complicarlo: *"mejor no lo llevemos tan complicado"*.
