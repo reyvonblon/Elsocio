@@ -65,14 +65,32 @@ const C = {
  * doble, el fondo apenas un tercio. Sin esto la escena entera se desliza como una postal y
  * no hay nada que ganar con haberla dibujado en capas.
  */
-const camara = (frame: number, fps: number) => {
+const camara = (frame: number, fps: number, vigor: number) => {
   const t = frame / Math.max(1, fps);
   return {
-    escala: 1 + t * 0.006,
-    x: Math.sin(t * 0.61) * 7 + Math.sin(t * 1.13 + 1.2) * 3.1,
-    y: Math.cos(t * 0.47) * 5 + Math.sin(t * 0.97 + 0.4) * 2.2,
+    // el push-in: crece con el CUADRADO del vigor, porque un acercamiento se percibe por
+    // cuánto cambia el encuadre, no por su velocidad
+    escala: 1 + t * 0.006 * vigor * vigor,
+    // el paneo: una dirección dominante y constante. Sin él solo hay flotación, y la
+    // flotación sola se lee como "la imagen respira", no como "alguien está grabando esto"
+    travel: t * 5.2 * vigor,
+    x:
+      (Math.sin(t * 0.61) * 7 + Math.sin(t * 1.13 + 1.2) * 3.1) * vigor +
+      // LA MICRO-VIBRACIÓN. Una mano real tiembla deprisa, no solo flota: son los términos
+      // de alta frecuencia los que hacen que se lea como cámara en mano y no como una grúa.
+      // Amplitud de 1-2 px: más, y es un terremoto de parodia.
+      (Math.sin(t * 7.3) * 1.3 + Math.sin(t * 11.9 + 0.6) * 0.8) * vigor,
+    y:
+      (Math.cos(t * 0.47) * 5 + Math.sin(t * 0.97 + 0.4) * 2.2) * vigor +
+      (Math.cos(t * 8.1 + 1.1) * 1.1 + Math.sin(t * 13.3) * 0.6) * vigor,
+    // el roll: grados. La cámara en mano SIEMPRE se inclina un poco, y es lo que más vende
+    // que haya una persona detrás. Medio grado ya se nota; dos marean
+    giro: (Math.sin(t * 0.53 + 0.7) * 0.17 + Math.sin(t * 0.31) * 0.1) * vigor,
   };
 };
+
+export const VIGOR_POR_DEFECTO = 7;
+const CamaraCtx = React.createContext(VIGOR_POR_DEFECTO);
 
 /**
  * Una capa a su profundidad. `f` es cuánto le afecta la cámara: 1,9 lo que está pegado al
@@ -90,10 +108,43 @@ const Capa: React.FC<{ f: number; cx: number; cy: number; children: React.ReactN
 }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
-  const c = camara(frame, fps);
+  const vigor = React.useContext(CamaraCtx);
+  const c = camara(frame, fps, vigor);
+  const previo = camara(frame - 1, fps, vigor);
   const e = 1 + (c.escala - 1) * f;
+  const dx = (c.x - c.travel) * f;
+  const dy = c.y * f;
+  /*
+    MOTION BLUR DIRECCIONAL, y no es un adorno: sin él, el movimiento rápido se ve a SALTOS
+    (cada fotograma es nítido y el ojo los lee de uno en uno) por muchos fps que tenga. Lo
+    que una cámara real hace durante la exposición es emborronar en la dirección del
+    movimiento, y eso es exactamente lo que se lee como "velocidad".
+
+    No hace falta renderizar sub-fotogramas, que sería carísimo: la velocidad se sabe
+    restando la posición del fotograma anterior, y `feGaussianBlur` acepta una desviación
+    distinta en X y en Y — o sea, un desenfoque con dirección, que es lo que es.
+  */
+  const vx = Math.abs(dx - (previo.x - previo.travel) * f);
+  const vy = Math.abs(dy - previo.y * f);
+  const bx = Math.min(9, vx * 0.55);
+  const by = Math.min(9, vy * 0.55);
+  const id = React.useId().replace(/[^a-zA-Z0-9]/g, "");
+  const conBlur = bx > 0.35 || by > 0.35;
+  // el roll se reparte por capa igual que todo lo demás: si el fondo girase lo mismo que el
+  // primer plano, la escena sería una sola foto inclinándose
+  const giro = c.giro * f;
   return (
-    <g transform={`translate(${(c.x * f).toFixed(2)} ${(c.y * f).toFixed(2)}) translate(${cx} ${cy}) scale(${e.toFixed(4)}) translate(${-cx} ${-cy})`}>
+    <g
+      transform={`translate(${dx.toFixed(2)} ${dy.toFixed(2)}) rotate(${giro.toFixed(3)} ${cx} ${cy}) translate(${cx} ${cy}) scale(${e.toFixed(4)}) translate(${-cx} ${-cy})`}
+      filter={conBlur ? `url(#mb${id})` : undefined}
+    >
+      {conBlur && (
+        <defs>
+          <filter id={`mb${id}`} x="-25%" y="-25%" width="150%" height="150%">
+            <feGaussianBlur stdDeviation={`${bx.toFixed(2)} ${by.toFixed(2)}`} />
+          </filter>
+        </defs>
+      )}
       {children}
     </g>
   );
@@ -138,7 +189,10 @@ const Fotograma: React.FC<{ ancho: number; vista: string; id: string; children: 
 
 // ------------------------------------------------------------------ la casa, de noche
 
-export const CasaCine: React.FC<{ acento?: string; ancho?: number }> = ({ ancho = 720 }) => {
+export const CasaCine: React.FC<{ acento?: string; ancho?: number; vigor?: number }> = ({
+  ancho = 720,
+  vigor = VIGOR_POR_DEFECTO,
+}) => {
   const id = "cnCs";
   const V = "0 0 760 560";
   // las ventanas encendidas: la ÚNICA fuente de color del cuadro
@@ -149,6 +203,7 @@ export const CasaCine: React.FC<{ acento?: string; ancho?: number }> = ({ ancho 
     { x: 246, y: 410, w: 50, h: 46 },
   ];
   return (
+    <CamaraCtx.Provider value={vigor}>
     <Fotograma ancho={ancho} vista={V} id={id}>
       <rect x={0} y={0} width={760} height={560} fill={`url(#${id}-cielo)`} />
 
@@ -230,16 +285,21 @@ export const CasaCine: React.FC<{ acento?: string; ancho?: number }> = ({ ancho 
       {/* la viñeta NO se mueve: va pegada al objetivo, como el borde del encuadre */}
       <rect x={0} y={0} width={760} height={560} fill={`url(#${id}-vineta)`} />
     </Fotograma>
+    </CamaraCtx.Provider>
   );
 };
 
 // ------------------------------------------------------------------ la taza, a contraluz
 
-export const TazaCine: React.FC<{ acento?: string; ancho?: number }> = ({ ancho = 720 }) => {
+export const TazaCine: React.FC<{ acento?: string; ancho?: number; vigor?: number }> = ({
+  ancho = 720,
+  vigor = VIGOR_POR_DEFECTO,
+}) => {
   const id = "cnTz";
   const V = "0 0 760 560";
   const cuerpo = "M 252 268 C 248 356 272 424 322 448 C 364 468 442 468 484 446 C 534 420 558 352 554 268 Z";
   return (
+    <CamaraCtx.Provider value={vigor}>
     <Fotograma ancho={ancho} vista={V} id={id}>
       <rect x={0} y={0} width={760} height={560} fill={`url(#${id}-cielo)`} />
       {/* el haz: la luz entra por la izquierda y se ve el aire. Al fondo, se mueve poco */}
@@ -290,6 +350,7 @@ export const TazaCine: React.FC<{ acento?: string; ancho?: number }> = ({ ancho 
       </Capa>
       <rect x={0} y={0} width={760} height={560} fill={`url(#${id}-vineta)`} />
     </Fotograma>
+    </CamaraCtx.Provider>
   );
 };
 
@@ -309,9 +370,10 @@ export const TazaCine: React.FC<{ acento?: string; ancho?: number }> = ({ ancho 
  * toldo, mismo escaparate, misma puerta. Lo único que cambia es si hay alguien y cuánta luz
  * sale por la puerta.
  */
-export const LocalCine: React.FC<{ acento?: string; ancho?: number; lleno?: boolean }> = ({
+export const LocalCine: React.FC<{ acento?: string; ancho?: number; lleno?: boolean; vigor?: number }> = ({
   ancho = 720,
   lleno = false,
+  vigor = VIGOR_POR_DEFECTO,
 }) => {
   const id = lleno ? "cnLcL" : "cnLc";
   const V = "0 0 760 560";
@@ -322,6 +384,7 @@ export const LocalCine: React.FC<{ acento?: string; ancho?: number; lleno?: bool
     { x: 122, alto: 134, ancho: 40 },
   ];
   return (
+    <CamaraCtx.Provider value={vigor}>
     <Fotograma ancho={ancho} vista={V} id={id}>
       <rect x={0} y={0} width={760} height={560} fill={`url(#${id}-cielo)`} />
 
@@ -435,5 +498,6 @@ export const LocalCine: React.FC<{ acento?: string; ancho?: number; lleno?: bool
       </Capa>
       <rect x={0} y={0} width={760} height={560} fill={`url(#${id}-vineta)`} />
     </Fotograma>
+    </CamaraCtx.Provider>
   );
 };

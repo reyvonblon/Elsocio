@@ -960,3 +960,41 @@ entra la luz**. Es la regla 3 de §20 otra vez, disfrazada.
 En las columnas de un `partido`. Ahí el cuadro mide 376 px, el negro se come el dibujo y lo
 que hace falta es silueta limpia en una tinta. El modo cine es para el objeto protagonista —
 uno o dos por reel, a pantalla grande.
+
+### §21 bis — El movimiento era de sala, y esto se ve en un feed
+
+Raymond, viendo la primera prueba de movimiento: *"siento que podría ser muchooooo más
+agresivo"*. Y después: *"muchas más velocidad como película de acción"*.
+
+Tenía razón las dos veces, y el fallo era de criterio, no de código. Yo había escrito, con
+todas las letras, *"si el movimiento se nota, está mal"* — que es **la regla de una sala de
+cine**, donde el espectador ya decidió mirar durante dos horas. Un reel vertical compite en
+un feed contra el pulgar: ahí **lo que no se mueve no se mira**, y la regla se invierte.
+
+#### Lo que hubo que añadir, y por qué ninguna de las tres sobra
+
+1. **PANEO CON DIRECCIÓN** (`travel`). Antes solo había flotación, y la flotación sola se lee
+   como "la imagen respira", no como "alguien está grabando esto". Hace falta que la cámara
+   vaya *a algún sitio*.
+2. **MICRO-VIBRACIÓN.** Una mano real tiembla **deprisa**, no solo flota. Son los términos de
+   alta frecuencia (7-13 Hz, amplitud de 1-2 px) los que separan la cámara en mano de una
+   grúa. Más amplitud y es un terremoto de parodia.
+3. **MOTION BLUR DIRECCIONAL**, y no es un adorno: sin él, el movimiento rápido se ve **a
+   saltos** por muchos fps que tenga, porque cada fotograma es nítido y el ojo los lee de uno
+   en uno. Lo que una cámara hace durante la exposición es emborronar en la dirección del
+   movimiento, y eso es literalmente lo que el ojo lee como *velocidad*.
+
+   No hace falta renderizar sub-fotogramas, que sería carísimo: la velocidad se sabe restando
+   la posición del fotograma anterior, y `feGaussianBlur` acepta desviaciones distintas en X y
+   en Y — o sea, un desenfoque **con dirección**. Cuesta un filtro por capa y solo cuando la
+   velocidad pasa de medio píxel.
+
+4. **El ROLL se reparte por capa** como todo lo demás. Si el fondo girase lo mismo que el
+   primer plano, la escena sería una sola foto inclinándose.
+
+#### El único límite que no es opinión
+
+Por encima de **vigor 9** el parallax 2D **se destapa**: las capas se separan tanto que se ve
+el hueco detrás de la de delante, y el roll empieza a marear en vertical. Eso no se arregla
+con gusto, se arregla sobredimensionando las capas — y llega un punto en que lo que hace falta
+es 3D de verdad, no capas.

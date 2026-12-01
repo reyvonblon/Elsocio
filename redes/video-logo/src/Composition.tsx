@@ -165,11 +165,11 @@ export const MyComposition = () => {
       <Composition
         id="PruebaCine"
         component={PruebaCine}
-        durationInFrames={300}
+        durationInFrames={270}
         fps={60}
         width={1080}
         height={1920}
-        defaultProps={{ pieza: "casa" }}
+        defaultProps={{ pieza: "casa", vigor: 7, comparar: true }}
       />
       {/* Hoja de contacto del motor nuevo: todas las escenas en una imagen, 25 s en vez de 15 min. */}
       <Composition

@@ -1,23 +1,68 @@
 import React from "react";
-import { AbsoluteFill } from "remotion";
-import { CasaCine, TazaCine } from "./socio/cine";
+import { AbsoluteFill, Sequence } from "remotion";
+import { CasaCine, LocalCine, TazaCine } from "./socio/cine";
 
 /**
- * PRUEBA DE MOVIMIENTO del modo cine. No es un reel: es el banco de pruebas para mirar el
- * dolly, la deriva del estabilizador y el parallax sin pagar los 25-35 min de un render
- * completo.
+ * BANCO DE PRUEBAS DEL MODO CINE. No es un reel: sirve para mirar el movimiento sin pagar
+ * los 25-35 min de un render completo.
  *
- * Va a 60 fps a propósito, que es lo que Raymond pidió. Lo que hay que mirar al verlo:
+ * El modo `comparar` pone tres velocidades seguidas, cada una en su propia `Sequence` para
+ * que el reloj de la cámara arranque de cero en las tres — si compartieran el tiempo, al
+ * cambiar de vigor el encuadre daría un salto y no se podrían comparar.
  *
- *   - Si el movimiento se nota COMO movimiento, está mal. Tiene que notarse que la imagen
- *     no está quieta, no hacia dónde va.
- *   - Si la rama de delante y la casa se mueven a la misma velocidad, el parallax no está
- *     haciendo nada y la escena es una postal deslizándose.
- *   - Si a los pocos segundos se "oye" el bucle, hay que separar más los dos periodos de la
- *     deriva.
+ * Qué mirar:
+ *   - Si la capa de delante y el tema se mueven igual, el parallax no está haciendo nada.
+ *   - Si se ve el hueco detrás de la capa de delante, el vigor se pasó: el parallax 2D se
+ *     destapa por arriba de 9.
+ *   - Si el movimiento se ve a saltos, falta motion blur (o sobra velocidad para los fps).
  */
-export const PruebaCine: React.FC<{ pieza?: string }> = ({ pieza = "casa" }) => (
-  <AbsoluteFill style={{ backgroundColor: "#05070A", justifyContent: "center", alignItems: "center" }}>
-    {pieza === "taza" ? <TazaCine ancho={1080} /> : <CasaCine ancho={1080} />}
-  </AbsoluteFill>
+
+const PIEZAS: Record<string, (vigor: number) => React.ReactNode> = {
+  casa: (v) => <CasaCine ancho={1080} vigor={v} />,
+  taza: (v) => <TazaCine ancho={1080} vigor={v} />,
+  local: (v) => <LocalCine lleno ancho={1080} vigor={v} />,
+};
+
+const Rotulo: React.FC<{ texto: string }> = ({ texto }) => (
+  <div
+    style={{
+      position: "absolute",
+      top: 96,
+      left: 0,
+      right: 0,
+      textAlign: "center",
+      color: "#E8EEF5",
+      fontFamily: "ui-monospace, Menlo, monospace",
+      fontSize: 46,
+      letterSpacing: "0.18em",
+      textShadow: "0 4px 24px rgba(0,0,0,0.9)",
+    }}
+  >
+    {texto}
+  </div>
 );
+
+export const PruebaCine: React.FC<{ pieza?: string; vigor?: number; comparar?: boolean }> = ({
+  pieza = "casa",
+  vigor = 7,
+  comparar = false,
+}) => {
+  const dibujo = PIEZAS[pieza] ?? PIEZAS.casa;
+  const fondo = { backgroundColor: "#05070A", justifyContent: "center", alignItems: "center" } as const;
+  if (!comparar) {
+    return <AbsoluteFill style={fondo}>{dibujo(vigor)}</AbsoluteFill>;
+  }
+  // 90 frames = 1,5 s a 60 fps por cada velocidad
+  return (
+    <AbsoluteFill style={{ backgroundColor: "#05070A" }}>
+      {[4, 7, 10].map((v, i) => (
+        <Sequence key={v} from={i * 90} durationInFrames={90}>
+          <AbsoluteFill style={fondo}>
+            {dibujo(v)}
+            <Rotulo texto={`VIGOR ${v}`} />
+          </AbsoluteFill>
+        </Sequence>
+      ))}
+    </AbsoluteFill>
+  );
+};
