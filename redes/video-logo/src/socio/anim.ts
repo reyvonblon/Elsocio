@@ -40,9 +40,11 @@ import type { Anim } from "./tipos";
  * depende del frame global: así un bloque dura lo que dura su voz.
  */
 
+// Curvas de velocidad editoriales: arranque rápido y frenado sedoso, sin rebotes de caricatura.
 const SUAVE = Easing.bezier(0.16, 1, 0.3, 1);
-const IMPACTO = Easing.bezier(0.2, 1.5, 0.4, 1);
-const SECO = Easing.bezier(0.3, 1.8, 0.5, 1);
+const IMPACTO = Easing.bezier(0.19, 1, 0.22, 1);
+const SECO = Easing.bezier(0.22, 1.04, 0.36, 1);
+const SALIDA_ACEL = Easing.bezier(0.7, 0, 0.84, 0);
 
 /** Cómo LLEGA una cosa, según de qué está hecha. Lo elige la piel del formato. */
 export type Movimiento = "asienta" | "revela" | "traza" | "estampa" | "desliza";
@@ -60,9 +62,9 @@ export type EstadoAnim = {
  *
  * Era una fracción (0,28) y eso hacía que la entrada de un bloque de 4,5 s durase 1,26 s —una
  * eternidad— y la de uno de 2,2 s apenas 0,6. La guía §1 mide la entrada de la referencia en
- * 9-18 frames; 0,45 s (13 frames) cae justo en medio y es igual en todos los bloques.
+ * 9-18 frames; 0,42 s (~13 frames) da arranque vivo y frenado sedoso en todos los bloques.
  */
-const ENTRADA_SEG = 0.45;
+const ENTRADA_SEG = 0.42;
 
 const lim = (v: number) => Math.min(1, Math.max(0, v));
 
@@ -76,53 +78,58 @@ const azar = (semilla: number): number => {
 
 // ------------------------------------------------------------------ capa 1: el material
 
-type Pose = { op: number; tx: number; ty: number; sc: number; rot: number; clip: number };
+type Pose = { op: number; tx: number; ty: number; sc: number; rot: number; clip: number; blur: number };
 
 const ENTRADAS: Record<Movimiento, (e: number) => Pose> = {
-  // una hoja soltada sobre la mesa: cae poco, llega girada y se endereza casi del todo
+  // una hoja soltada sobre la mesa: cae suave con enfoque rápido y se endereza sin rebotar
   asienta: (e) => ({
-    op: interpolate(e, [0, 0.35], [0, 1], { extrapolateRight: "clamp" }),
-    tx: interpolate(e, [0, 1], [-26, 0], { easing: SUAVE, extrapolateRight: "clamp" }),
-    ty: interpolate(e, [0, 1], [-54, 0], { easing: SUAVE, extrapolateRight: "clamp" }),
+    op: interpolate(e, [0, 0.32], [0, 1], { extrapolateRight: "clamp" }),
+    tx: interpolate(e, [0, 1], [-28, 0], { easing: SUAVE, extrapolateRight: "clamp" }),
+    ty: interpolate(e, [0, 1], [-58, 0], { easing: SUAVE, extrapolateRight: "clamp" }),
     sc: interpolate(e, [0, 1], [1.03, 1], { easing: SUAVE, extrapolateRight: "clamp" }),
-    rot: interpolate(e, [0, 1], [-2.6, 0], { easing: SUAVE, extrapolateRight: "clamp" }),
+    rot: interpolate(e, [0, 1], [-2.2, 0], { easing: SUAVE, extrapolateRight: "clamp" }),
     clip: 0,
+    blur: interpolate(e, [0, 0.55], [4.5, 0], { easing: SUAVE, extrapolateRight: "clamp" }),
   }),
-  // una copia que aparece en la cubeta: sin desplazamiento, solo densidad y un cierre mínimo
+  // una copia que aparece enfocándose: sin desplazamiento brusco, solo densidad y nitidez
   revela: (e) => ({
-    op: interpolate(e, [0, 1], [0, 1], { easing: Easing.linear, extrapolateRight: "clamp" }),
+    op: interpolate(e, [0, 0.78], [0, 1], { easing: SUAVE, extrapolateRight: "clamp" }),
     tx: 0,
     ty: 0,
-    sc: interpolate(e, [0, 1], [1.045, 1], { easing: SUAVE, extrapolateRight: "clamp" }),
+    sc: interpolate(e, [0, 1], [1.04, 1], { easing: SUAVE, extrapolateRight: "clamp" }),
     rot: 0,
     clip: 0,
+    blur: interpolate(e, [0, 0.65], [6, 0], { easing: SUAVE, extrapolateRight: "clamp" }),
   }),
-  // un plotter dibujando: la pieza se descubre de izquierda a derecha, sin moverse del sitio
+  // un plotter dibujando: se descubre de izquierda a derecha, nítido como trazo técnico
   traza: (e) => ({
     op: 1,
     tx: 0,
     ty: 0,
     sc: 1,
     rot: 0,
-    clip: interpolate(e, [0, 1], [1, 0], { easing: Easing.bezier(0.4, 0, 0.2, 1), extrapolateRight: "clamp" }),
+    clip: interpolate(e, [0, 1], [1, 0], { easing: SUAVE, extrapolateRight: "clamp" }),
+    blur: 0,
   }),
-  // la prensa: llega de golpe, rebota una vez y se queda
+  // la prensa: llega firme y frena en seco con micro-asentamiento, sin rebote de caricatura
   estampa: (e) => ({
-    op: interpolate(e, [0, 0.12], [0, 1], { extrapolateRight: "clamp" }),
+    op: interpolate(e, [0, 0.14], [0, 1], { extrapolateRight: "clamp" }),
     tx: 0,
     ty: 0,
-    sc: interpolate(e, [0, 1], [1.16, 1], { easing: SECO, extrapolateRight: "clamp" }),
-    rot: interpolate(e, [0, 1], [1.4, 0], { easing: SECO, extrapolateRight: "clamp" }),
+    sc: interpolate(e, [0, 1], [1.12, 1], { easing: SECO, extrapolateRight: "clamp" }),
+    rot: interpolate(e, [0, 1], [1.0, 0], { easing: SECO, extrapolateRight: "clamp" }),
     clip: 0,
+    blur: interpolate(e, [0, 0.45], [5, 0], { easing: IMPACTO, extrapolateRight: "clamp" }),
   }),
-  // una pantalla empujando contenido hacia arriba
+  // una pantalla empujando contenido con curva rápida y blur de movimiento al deslizar
   desliza: (e) => ({
-    op: interpolate(e, [0, 0.5], [0, 1], { extrapolateRight: "clamp" }),
+    op: interpolate(e, [0, 0.36], [0, 1], { extrapolateRight: "clamp" }),
     tx: 0,
-    ty: interpolate(e, [0, 1], [86, 0], { easing: SUAVE, extrapolateRight: "clamp" }),
+    ty: interpolate(e, [0, 1], [96, 0], { easing: IMPACTO, extrapolateRight: "clamp" }),
     sc: 1,
     rot: 0,
     clip: 0,
+    blur: interpolate(e, [0, 0.55], [6.5, 0], { easing: IMPACTO, extrapolateRight: "clamp" }),
   }),
 };
 
@@ -139,12 +146,13 @@ const comportar = (anim: Anim, q: number): Comportamiento => {
       // composición (`LUGAR.escala`) y entre los dos sacaban la plancha del lienzo.
       return { ...QUIETO, sc: interpolate(q, [0, 1], [1, 1.08], { extrapolateRight: "clamp" }) };
     case "late":
-      return { ...QUIETO, sc: 1 + Math.sin(q * Math.PI * 6) * 0.022 };
+      // una respiración calma por bloque, no un temblor nervioso de tres ciclos
+      return { ...QUIETO, sc: 1 + Math.sin(q * Math.PI * 2) * 0.016 };
     case "golpe":
-      // el impacto es corto a propósito: 0,22 del bloque y ya está en su sitio
-      return { ...QUIETO, sc: interpolate(q, [0, 0.22], [1.2, 1], { easing: IMPACTO, extrapolateRight: "clamp" }) };
+      // impacto corto con frenado exponencial limpio (sin rebote elástico)
+      return { ...QUIETO, sc: interpolate(q, [0, 0.22], [1.14, 1], { easing: IMPACTO, extrapolateRight: "clamp" }) };
     case "cae":
-      return { ...QUIETO, ty: interpolate(q, [0, 0.3], [-120, 0], { easing: IMPACTO, extrapolateRight: "clamp" }) };
+      return { ...QUIETO, ty: interpolate(q, [0, 0.28], [-110, 0], { easing: IMPACTO, extrapolateRight: "clamp" }) };
     case "tacha":
       // la línea se dibuja a la mitad: la voz tiene tiempo de decir qué se desmiente
       return { ...QUIETO, trazo: interpolate(q, [0.42, 0.72], [0, 1], { easing: SUAVE, extrapolateLeft: "clamp", extrapolateRight: "clamp" }) };
@@ -220,25 +228,42 @@ export const animar = (
   const rot = ent.rot + com.rot;
   const clip = Math.max(ent.clip, com.clip);
 
+  // El blur solo vive en los ~6-8 frames rápidos de entrada; en cuanto cae por debajo de
+  // 0,25 px se omite la propiedad `filter` entera para que los frames quietos cuesten cero.
   const estilo: React.CSSProperties = {
     opacity: ent.op,
     translate: `${tx.toFixed(2)}px ${ty.toFixed(2)}px`,
     scale: sc.toFixed(4),
     ...(rot !== 0 ? { rotate: `${rot.toFixed(2)}deg` } : {}),
     ...(clip > 0.0005 ? { clipPath: `inset(0 ${(clip * 100).toFixed(2)}% 0 0)` } : {}),
+    ...(ent.blur >= 0.25 ? { filter: `blur(${ent.blur.toFixed(2)}px)` } : {}),
   };
   return { estilo, revelado: com.revelado, trazo: com.trazo };
 };
 
 /**
- * El corte entre bloques. En ritmo rápido el cambio es seco (como los reels cortados a mano);
- * en pausado hay un respiro de salida. Sin esto, "rápido" y "pausado" se veían igual porque
- * la única diferencia era cuántos segundos duraba cada lámina.
+ * Transición de salida entre bloques (whip-out acelerado en segundos fijos, no en % del bloque).
+ *
+ * Se aplica en un contenedor externo al de `animar` para no pisar la deriva. En los últimos
+ * ~5-7 frames acelera hacia la izquierda con blur de movimiento ligero; el resto del bloque
+ * devuelve `{}` (cero costo en SwiftShader y hojas de contacto intactas a `instante=0.78`).
  */
-export const salida = (ritmo: string, t: number): React.CSSProperties => {
-  if (ritmo === "rapido") return {};
+export const salida = (ritmo: string, t: number, duracionSeg = 2.5): React.CSSProperties => {
+  const segSalida = ritmo === "rapido" ? 0.16 : ritmo === "pausado" ? 0.24 : 0.2;
+  const fraccion = Math.min(0.22, segSalida / Math.max(0.8, duracionSeg));
+  const inicio = 1 - fraccion;
+  if (t <= inicio) return {};
+  const p = lim((t - inicio) / fraccion);
+  const dx = interpolate(p, [0, 1], [0, ritmo === "rapido" ? -92 : -68], {
+    easing: SALIDA_ACEL,
+    extrapolateRight: "clamp",
+  });
+  const op = interpolate(p, [0, 1], [1, 0], { easing: SALIDA_ACEL, extrapolateRight: "clamp" });
+  const blur = interpolate(p, [0, 1], [0, 6.5], { easing: SALIDA_ACEL, extrapolateRight: "clamp" });
   return {
-    opacity: interpolate(t, [0.9, 1], [1, 0.82], { extrapolateLeft: "clamp", extrapolateRight: "clamp" }),
+    opacity: op,
+    translate: `${dx.toFixed(2)}px 0px`,
+    ...(blur >= 0.25 ? { filter: `blur(${blur.toFixed(2)}px)` } : {}),
   };
 };
 

@@ -1,5 +1,5 @@
 import React from "react";
-import { AbsoluteFill, interpolate, useCurrentFrame } from "remotion";
+import { AbsoluteFill, Easing, interpolate, useCurrentFrame } from "remotion";
 import { PALETA, Pildora, SEGURO } from "./objetos/piezas";
 import { ACENTO_NICHO, ACENTO_POR_DEFECTO } from "./objetos/elector";
 import { animar, ESCALA_MAX_ANIM, salida } from "./socio/anim";
@@ -285,8 +285,18 @@ export const CuadroSocio: React.FC<PropsSocio & { frame: number }> = (crudo) => 
       {hayEtiqueta && "etiqueta" in bloque.ve && bloque.ve.etiqueta && (
         <div
           style={{
-            opacity: interpolate(t, [0.46, 0.58], [0, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp" }),
-            scale: String(interpolate(t, [0.46, 0.62], [0.86, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp" })),
+            opacity: interpolate(t, [0.46, 0.58], [0, 1], {
+              easing: Easing.bezier(0.16, 1, 0.3, 1),
+              extrapolateLeft: "clamp",
+              extrapolateRight: "clamp",
+            }),
+            scale: String(
+              interpolate(t, [0.46, 0.62], [0.9, 1], {
+                easing: Easing.bezier(0.16, 1, 0.3, 1),
+                extrapolateLeft: "clamp",
+                extrapolateRight: "clamp",
+              }),
+            ),
           }}
         >
           <Pildora texto={bloque.ve.etiqueta} color={acentoVista} fuente={piel.fuenteUI} />
@@ -294,6 +304,8 @@ export const CuadroSocio: React.FC<PropsSocio & { frame: number }> = (crudo) => 
       )}
     </>
   );
+
+  const estiloSalida = salida(plan.ritmo, t, durBloque);
 
   return (
     <AbsoluteFill style={{ backgroundColor: PALETA.fondo, fontFamily: piel.fuente, overflow: "hidden" }}>
@@ -313,33 +325,32 @@ export const CuadroSocio: React.FC<PropsSocio & { frame: number }> = (crudo) => 
           />
 
           {/*
-            LO QUE SE VE, en el sitio que le toca según la composición. Van DOS divs a
-            propósito: el de fuera coloca (y puede llevar `translate` de centrado) y el de
-            dentro anima. Juntos en uno solo, el `translate` del verbo `entra` pisaba al del
-            centrado y la vista se iba al borde del cuadro.
+            LO QUE SE VE, en el sitio que le toca según la composición. El contenedor de salida
+            va aparte del de `estilo` para que el whip-out no pise `translate`/`filter` de la deriva.
           */}
           <div style={{ position: "absolute", ...sitio }}>
-            <div
-              style={{
-                display: "flex", flexDirection: "column", alignItems: "center", gap: 40,
-                ...estilo,
-                ...salida(plan.ritmo, t),
-              }}
-            >
-              {enPlancha ? (
-                <Plancha piel={piel} acento={acento} filtrar={filtrar} ancho={anchoPlancha} minAlto={subEnSoporte ? 820 : 620}>
-                  <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 30 }}>{laVista}</div>
-                  {/*
-                    Fuera del div filtrado: el filtro de material invierte la luminancia para
-                    convertir los vectores en tinta, y el subtítulo ya está escrito en tinta.
-                  */}
-                  {subEnSoporte && (
-                    <div style={{ position: "relative", marginTop: 44, width: "100%" }}>{elSubtitulo}</div>
-                  )}
-                </Plancha>
-              ) : (
-                laVista
-              )}
+            <div style={estiloSalida}>
+              <div
+                style={{
+                  display: "flex", flexDirection: "column", alignItems: "center", gap: 40,
+                  ...estilo,
+                }}
+              >
+                {enPlancha ? (
+                  <Plancha piel={piel} acento={acento} filtrar={filtrar} ancho={anchoPlancha} minAlto={subEnSoporte ? 820 : 620}>
+                    <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 30 }}>{laVista}</div>
+                    {/*
+                      Fuera del div filtrado: el filtro de material invierte la luminancia para
+                      convertir los vectores en tinta, y el subtítulo ya está escrito en tinta.
+                    */}
+                    {subEnSoporte && (
+                      <div style={{ position: "relative", marginTop: 44, width: "100%" }}>{elSubtitulo}</div>
+                    )}
+                  </Plancha>
+                ) : (
+                  laVista
+                )}
+              </div>
             </div>
           </div>
 
@@ -357,7 +368,11 @@ export const CuadroSocio: React.FC<PropsSocio & { frame: number }> = (crudo) => 
             />
           )}
 
-          {!subEnSoporte && <div style={{ position: "absolute", ...lugar.sub }}>{elSubtitulo}</div>}
+          {!subEnSoporte && (
+            <div style={{ position: "absolute", ...lugar.sub }}>
+              <div style={estiloSalida}>{elSubtitulo}</div>
+            </div>
+          )}
 
           {/*
             El pie de página de la composición apilada: una página maquetada no acaba en nada,

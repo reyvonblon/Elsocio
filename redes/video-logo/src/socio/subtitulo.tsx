@@ -1,5 +1,5 @@
 import React from "react";
-import { interpolate } from "remotion";
+import { Easing, interpolate } from "remotion";
 import { PALETA } from "../objetos/piezas";
 import { aMano } from "./trazo";
 import type { Piel } from "./piel";
@@ -131,6 +131,8 @@ const momentoDeLaMarca = (palabras: Palabra[]): number => {
  * La ráfaga dura 0,45 s en TODOS los bloques (no un porcentaje), o en un bloque de 4,5 s la
  * frase tardaría más de un segundo en acabar de aparecer.
  */
+const ENFOQUE_PALABRA = Easing.bezier(0.16, 1, 0.3, 1);
+
 const Linea: React.FC<{
   palabras: Palabra[];
   avance: number;
@@ -144,17 +146,22 @@ const Linea: React.FC<{
     <div style={estilo}>
       {palabras.map((p, i) => {
         const ini = (i / palabras.length) * rafaga;
-        const fin = ini + rafaga / Math.max(2, palabras.length) + 0.012;
-        const a = interpolate(avance, [ini, fin], [0, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp" });
+        const fin = ini + rafaga / Math.max(2, palabras.length) + 0.025;
+        const a = interpolate(avance, [ini, fin], [0, 1], {
+          easing: ENFOQUE_PALABRA,
+          extrapolateLeft: "clamp",
+          extrapolateRight: "clamp",
+        });
+        const blur = (1 - a) * 4.5;
         return (
           <span
             key={i}
             style={{
               display: "inline-block",
               opacity: a,
-              // 6 px y nada más: a esta velocidad un desplazamiento grande se lee como un
-              // salto, no como una entrada
-              translate: `0px ${((1 - a) * 6).toFixed(2)}px`,
+              // Enfoque suave de 8 px al aparecer; sin filter cuando ya asentó (cero costo).
+              translate: `0px ${((1 - a) * 8).toFixed(2)}px`,
+              ...(blur >= 0.25 ? { filter: `blur(${blur.toFixed(2)}px)` } : {}),
               whiteSpace: "pre",
             }}
           >
