@@ -465,6 +465,41 @@ class TestCancelacionAlDarDeBaja(BaseConBDTemporal):
                 self.assertFalse(sales_agent.pide_la_baja(texto))
 
 
+class TestNoSeEscribeLoQueNoSePuedeEnviar(BaseConBDTemporal):
+    """Escribir un correo cuesta; enviarlo no. El 2026-11-30 se bajó el envío a 7/día para
+    gastar la mitad en ventas, pero el agente siguió escribiendo 15: el ahorro nunca ocurrió
+    y la cola crecía 8 correos por día para siempre."""
+
+    def _cortado_por(self, limite: int) -> str:
+        # Tiene que haber leads esperando: si no hay a quién escribirle, el ciclo no llega
+        # al tope y la prueba pasaría sin probar nada.
+        for i in range(3):
+            self.crear_lead(email=f"lead{i}@ejemplo.com")
+        cfg = {"MAX_DAILY_EMAILS": str(limite), "SALES_AGENT_MAX_EMAILS": "15",
+               "ANTHROPIC_API_KEY": "k"}
+        with mock.patch.object(autopilot_dispatcher, "load_env_file", return_value=cfg), \
+             mock.patch.object(autopilot_dispatcher, "_is_within_sending_window", return_value=True), \
+             mock.patch.object(sales_agent, "llamar_api",
+                               side_effect=AssertionError("pagó un correo que no se puede enviar")):
+            return str(autopilot_dispatcher.run_sales_agent_cycle().get("cortado_por") or "")
+
+    def test_con_la_cola_llena_no_se_redacta_ni_uno_mas(self) -> None:
+        for i in range(7):
+            database.enqueue_email(recipient=f"p{i}@ejemplo.com", subject="x", body="y")
+        self.assertEqual(self._cortado_por(limite=7), "cola_llena")
+
+    def test_la_cola_de_ayer_tambien_ocupa_turno_de_envio(self) -> None:
+        """Contar solo los pendientes DE HOY dejaba que mañana se escribieran 7 más encima
+        de los 8 de ayer: así es como la cola se hace infinita."""
+        ayer = (datetime.now() - timedelta(days=2)).strftime("%Y-%m-%d %H:%M:%S")
+        for i in range(8):
+            database.enqueue_email(recipient=f"v{i}@ejemplo.com", subject="x", body="y",
+                                   scheduled_for=ayer)
+        self.assertEqual(database.count_today_pending_email_jobs(), 0)
+        self.assertEqual(database.count_pending_email_jobs(), 8)
+        self.assertEqual(self._cortado_por(limite=7), "cola_llena")
+
+
 class TestTopeExcepcional(BaseConBDTemporal):
     """Tiene que correr contra BD temporal: escribe en `settings`."""
 

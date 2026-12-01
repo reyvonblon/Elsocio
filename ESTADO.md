@@ -9,16 +9,20 @@
 
 ## En prueba / Pendiente
 - **Presupuesto pactado en 0,75 USD/día y REPARTIDO por lo medido** (`.env`): contenido **0,35**
-  (cuesta 0,29: 6 piezas en UNA corrida, de los cuales 0,127 son solo escribir el caché del system
-  prompt) y a ventas le quedan **0,40** blindados para gastar 0,21 (`CONTENT_SALES_RESERVE_USD=0.25`).
-  Subir el total sin tocar el reparto le daba todo el aumento a ventas —el lado que no lo necesita—
-  y contenido se cortaba igual. **Se reajusta cuando se arregle la segmentación del correo**: ahí
-  ventas pedirá más y este reparto deja de valer. Antes costaba 0,74/día contra un tope de 0,50, por
-  eso el motor se apagaba a media mañana sin avisar. Lo que lo bajó: **el turno de cierre en frío**
-  (0,0264 → **0,0137 por lead, −48 %**, una llamada en vez de cinco; verificado con los 8 correos de
-  las 11:59, 0,1099 los ocho). **Pendiente, la última grasa gorda:** el system prompt son 100.889
-  chars / ~28.000 tokens / 134 secciones y su caché cuesta 0,127 cada día; a ~12k el día bajaría a
-  ~0,43. Es la guía de estilo de Raymond, no se toca sin que lo diga.
+  (cuesta 0,29) y a ventas le quedan **0,40** (`CONTENT_SALES_RESERVE_USD=0.25`). Subir el total sin
+  tocar el reparto le daba todo el aumento a ventas —el lado que no lo necesita— y contenido se
+  cortaba igual. **Se reajusta cuando se arregle la segmentación del correo.** Consumo real esperado
+  ahora: **~0,39/día** (ventas 7 correos ≈ 0,10 + contenido ≈ 0,29), así que 0,75 es techo con aire.
+- **Lo que de verdad estaba derrochando: se escribían 15 correos y solo se podían enviar 7.** El
+  30-nov se bajó `MAX_DAILY_EMAILS` a 7 para gastar la mitad en ventas, pero `SALES_AGENT_MAX_EMAILS`
+  se quedó en 15: el agente siguió redactando (y pagando) 15 — **el ahorro nunca ocurrió** y la cola
+  crecía 8 correos/día para siempre. **Escribir cuesta, enviar no**: ahora el ciclo corta con
+  `cola_llena` cuando lo enviado hoy más TODA la cola pendiente (la de ayer también ocupa turno)
+  cubre el límite de envío. **0,11 USD/día** que se tiraban. Dos grasas más ya cortadas: el **turno
+  de cierre en frío** (0,0264 → **0,0137 por lead, −48 %**) y los desbordes de reel.
+- **Pendiente, la última grasa:** el system prompt son 100.889 chars / ~28.000 tokens / 134 secciones
+  y escribir su caché cuesta **0,127 cada día**; a ~12k el día bajaría a ~0,32. Es la guía de estilo
+  de Raymond, no se toca sin que lo diga.
 - **Excepción de tope con caducidad** (`settings.max_usd_excepcion` = `{"usd":…, "hasta":"YYYY-MM-DD"}`,
   la lee `sales_agent.leer_configuracion`): sube el tope SOLO ese día y se apaga sola. Subirlo en
   `.env` para terminar un día se queda subido para siempre y nadie se acuerda de bajarlo.

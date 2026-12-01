@@ -552,6 +552,14 @@ def count_sent_emails_today() -> int:
         return int(row["n"])
 
 
+def count_pending_email_jobs() -> int:
+    """Toda la cola sin enviar, no solo la de hoy: un correo de ayer que sigue esperando
+    también se come un turno de envío de mañana."""
+    with _conn() as conn:
+        row = conn.execute("SELECT COUNT(*) AS n FROM outbox WHERE status='pending'").fetchone()
+        return int(row["n"])
+
+
 def count_today_pending_email_jobs() -> int:
     today = datetime.now().strftime("%Y-%m-%d")
     with _conn() as conn:

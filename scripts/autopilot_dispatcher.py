@@ -1177,9 +1177,18 @@ def run_sales_agent_cycle(*, dry_run: bool = False, max_leads: int = 5) -> dict[
         "followups_fallidos": 0, "leads_en_frio": 0, "cortado_por": "", "errores": [],
     }
 
+    # Escribir un correo CUESTA; enviarlo no. El 2026-11-30 se bajó el envío a 7/día para
+    # gastar la mitad en ventas, pero `SALES_AGENT_MAX_EMAILS` se quedó en 15: el agente
+    # siguió escribiendo (y pagando) 15 y solo salían 7, así que el ahorro nunca ocurrió y
+    # la cola crecía 8 correos por día para siempre. El tope real de escritura es lo que
+    # SMTP puede sacar hoy MENOS lo que ya está esperando en la cola: redactar por encima de
+    # eso es comprar un correo que no se va a enviar.
     def _tope_lleno() -> str:
         if database.agent_emails_queued_today() >= conf["max_emails"]:
             return "tope_correos"
+        if (database.count_sent_emails_today()
+                + database.count_pending_email_jobs()) >= get_daily_limit(cfg):
+            return "cola_llena"
         if database.agent_cost_today_usd() >= conf["max_usd"]:
             return "tope_usd"
         return ""
