@@ -393,6 +393,52 @@ class ElPorteroDeLaPuerta(unittest.TestCase):
         self.assertEqual(ig_publisher._por_que_se_parece(pieza, self._publicado()), "")
 
 
+class ElDesvioNoEsUnFreno(unittest.TestCase):
+    """La regla de Raymond que manda sobre el portero.
+
+    *"Que sí publique, pero los que ya están en cola y que pasen el portero, o que genere
+    otro, y que el copiado quede pendiente de revisión... porque en una cuenta con gran flujo
+    un día sin publicar es más peligroso que 20 días sin publicar en una cuenta chica."*
+
+    O sea: el portero aparta, no cierra. Quedarse sin publicar es el último recurso.
+    """
+
+    def test_existe_el_estado_revision_y_no_es_descartado(self):
+        import database
+        self.assertIn("revision", database.CONTENT_ESTADOS)
+        self.assertIn("descartado", database.CONTENT_ESTADOS)
+        self.assertNotEqual("revision", "descartado")
+
+    def test_el_panel_la_muestra_y_deja_decidir(self):
+        """Si el panel no la pinta, 'decide Raymond' es mentira: no la vería nunca."""
+        import panel_mensajes
+        self.assertIn("revision", panel_mensajes.CONTENIDO_COLOR)
+        fuente = Path(panel_mensajes.__file__).read_text(encoding="utf-8")
+        self.assertIn('est_crudo in ("generado", "revision")', fuente,
+                      "sin botón de publicar, una pieza en revisión no se puede rescatar")
+        self.assertIn("Publicar igual", fuente)
+        self.assertIn("[frenado]", fuente, "hay que enseñar POR QUÉ se paró")
+
+    def test_el_ciclo_intenta_un_repuesto_antes_de_rendirse(self):
+        import ig_publisher
+        self.assertTrue(hasattr(ig_publisher, "_intentar_pieza_de_emergencia"))
+        fuente = Path(ig_publisher.__file__).read_text(encoding="utf-8")
+        # El orden importa: primero se aparta la repetida, después se busca repuesto, y solo
+        # al final se devuelve "sin publicar".
+        i_desvio = fuente.index('estado="revision"')
+        i_repuesto = fuente.index("_intentar_pieza_de_emergencia(cfg)")
+        i_rendirse = fuente.index("reels_frenados_y_sin_repuesto")
+        self.assertLess(i_desvio, i_repuesto)
+        self.assertLess(i_repuesto, i_rendirse)
+
+    def test_el_repuesto_nunca_tumba_el_ciclo(self):
+        """Si el cerebro falla o no hay saldo, se devuelve el motivo y la vida sigue."""
+        import ig_publisher
+        res = ig_publisher._intentar_pieza_de_emergencia({"ANTHROPIC_API_KEY": ""})
+        self.assertIn("creada", res)
+        self.assertFalse(res["creada"])
+
+
 class LoQueLuiVeDeLoEscritoAMano(unittest.TestCase):
     """Un guion escrito a mano no puede ser invisible para el cerebro.
 

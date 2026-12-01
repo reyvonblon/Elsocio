@@ -829,7 +829,12 @@ def summarize_silent_sent_batches(*, dias: int = 7) -> list[dict]:
 # ------------------------------------------------------- cola de contenido (redes)
 
 # Un estado por etapa real de la pieza. `descartado` y `publicado` son finales.
-CONTENT_ESTADOS = ("borrador", "aprobado", "generado", "publicado", "descartado")
+# `revision` (2026-11-30): la pieza está renderizada y lista, pero el portero de la puerta
+# (`ig_publisher._por_que_se_parece`) la paró por parecerse demasiado a un reel ya publicado.
+# NO es `descartado` —nadie la ha tirado— y no puede seguir en `generado` o el ciclo la
+# reintentaría cada quince minutos y llenaría el celular de avisos. Se queda aparcada hasta
+# que Raymond decida: publicarla igual (vuelve a `generado`) o tirarla.
+CONTENT_ESTADOS = ("borrador", "aprobado", "generado", "revision", "publicado", "descartado")
 CONTENT_TIPOS = ("post", "video", "historia", "carrusel")
 
 

@@ -1020,12 +1020,28 @@ def _por_que_se_parece(pieza: dict, publicados: list[dict]) -> str:
     return ""
 
 
+def _intentar_pieza_de_emergencia(cfg: dict[str, str]) -> dict:
+    """Escribe y renderiza una pieza nueva cuando el portero dejó la cola vacía.
+
+    Es el "o que genere otro" de la regla. Respeta todas las guardas del cerebro —incluido el
+    presupuesto—, así que si no hay saldo simplemente devuelve el motivo y el ciclo se queda
+    sin publicar ese turno, que es el último recurso y no el primero.
+    """
+    try:
+        import content_brain  # noqa: PLC0415 — import perezoso: solo en el caso raro
+        cerebro = content_brain.CerebroContenido(cfg)
+        res = cerebro.crear_pieza_del_dia(tipo_forzado="video", renderizar=True)
+        return {"creada": bool(res.get("creada")), "motivo": str(res.get("motivo") or "")}
+    except Exception as exc:  # noqa: BLE001 — nunca puede tumbar el ciclo de publicación
+        return {"creada": False, "motivo": str(exc)[:160]}
+
+
 def _avisar_reel_frenado(pieza: dict, motivo: str) -> None:
     """Suena el celular: es el caso en el que Raymond NO está mirando el perfil."""
     try:
         autopilot_dispatcher.notify_mac_desktop(
             "Lui frenó un reel por repetido",
-            f"#{pieza.get('id')}: {motivo[:170]}. Sigue en la cola, no se borró.",
+            f"#{pieza.get('id')}: {motivo[:150]}. Queda en REVISION: decides tú si va o se borra.",
         )
     except Exception:  # noqa: BLE001 — un aviso que falla no puede tumbar la publicación
         pass
@@ -1120,22 +1136,46 @@ def ciclo_publicacion_autonoma(*, cfg: dict[str, str] | None = None, dry_run: bo
     if not listas:
         return {"ejecutado": False, "dry_run": dry_run, "razon": "sin_piezas_generadas", "estado": est}
 
-    # El portero de la puerta: un reel demasiado parecido al anterior no sale, se queda en la
-    # cola y suena el celular. Las demás defensas corren al ESCRIBIR la pieza; esta es la
-    # única que mira cuando ya da igual cómo llegó hasta aquí.
+    # EL PORTERO DE LA PUERTA, y la regla de Raymond que manda sobre él:
+    #
+    #   "que sí publique, pero los que ya están en cola y que pasen el portero, o que genere
+    #    otro, y que el copiado quede pendiente de revisión... porque en una cuenta con gran
+    #    flujo un día sin publicar es más peligroso que 20 días sin publicar en una chica."
+    #
+    # Así que esto NO es un freno de publicación: es un desvío. El reel parecido se aparta a
+    # `revision` —ni se publica ni se borra, decide Raymond— y el ciclo sigue con la siguiente
+    # pieza de la cola que sí pase. Quedarse sin publicar es el último recurso, no el primero.
     publicados = _reels_publicados()
     frenados: list[dict] = []
     for pieza in list(listas):
         motivo = _por_que_se_parece(pieza, publicados)
-        if motivo:
-            frenados.append({"id": pieza.get("id"), "motivo": motivo})
-            listas = [x for x in listas if x is not pieza]
-    if frenados and not dry_run:
-        for f in frenados:
-            _avisar_reel_frenado(f, f["motivo"])
+        if not motivo:
+            continue
+        frenados.append({"id": pieza.get("id"), "motivo": motivo})
+        listas = [x for x in listas if x is not pieza]
+        if not dry_run:
+            # A `revision`: fuera del ciclo (o se reintentaría cada quince minutos y llenaría
+            # el celular de avisos) pero sin tirarla, que la pieza está buena y pagada.
+            try:
+                database.update_content(
+                    int(pieza["id"]), estado="revision",
+                    nota=f"{pieza.get('nota') or ''}\n[frenado] {motivo}".strip())
+            except Exception:  # noqa: BLE001 — si no se puede aparcar, al menos no se publica
+                pass
+            _avisar_reel_frenado(pieza, motivo)
+
     if not listas:
-        return {"ejecutado": False, "dry_run": dry_run, "razon": "reels_frenados_por_repetirse",
-                "frenados": frenados, "estado": est}
+        # Nada que publicar después del desvío. ANTES de rendirse se intenta escribir una
+        # pieza nueva: un día sin publicar es justo lo que esta regla no quiere pagar. Si no
+        # hay saldo o el cerebro no puede, ahí sí se avisa y se espera.
+        nueva = _intentar_pieza_de_emergencia(cfg) if not dry_run else {}
+        if nueva.get("creada"):
+            listas = database.list_content(estado="generado", limit=25)
+            listas = [p for p in listas if not _por_que_se_parece(p, publicados)]
+        if not listas:
+            return {"ejecutado": False, "dry_run": dry_run,
+                    "razon": "reels_frenados_y_sin_repuesto",
+                    "frenados": frenados, "repuesto": nueva, "estado": est}
 
     elegida = _elegir_pieza_para_publicar(listas, cfg)
     if not elegida:
