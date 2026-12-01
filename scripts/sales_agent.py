@@ -101,11 +101,33 @@ def _decimal(cfg: dict[str, str], clave: str, por_defecto: float) -> float:
         return por_defecto
 
 
+def tope_excepcional_hoy() -> float:
+    """Tope de USD subido a mano para un día concreto, que se apaga solo al día siguiente.
+
+    Subir `SALES_AGENT_MAX_DAILY_USD` en `.env` para terminar un día se queda subido para
+    siempre, porque nadie se acuerda de bajarlo: al día siguiente el motor gasta el triple
+    sin que nadie lo haya decidido. Esto caduca por fecha, igual que `ig_mix_excepcion`.
+    Devuelve 0.0 si no hay excepción, si ya venció o si el valor está roto.
+    """
+    try:
+        if not database.DB_PATH.exists():
+            return 0.0
+        crudo = (database.get_settings().get("max_usd_excepcion") or "").strip()
+        if not crudo:
+            return 0.0
+        dato = json.loads(crudo)
+        if str(dato.get("hasta") or "") < datetime.now().strftime("%Y-%m-%d"):
+            return 0.0
+        return max(0.0, float(dato.get("usd") or 0.0))
+    except Exception:
+        return 0.0
+
+
 def leer_configuracion(cfg: dict[str, str]) -> dict:
     return {
         "modelo": (cfg.get("SALES_AGENT_MODEL") or "claude-sonnet-5").strip(),
         "max_emails": _entero(cfg, "SALES_AGENT_MAX_EMAILS", 15),
-        "max_usd": _decimal(cfg, "SALES_AGENT_MAX_DAILY_USD", 0.50),
+        "max_usd": max(_decimal(cfg, "SALES_AGENT_MAX_DAILY_USD", 0.50), tope_excepcional_hoy()),
         "tiene_api_key": bool((cfg.get("ANTHROPIC_API_KEY") or "").strip()),
     }
 
@@ -1406,6 +1428,20 @@ class AgenteVentas:
                     **({"is_error": True} if not ok else {}),
                 })
             mensajes.append({"role": "user", "content": resultados})
+
+            # En frío, el trabajo del turno ES un correo: encolado ése (con su etapa y su
+            # seguimiento, que viajan en el mismo turno), no queda nada que el modelo pueda
+            # decidir. Esa llamada de cierre solo escribía ~110 tokens que nadie lee y
+            # costaba 0.0077 USD por lead: 0.12 USD/día a 15 correos, un cuarto del tope.
+            # Solo en frío: contestándole a alguien interesado el agente sí puede necesitar
+            # otro turno (avisar al dueño, pedir precio), y ahí la llamada vale lo que cuesta.
+            if es_frio and any(
+                ALIAS_HERRAMIENTAS.get(b.get("name", ""), b.get("name", "")) == "enviar_correo"
+                and not r.get("is_error")
+                for b, r in zip(usos_de_tool, resultados)
+            ):
+                razon_fin = "correo_en_frio_encolado"
+                break
 
             # Tope de gasto revisado también dentro del loop: nunca pasarse del saldo.
             if self._gasto_hoy_usd() >= self.conf["max_usd"]:

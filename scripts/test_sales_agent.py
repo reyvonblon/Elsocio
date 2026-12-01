@@ -416,6 +416,45 @@ class TestCancelacionAlDarDeBaja(BaseConBDTemporal):
         self.assertEqual(self.estados_followups(lead["id"]), ["cancelado"])
         self.assertEqual(database.get_lead_by_email(lead["email"])["stage"], "baja")
 
+    def _respuesta_con_correo(self, asunto: str = "Fichas de taller") -> dict:
+        return {
+            "stop_reason": "tool_use",
+            "content": [{"type": "tool_use", "id": "t1", "name": "enviar_correo",
+                         "input": {"asunto": asunto,
+                                   "cuerpo": "Buen día,\n\nVi el trabajo del taller y quedo atento.\n\nRaymond"}}],
+            "usage": {"input_tokens": 900, "output_tokens": 600},
+        }
+
+    def test_en_frio_el_turno_se_cierra_con_el_correo_encolado(self) -> None:
+        """Cada lead terminaba con una llamada de cierre de 0.0077 USD que solo escribía
+        ~110 tokens que nadie lee: 0.12 USD/día a 15 correos, un cuarto del tope diario.
+        En frío el trabajo ES el correo, así que encolado ése no se vuelve a preguntar."""
+        lead = self.crear_lead()
+        cierre = {"stop_reason": "end_turn",
+                  "content": [{"type": "text", "text": "Listo, correo enviado."}],
+                  "usage": {"input_tokens": 1500, "output_tokens": 110}}
+        with mock.patch.object(sales_agent, "llamar_api",
+                               side_effect=[self._respuesta_con_correo(), cierre]) as api:
+            resultado = self.agente().correr(lead_email=lead["email"], mensaje_lead="")
+        self.assertTrue(resultado["ok"])
+        self.assertEqual(resultado["motivo"], "correo_en_frio_encolado")
+        self.assertEqual(api.call_count, 1, "la llamada de cierre no aporta nada y se paga")
+        self.assertEqual(self.estados_outbox(lead["email"]), ["pending"])
+
+    def test_contestandole_a_un_interesado_si_se_le_da_el_turno_de_cierre(self) -> None:
+        """El recorte es SOLO para el correo frío: respondiéndole a alguien que contestó, el
+        agente todavía puede necesitar avisar al dueño o pedir precio en un segundo turno."""
+        lead = self.crear_lead()
+        cierre = {"stop_reason": "end_turn",
+                  "content": [{"type": "text", "text": "Le avisé a Raymond."}],
+                  "usage": {"input_tokens": 1500, "output_tokens": 110}}
+        with mock.patch.object(sales_agent, "llamar_api",
+                               side_effect=[self._respuesta_con_correo(), cierre]) as api:
+            resultado = self.agente().correr(
+                lead_email=lead["email"], mensaje_lead="Me interesa, cuéntame más.")
+        self.assertTrue(resultado["ok"])
+        self.assertEqual(api.call_count, 2, "en caliente el segundo turno sí hace falta")
+
     def test_detecta_las_senales_de_baja(self) -> None:
         for texto in ("BAJA", "baja", "no me escriban", "darme de baja", "unsubscribe",
                       "Por favor dejen de escribirme", "esto es spam", "remove me"):
@@ -1746,6 +1785,28 @@ class TestSoloLePidoPersonasReales(unittest.TestCase):
         for correo in ("fpedraza.acc@gmail.com", "luisalfesp@gmail.com", "j.perez@x.com"):
             with self.subTest(correo=correo):
                 self.assertEqual(prospect_hunter.nombre_de_pila_desde_email(correo), "")
+
+    def test_el_tope_excepcional_caduca_solo_al_dia_siguiente(self) -> None:
+        """Subir el tope en `.env` para terminar un día se queda subido para siempre.
+        La excepción vale por fecha y mañana el motor vuelve solo a sus 0.50."""
+        from datetime import datetime, timedelta  # noqa: PLC0415
+        hoy = datetime.now().strftime("%Y-%m-%d")
+        ayer = (datetime.now() - timedelta(days=1)).strftime("%Y-%m-%d")
+        cfg = {"SALES_AGENT_MAX_DAILY_USD": "0.50"}
+
+        database.update_settings({"max_usd_excepcion": json.dumps({"usd": 1.55, "hasta": hoy})})
+        self.assertEqual(sales_agent.leer_configuracion(cfg)["max_usd"], 1.55)
+
+        database.update_settings({"max_usd_excepcion": json.dumps({"usd": 1.55, "hasta": ayer})})
+        self.assertEqual(sales_agent.leer_configuracion(cfg)["max_usd"], 0.50,
+                         "una excepción vencida no puede seguir subiendo el tope")
+
+        # Nunca BAJA el tope del .env, y la basura no tumba la configuración.
+        database.update_settings({"max_usd_excepcion": json.dumps({"usd": 0.10, "hasta": hoy})})
+        self.assertEqual(sales_agent.leer_configuracion(cfg)["max_usd"], 0.50)
+        for roto in ("", "{no es json", json.dumps({"hasta": hoy})):
+            database.update_settings({"max_usd_excepcion": roto})
+            self.assertEqual(sales_agent.leer_configuracion(cfg)["max_usd"], 0.50)
 
     def test_un_diminutivo_no_se_recorta_a_otra_persona(self) -> None:
         import prospect_hunter  # noqa: PLC0415

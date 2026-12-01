@@ -8,6 +8,18 @@
 - **El motor ya sabe dibujar una habitación (2026-11-30, §20).** `socio/habitacion.tsx`: el mismo cuarto vacío y amoblado, perspectiva de un punto con los muebles puestos en coordenadas de PLANTA. Sustituye a `AntesDespues`, que eran cuatro rectángulos de colores — el mismo fallo de §18 bis en la pieza de al lado. Tres lecciones: un volumen translúcido es una caja de cristal (tapa 0,88 · frente ×0,72 · costado ×0,46, que TAPEN), el cuarto se apaga para que los muebles resalten, y menos cosas que se lean. Y con ello **tres fallos de maquetación** que solo se disparan con `visual: objeto` sobre piel sin soporte propio (5 de 8 formatos): la etiqueta se iba del cuadro con el objeto, el objeto pisaba el subtítulo (que no se puede bajar: a 400 px está la botonera de IG) y una palabra gigante se salía por la izquierda. `PIEZA` recibe ahora el ancho que le queda, como el resto de vistas.
 
 ## En prueba / Pendiente
+- **Costo real medido (01-dic), con los precios del código (entrada 2 / salida 10 / caché 2,50 y
+  0,20 por Mtok): un día COMPLETO cuesta ~0,62 USD, no 0,50.** Ventas 15 correos ≈ 0,33 (0,022 por
+  lead) + contenido 6 piezas en una corrida ≈ 0,29. **El tope de 0,50 no da para un día entero**
+  y por eso el motor se apagaba a media mañana. Dos grasas ya cortadas: la **llamada de cierre**
+  tras un correo en frío (0,0077 por lead = **0,12/día**, escribía ~110 tokens que nadie lee; en
+  caliente SÍ se mantiene, que ahí el agente puede necesitar avisar al dueño) y los desbordes de
+  reel. **Lo que queda:** el system prompt son **100.889 chars / ~28.000 tokens / 134 secciones**
+  y escribir su caché cuesta **0,127 USD cada día**; podarlo a ~12k lo dejaría en 0,055 y el día
+  en ~0,55. Decisión de Raymond: es su guía de estilo.
+- **Excepción de tope con caducidad** (`settings.max_usd_excepcion` = `{"usd":…, "hasta":"YYYY-MM-DD"}`,
+  la lee `sales_agent.leer_configuracion`): sube el tope SOLO ese día y se apaga sola. Subirlo en
+  `.env` para terminar un día se queda subido para siempre y nadie se acuerda de bajarlo.
 - **Probado contra la API real (01-dic): las 6 piezas del día salieron, 3 llamadas, 0 reintentos.**
   Reels #34 y #35 + 3 ligeras, seis nichos distintos. Dos fallos más que destapó la prueba y ya
   están cerrados: el modelo mandó las piezas **como texto JSON** y el lote reventó DESPUÉS de pagar
