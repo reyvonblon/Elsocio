@@ -8,6 +8,25 @@
 - **El motor ya sabe dibujar una habitación (2026-11-30, §20).** `socio/habitacion.tsx`: el mismo cuarto vacío y amoblado, perspectiva de un punto con los muebles puestos en coordenadas de PLANTA. Sustituye a `AntesDespues`, que eran cuatro rectángulos de colores — el mismo fallo de §18 bis en la pieza de al lado. Tres lecciones: un volumen translúcido es una caja de cristal (tapa 0,88 · frente ×0,72 · costado ×0,46, que TAPEN), el cuarto se apaga para que los muebles resalten, y menos cosas que se lean. Y con ello **tres fallos de maquetación** que solo se disparan con `visual: objeto` sobre piel sin soporte propio (5 de 8 formatos): la etiqueta se iba del cuadro con el objeto, el objeto pisaba el subtítulo (que no se puede bajar: a 400 px está la botonera de IG) y una palabra gigante se salía por la izquierda. `PIEZA` recibe ahora el ancho que le queda, como el resto de vistas.
 
 ## En prueba / Pendiente
+- **Horario de publicación, ordenado (01-dic).** Franjas de reel **1 pm · 6 pm · 8 pm**, ventana de
+  120 min cada una. Dos reglas nuevas en `ig_publisher`: (1) **dentro de una franja cuyo reel no ha
+  salido, la pausa orgánica NO aplica** —el comentario decía "las franjas MANDAN" y tres líneas abajo
+  la pausa se las pisaba: una historia de 12:40 desplazaba el reel de la 1pm a las 13:55—; (2)
+  **antesala de 75 min** (`MINUTOS_ANTESALA_FRANJA`): nada menor sale 11:45-13:00, 16:45-18:00 ni
+  18:45-20:00, así que una historia sale ANTES de la pausa o después del reel, nunca en medio
+  gastándole el alcance al ancla del día. El test de la pausa dependía del reloj real y dentro de la
+  franja de la 1pm pasaba por suerte; ahora fija la franja y cubre los tres casos.
+- **Secretos auditables en un comando: `python3 scripts/revisar_secretos.py`** (sale 1 si hay algo,
+  sirve para un hook; nunca imprime un valor). Revisa `.env` y la BD fuera de Git y en 600, claves en
+  archivos rastreados Y en el historial, y que el panel no sirva ningún valor de `settings` —vive en
+  una URL pública y carga la tabla entera para leer cuotas, así que estaba a un `payload["ajustes"]`
+  de publicar la clave: ahora eso es un test en rojo. **Estado: Git limpio** (el repo ES público),
+  `.env` pasado de 644 a **600**. Los patrones van calibrados: `EA[A-Z]\w{40,}` saltaba dentro de un
+  hash `integrity:` de package-lock y el auditor se detectaba a sí mismo. **Pendiente de Raymond:
+  rotar la clave de Anthropic y el token de IG** — se imprimieron en pantalla el 01-dic.
+- **`contexto/CONSULTA_EXTERNA.md`**: prompt autocontenido para una Claude ajena. Pregunta principal,
+  **el techo de las 200 vistas** (ninguna pieza ha pasado de 191 con 7 seguidores); después el correo
+  frío (244 leads, 0 interesados) y el modelo de negocio. Sin claves ni nombres de clientes.
 - **Presupuesto pactado en 0,75 USD/día y REPARTIDO por lo medido** (`.env`): contenido **0,35**
   (cuesta 0,29) y a ventas le quedan **0,40** (`CONTENT_SALES_RESERVE_USD=0.25`). Subir el total sin
   tocar el reparto le daba todo el aumento a ventas —el lado que no lo necesita— y contenido se
