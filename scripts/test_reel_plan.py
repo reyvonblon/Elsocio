@@ -27,7 +27,12 @@ def _simular(n: int, semilla: int = 2000) -> tuple[list[dict], int]:
     serie: list[dict] = []
     relajados = 0
     original = rp.leer_log
+    original_cola = rp.planes_en_cola
     rp.leer_log = lambda: previas  # noqa: ARG005
+    # También la cola: desde que el planificador mira las piezas encoladas que aún no están
+    # en el log (para no proponer mañana el plan que ya espera turno), una simulación que no
+    # la aísle estaría midiendo las cuotas contra los reels REALES del proyecto.
+    rp.planes_en_cola = lambda: []  # noqa: ARG005
     try:
         for i in range(n):
             plan = rp.proponer(semilla=semilla + i)
@@ -36,6 +41,7 @@ def _simular(n: int, semilla: int = 2000) -> tuple[list[dict], int]:
             previas.insert(0, plan)
     finally:
         rp.leer_log = original
+        rp.planes_en_cola = original_cola
     return serie, relajados
 
 
@@ -324,6 +330,67 @@ class NoCopiarNiCambiandoLasPalabras(unittest.TestCase):
         for i, g in enumerate(ganchos):
             motivo = rp.parecido_a_alguno(g, ganchos[:i])
             self.assertEqual(motivo, "", f"{g!r} choca: {motivo}")
+
+
+class ElPorteroDeLaPuerta(unittest.TestCase):
+    """La última red, antes de que Instagram reciba la pieza.
+
+    Raymond: *"no puedo arriesgarme a que repita mucho si estoy ocupado y no puedo auditar el
+    perfil en 3-4 días, qué tal suba 2-3 reels exactamente iguales"*. Todas las demás defensas
+    corren cuando la pieza se ESCRIBE; si alguna se salta —una pieza vieja que seguía en cola,
+    un guion metido a mano, un arreglo a medias— nadie vuelve a mirar. Esta mira en la puerta,
+    donde ya da igual cómo llegó la pieza hasta ahí.
+    """
+
+    PLAN = {"formato": "caso", "publico": "empresa", "estructura": "problema-solucion",
+            "narrador": "primera", "gancho": "polemica", "visual": "zoom", "ritmo": "rapido",
+            "cierre": "marca"}
+
+    def _publicado(self, **cambios):
+        return [{"id": 28, "plan": {**self.PLAN, **cambios.get("plan", {})},
+                 "nicho": cambios.get("nicho", "ecommerce-catalogo-visual"),
+                 "gancho": cambios.get("gancho", "Tu catálogo no necesita más fotos.")}]
+
+    def _pieza(self, *, plan=None, nicho="otro-nicho", gancho="Un gancho cualquiera y distinto."):
+        import json
+        nota = f"[socio] {json.dumps({'plan': plan or self.PLAN}, ensure_ascii=False)}" if plan else ""
+        return {"tipo": "video", "nicho": nicho, "gancho": gancho, "nota": nota}
+
+    def test_frena_el_mismo_plan(self):
+        import ig_publisher
+        motivo = ig_publisher._por_que_se_parece(self._pieza(plan=self.PLAN), self._publicado())
+        self.assertIn("campos del plan", motivo)
+
+    def test_frena_el_mismo_nicho_que_el_anterior(self):
+        import ig_publisher
+        pieza = self._pieza(plan={**self.PLAN, "formato": "mito", "visual": "datos",
+                                  "ritmo": "pausado", "narrador": "tercera"},
+                            nicho="ecommerce-catalogo-visual")
+        self.assertIn("mismo nicho", ig_publisher._por_que_se_parece(pieza, self._publicado()))
+
+    def test_frena_el_gancho_reescrito(self):
+        import ig_publisher
+        pieza = self._pieza(plan={**self.PLAN, "formato": "mito", "visual": "datos",
+                                  "ritmo": "pausado", "narrador": "tercera"},
+                            gancho="Lo que le falta a tu catálogo no son más fotos.")
+        self.assertIn("gancho", ig_publisher._por_que_se_parece(pieza, self._publicado()))
+
+    def test_deja_salir_un_reel_de_verdad_distinto(self):
+        """Un portero que no deja pasar nada es tan inútil como no tenerlo."""
+        import ig_publisher
+        pieza = self._pieza(
+            plan={"formato": "mito", "publico": "local", "estructura": "comparacion",
+                  "narrador": "tercera", "gancho": "pregunta", "visual": "tipografia",
+                  "ritmo": "pausado", "cierre": "contraste"},
+            nicho="autores-kdp-amazon",
+            gancho="Tu libro no está mal escrito. Está mal encontrado.")
+        self.assertEqual(ig_publisher._por_que_se_parece(pieza, self._publicado()), "")
+
+    def test_una_historia_no_la_mira(self):
+        """La regla es solo entre REELS: una historia puede reforzar el mismo tema."""
+        import ig_publisher
+        pieza = {**self._pieza(plan=self.PLAN), "tipo": "historia"}
+        self.assertEqual(ig_publisher._por_que_se_parece(pieza, self._publicado()), "")
 
 
 class LoQueLuiVeDeLoEscritoAMano(unittest.TestCase):

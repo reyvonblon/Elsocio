@@ -246,6 +246,56 @@ def leer_log() -> list[dict]:
     return list(reversed(filas))
 
 
+def planes_en_cola() -> list[dict]:
+    """Planes de reels YA ENCOLADOS que todavía no llegaron a `reels_log.md`.
+
+    El log se escribe solo cuando el render sale bien, y por un buen motivo: anotarlo al
+    encolar haría que una pieza fallida bloqueara su combinación para siempre. Pero entre que
+    el cerebro encola un reel y le toca el turno de render pasan horas o un día entero
+    (`max_renders_video=1` por latido), y en esa ventana **su plan es invisible**: el
+    planificador podía proponer para mañana una combinación casi idéntica a la que ya está
+    esperando turno, y los dos se publicaban con un día de diferencia.
+
+    Es exactamente el escenario que Raymond puso sobre la mesa: tres o cuatro días sin poder
+    auditar el perfil y dos reels casi iguales subidos. Un plan encolado se RESERVA mientras
+    la pieza está viva; si se descarta, se libera solo (las descartadas no se leen).
+    """
+    try:  # noqa: PLC0415 — import perezoso: `--revisar` no necesita la base de datos
+        import content_manager
+        import database
+        if not database.DB_PATH.exists():
+            return []
+        filas = database.list_content(limit=40)
+    except Exception:  # noqa: BLE001 — sin BD el planificador sigue, solo pierde una red
+        return []
+    salida: list[dict] = []
+    for fila in filas:
+        if str(fila.get("tipo")) != "video":
+            continue
+        if str(fila.get("estado")) in ("descartado", "publicado"):
+            continue
+        plan = (content_manager.leer_socio(fila.get("nota")) or {}).get("plan")
+        if not isinstance(plan, dict) or not all(c in plan for c in CAMPOS):
+            continue
+        salida.append({**plan, "n": f"cola#{fila.get('id')}",
+                       "texto_gancho": str(fila.get("gancho") or "")})
+    return salida
+
+
+def previas_para_plan() -> list[dict]:
+    """Todo contra lo que se compara un plan nuevo, de lo más reciente a lo más viejo.
+
+    Tres sitios, porque un reel puede estar en cualquiera de ellos: encolado sin renderizar,
+    escrito a mano en `guiones.json`, o ya anotado en el log. Durante un tiempo solo se miró
+    el último, y los otros dos fueron puntos ciegos.
+    """
+    yaRegistrados = leer_log()
+    vistos = {tuple(str(p.get(c, "")) for c in CAMPOS) for p in yaRegistrados}
+    extra = [p for p in planes_en_cola()
+             if tuple(str(p.get(c, "")) for c in CAMPOS) not in vistos]
+    return extra + yaRegistrados
+
+
 def escribir_entrada(plan: dict, nicho: str, texto_gancho: str, content_id: int | None = None) -> int:
     """Anota el reel al final del log y devuelve su número."""
     previas = leer_log()
@@ -352,7 +402,7 @@ def proponer(semilla: int | None = None, fijar: dict | None = None) -> dict:
     pero da una respuesta definitiva: o sale un plan, o de verdad no queda ninguno libre y hay
     que ampliar los ejes en vez de devolver un reel repetido.
     """
-    previas = leer_log()
+    previas = previas_para_plan()
     rng = random.Random(semilla)
     # `fijar` sirve para pedir un eje concreto: probar un cromo que nunca se ha renderizado,
     # o usar el que enseñó una referencia nueva. El resto del plan se busca alrededor, con
@@ -400,9 +450,9 @@ def proponer_varios(n: int, semilla: int | None = None) -> list[dict]:
     propone dos reels antes de renderizar ninguno: sin encadenar, los dos saldrían con el
     mismo plan y el día entero tendría dos veces el mismo video.
     """
-    original = leer_log
+    original = previas_para_plan
     previas = original()
-    globals()["leer_log"] = lambda: previas
+    globals()["previas_para_plan"] = lambda: previas
     try:
         salida = []
         for i in range(max(0, n)):
@@ -410,10 +460,10 @@ def proponer_varios(n: int, semilla: int | None = None) -> list[dict]:
             plan.pop("_relajado", None)
             salida.append(plan)
             previas = [{**plan, "n": "?", "texto_gancho": ""}, *previas]
-            globals()["leer_log"] = lambda: previas
+            globals()["previas_para_plan"] = lambda: previas
         return salida
     finally:
-        globals()["leer_log"] = original
+        globals()["previas_para_plan"] = original
 
 
 # ------------------------------------------------------------------ el gancho, en palabras

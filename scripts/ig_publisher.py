@@ -45,6 +45,7 @@ if str(PROJECT_ROOT / "scripts") not in sys.path:
 
 import autopilot_dispatcher  # noqa: E402
 import content_manager  # noqa: E402
+import reel_plan  # noqa: E402
 import database  # noqa: E402
 import sales_agent  # noqa: E402
 
@@ -968,6 +969,68 @@ def publicar_pieza_ig(
     return {"publicado": True, "id": content_id, "tipo": tipo_pieza, "ig_media_id": ig_media_id}
 
 
+def _reels_publicados(limite: int = 3) -> list[dict]:
+    """Los últimos reels que ya salieron, con su plan leído de la nota."""
+    if not database.DB_PATH.exists():
+        return []
+    salida = []
+    for fila in database.list_content(estado="publicado", limit=25):
+        if str(fila.get("tipo")) != "video":
+            continue
+        plan = (content_manager.leer_socio(fila.get("nota")) or {}).get("plan") or {}
+        salida.append({"id": fila.get("id"), "plan": plan,
+                       "nicho": str(fila.get("nicho") or "").strip().lower(),
+                       "gancho": str(fila.get("gancho") or "")})
+        if len(salida) >= limite:
+            break
+    return salida
+
+
+def _por_que_se_parece(pieza: dict, publicados: list[dict]) -> str:
+    """'' si este reel puede salir; si no, a cuál se parece y en qué.
+
+    LA ÚLTIMA RED, y existe por una pregunta de Raymond que no tenía buena respuesta: *"¿qué
+    tal suba 2-3 reels exactamente iguales si estoy ocupado y no puedo auditar en 3-4 días?"*.
+
+    Todas las defensas anteriores —el plan de seis ejes, las cuotas, el nicho, el banco de
+    ángulos, la guarda de ganchos— corren cuando la pieza se ESCRIBE. Si alguna falla o se
+    salta (una pieza vieja que estaba en cola, un guion metido a mano, un arreglo a medias),
+    nadie vuelve a mirar antes de que Instagram lo reciba. Esto mira justo ahí, en la puerta,
+    que es el único sitio donde da igual cómo llegó la pieza hasta aquí.
+
+    No borra nada: la pieza se queda en la cola esperando y suena el celular.
+    """
+    if str(pieza.get("tipo")) != "video" or not publicados:
+        return ""
+    plan = (content_manager.leer_socio(pieza.get("nota")) or {}).get("plan") or {}
+    nicho = str(pieza.get("nicho") or "").strip().lower()
+    gancho = str(pieza.get("gancho") or "")
+    for previo in publicados:
+        if plan and previo["plan"]:
+            iguales = [c for c in reel_plan.CAMPOS
+                       if str(plan.get(c, "")) == str(previo["plan"].get(c, ""))]
+            if len(iguales) > reel_plan.MAX_COINCIDENCIAS:
+                return (f"coincide en {len(iguales)} de {len(reel_plan.CAMPOS)} campos del plan "
+                        f"con el reel #{previo['id']} ({', '.join(iguales)})")
+        if nicho and nicho == previo["nicho"]:
+            return f"mismo nicho '{nicho}' que el reel #{previo['id']}, que es el anterior publicado"
+        motivo = reel_plan.parecido_a_alguno(gancho, [previo["gancho"]])
+        if motivo:
+            return f"el gancho {motivo}"
+    return ""
+
+
+def _avisar_reel_frenado(pieza: dict, motivo: str) -> None:
+    """Suena el celular: es el caso en el que Raymond NO está mirando el perfil."""
+    try:
+        autopilot_dispatcher.notify_mac_desktop(
+            "Lui frenó un reel por repetido",
+            f"#{pieza.get('id')}: {motivo[:170]}. Sigue en la cola, no se borró.",
+        )
+    except Exception:  # noqa: BLE001 — un aviso que falla no puede tumbar la publicación
+        pass
+
+
 def _elegir_pieza_para_publicar(listas: list[dict], cfg: dict[str, str]) -> dict | None:
     """Elige la pieza más antigua cuyo formato aún tenga cupo hoy, alternando respecto a la última."""
     if not listas:
@@ -1057,9 +1120,27 @@ def ciclo_publicacion_autonoma(*, cfg: dict[str, str] | None = None, dry_run: bo
     if not listas:
         return {"ejecutado": False, "dry_run": dry_run, "razon": "sin_piezas_generadas", "estado": est}
 
+    # El portero de la puerta: un reel demasiado parecido al anterior no sale, se queda en la
+    # cola y suena el celular. Las demás defensas corren al ESCRIBIR la pieza; esta es la
+    # única que mira cuando ya da igual cómo llegó hasta aquí.
+    publicados = _reels_publicados()
+    frenados: list[dict] = []
+    for pieza in list(listas):
+        motivo = _por_que_se_parece(pieza, publicados)
+        if motivo:
+            frenados.append({"id": pieza.get("id"), "motivo": motivo})
+            listas = [x for x in listas if x is not pieza]
+    if frenados and not dry_run:
+        for f in frenados:
+            _avisar_reel_frenado(f, f["motivo"])
+    if not listas:
+        return {"ejecutado": False, "dry_run": dry_run, "razon": "reels_frenados_por_repetirse",
+                "frenados": frenados, "estado": est}
+
     elegida = _elegir_pieza_para_publicar(listas, cfg)
     if not elegida:
-        return {"ejecutado": False, "dry_run": dry_run, "razon": "tope_por_tipo_ig_alcanzado", "estado": est}
+        return {"ejecutado": False, "dry_run": dry_run, "razon": "tope_por_tipo_ig_alcanzado",
+                "frenados": frenados, "estado": est}
 
     res = publicar_pieza_ig(int(elegida["id"]), cfg=cfg, dry_run=dry_run)
     if not dry_run:
