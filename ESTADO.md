@@ -24,23 +24,12 @@
   `.env` pasado de 644 a **600**. Los patrones van calibrados: `EA[A-Z]\w{40,}` saltaba dentro de un
   hash `integrity:` de package-lock y el auditor se detectaba a sí mismo. **Pendiente de Raymond:
   rotar la clave de Anthropic y el token de IG** — se imprimieron en pantalla el 01-dic.
-- **La pregunta del alcance estaba mal planteada, y el motivo era un cable suelto.**
-  `scripts/insights_collector.py` **no lo llamaba NADIE** —ni el cerebro ni launchd—: corrió una
-  sola vez a mano el 29-nov, así que había **4 reels medidos de 12** y el aprendizaje estaba montado
-  sobre esos cuatro. Ya va en el latido (`socio_cerebro.py`, con guarda en pruebas). Con la serie
-  completa **no hay techo en 200 vistas: hay un derrumbe desde el 29-nov** y una varianza de 8× entre
-  piezas del MISMO día (29-nov: 122 y 21 vistas · 30-nov: 147 y 36, contra 117-143 estable del 26 al
-  28). Sin comprobar: volumen a 5 piezas/día con 7 seguidores, la muerte del token el 29-nov (la
-  fecha encaja), y la duración —las dos de peor retención (17,5 %) duran 38,6 s y 30,3 s—.
-  **Hacen falta datos, no teorías**: con 9 piezas medidas casi nada se distingue del ruido; la
-  ventana de 7 días ya se captura sola.
-- **`RELEVO_ANTIGRAVITY.md`**: relevo para seguir el trabajo en Antigravity (mismo Mac, misma
-  carpeta — Raymond se quedó sin créditos en Claude). Lleva las reglas de oro del motor vivo, el
-  mapa del proyecto, los comandos, la tabla de métricas y los nueve commits de hoy con su porqué.
-  Sustituye a `contexto/CONSULTA_EXTERNA.md`, que estaba escrito como consulta de negocio a un
-  tercero y partía de una premisa equivocada. Pregunta principal,
-  **el techo de las 200 vistas** (ninguna pieza ha pasado de 191 con 7 seguidores); después el correo
-  frío (244 leads, 0 interesados) y el modelo de negocio. Sin claves ni nombres de clientes.
+- **Diagnóstico real del alcance cerrado (01-dic): pared exacta en 60 % de salto a los 3 s (`reels_skip_rate`).**
+  Estado de la cuenta todo en verde (solo "Presencia establecida" por cuenta nueva: **descartado shadowban/token**).
+  Al pedir `reels_skip_rate` directo a Meta API sobre los 9 reels medidos, la separación es limpia: **todos** los 6 reels sanos (107–143 de alcance) tuvieron salto **< 58 %** (25,6–57,4 %) y `watch_time` > 6,3 s; **todos** los 3 derrumbados (#24, #25, #28: 16–34 de alcance) tuvieron salto **> 60 %** (61,1 %, 64,9 %, 61,3 %) y `watch_time` < 6 s. Además, el patrón "reel corto retiene más" era un espejismo de denominador (#27 de 34,6 s retuvo 12,4 s y 126 alcance; #24 de 19,8 s murió en 16). Los 3 mejores reels (#5, #7, #27) comparten apertura de contraste ("uno de estos dos...") + escena clara en el segundo 0.
+  Arreglados dos cables del colector: (1) bug UTC vs hora local en `database.reels_por_capturar` (capturaba a las 19 h en vez de 24 h); (2) `skip_rate_pct` agregado a `content_metrics` y pedido automáticamente en `insights_collector.py` (con los 9 históricos ya cargados).
+- **Carruseles e Historias rediseñados con sistema editorial propio (01-dic).**
+  `src/socio/editorial.tsx` + `CarruselLaminas.tsx` + `HistoriaVertical.tsx` sustituyen la plantilla vieja del Día 1 (cajita roja, "VERDAD DE NEGOCIO", "SOLUCIONES REALES", botón rojo falso en historias). Ahora rotan 4 superficies editoriales (`papel`, `imprenta`, `estudio`, `técnico`) con texturas reales (`fibra.png`/`grano.png`), ilustraciones por nicho desde `src/socio/` (12 nichos mapeados, 3 escenas cada uno), énfasis tipográfico limpio, 3 layouts alternados en carrusel y zonas seguras reales en Stories. `content_manager.py` y `generar_historia.sh` ya pasan `nicho` y `variante` (aprobado visualmente en antes/después; aplica desde la próxima pieza nueva porque #36 ya se había publicado).
 - **Presupuesto pactado en 0,75 USD/día y REPARTIDO por lo medido** (`.env`): contenido **0,35**
   (cuesta 0,29) y a ventas le quedan **0,40** (`CONTENT_SALES_RESERVE_USD=0.25`). Subir el total sin
   tocar el reparto le daba todo el aumento a ventas —el lado que no lo necesita— y contenido se

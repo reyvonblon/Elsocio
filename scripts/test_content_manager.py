@@ -577,6 +577,9 @@ class TestFormatoHistoriaYConteosPorTipo(BaseContenido):
         self.assertEqual(cmd1[5], "AGENCIAS")
         self.assertEqual(cmd2[5], "CATÁLOGO")
         self.assertNotEqual(cmd1[6], cmd2[6], "dos historias seguidas deben alternar oscuro/crema")
+        self.assertEqual(cmd1[7], "automatizacion-agencias-estudios")
+        self.assertEqual(cmd2[7], "ecommerce-catalogo-visual")
+        self.assertTrue(cmd1[8].isdigit() and cmd2[8].isdigit())
 
     def test_historia_con_precio_o_link_bloqueada_por_guarda(self) -> None:
         with self.assertRaises(content_manager.GuardaBloqueada):

@@ -675,13 +675,20 @@ def generar(
         )
         badge_hist = _badge_de_nicho(pieza.get("nicho"))
         tema_hist = "crema" if (int(content_id) % 2 == 0) else "oscuro"
-        cmd = [str(GENERAR_HISTORIA), pieza["gancho"], nombre, subtexto, cierre_hist, badge_hist, tema_hist]
+        nicho_hist = (pieza.get("nicho") or "").strip()
+        variante_hist = str(int(content_id) // 2)
+        cmd = [
+            str(GENERAR_HISTORIA), pieza["gancho"], nombre, subtexto, cierre_hist,
+            badge_hist, tema_hist, nicho_hist, variante_hist,
+        ]
         salida = REDES_DIR / "historias" / f"{nombre}.png"
     elif pieza["tipo"] == "carrusel":
         props_carrusel = {
             "laminas": laminas_carrusel(pieza["gancho"], pieza["guion"] or ""),
             "badge": _badge_de_nicho(pieza.get("nicho")),
             "tema": "crema" if (int(content_id) % 2 == 0) else "oscuro",
+            "nicho": (pieza.get("nicho") or "").strip(),
+            "variante": int(content_id) // 2,
         }
         cmd = [str(GENERAR_CARRUSEL), json.dumps(props_carrusel, ensure_ascii=False), nombre]
         salida = CARRUSELES_DIR / f"{nombre}_01.png"
