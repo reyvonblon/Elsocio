@@ -57,6 +57,13 @@ export const ACENTO_NICHO: Record<string, string> = {
   "cocinas-closets-render": "#49c2c2",
   "agente-whatsapp-citas": "#d8574f",
   "catalogo-mayorista-digital": "#b8cf4a",
+  // Los cuatro de 2026-11-30. Sin su color caerian todos en `ACENTO_POR_DEFECTO` y cuatro
+  // nichos nuevos saldrian con el mismo amarillo: justo el aire de familia que llevamos
+  // tres sesiones quitando.
+  "autores-kdp-amazon": "#e0a458",
+  "video-reels-marcas": "#7f7ce0",
+  "contenido-restaurantes-bares": "#e06a8b",
+  "herramientas-internas-pymes": "#6fae8e",
 };
 
 export const ACENTO_POR_DEFECTO = "#e8c33a";
