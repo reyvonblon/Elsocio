@@ -34,12 +34,16 @@ from __future__ import annotations
 import argparse
 import fcntl
 import json
+import os
 import sys
-from datetime import date
+import tempfile
+import time
+from datetime import date, datetime
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 LOCK_PATH = PROJECT_ROOT / "data" / "cerebro_autonomo.lock"
+LATIDO_PATH = PROJECT_ROOT / "data" / "lui_latido.json"
 
 if str(PROJECT_ROOT / "scripts") not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT / "scripts"))
@@ -50,10 +54,30 @@ import content_brain  # noqa: E402
 import content_manager  # noqa: E402
 import database  # noqa: E402
 import ig_publisher  # noqa: E402
+import insights_collector  # noqa: E402
 import notificar  # noqa: E402
 import panel_mensajes  # noqa: E402
 import renovar_token_ig  # noqa: E402
 import voice_engine  # noqa: E402
+
+
+def _escribir_latido(datos: dict) -> None:
+    """Guarda el estado vivo del latido en `data/lui_latido.json` sin inflar `agent_log`."""
+    try:
+        LATIDO_PATH.parent.mkdir(parents=True, exist_ok=True)
+        contenido = json.dumps(datos, ensure_ascii=False, indent=2)
+        fd, tmp = tempfile.mkstemp(prefix=".lui_latido_", suffix=".tmp", dir=str(LATIDO_PATH.parent))
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write(contenido)
+            os.replace(tmp, LATIDO_PATH)
+        except Exception:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+    except Exception:
+        pass
 
 
 def _ejecutar_seguro(fn, *args, **kwargs) -> dict[str, object]:
@@ -125,6 +149,33 @@ def buscar_casos_nuevos(cfg: dict, ajustes: dict) -> dict[str, object]:
     return res
 
 
+def _resumir_latido(reporte: dict[str, object]) -> dict[str, object]:
+    errores: list[str] = []
+    for paso, val in reporte.items():
+        if isinstance(val, dict) and val.get("error"):
+            errores.append(f"{paso}: {str(val['error'])[:120]}")
+
+    smtp_cfg = (reporte.get("despacho_smtp") or {}).get("config_status") if isinstance(reporte.get("despacho_smtp"), dict) else {}
+    correos_hoy = int(smtp_cfg.get("sent_today") or 0) if isinstance(smtp_cfg, dict) else 0
+    correos_tope = int(smtp_cfg.get("max_daily_emails") or 0) if isinstance(smtp_cfg, dict) else 0
+
+    ig_est = (reporte.get("instagram") or {}).get("estado") if isinstance(reporte.get("instagram"), dict) else {}
+    ig_hoy = int(ig_est.get("publicados_hoy") or 0) if isinstance(ig_est, dict) else 0
+    ig_tope = int(ig_est.get("max_daily_posts") or 0) if isinstance(ig_est, dict) else 0
+
+    return {
+        "correos_hoy": correos_hoy,
+        "correos_tope": correos_tope,
+        "ig_hoy": ig_hoy,
+        "ig_tope": ig_tope,
+        "cuotas_llenas": bool(
+            (correos_tope > 0 and correos_hoy >= correos_tope)
+            and (ig_tope > 0 and ig_hoy >= ig_tope)
+        ),
+        "errores": errores,
+    }
+
+
 def correr_latido_autonomo(*, dry_run: bool = False, sin_contenido: bool = False) -> dict[str, object]:
     if dry_run:
         return diagnostico_en_seco()
@@ -136,63 +187,98 @@ def correr_latido_autonomo(*, dry_run: bool = False, sin_contenido: bool = False
         except BlockingIOError:
             return {"ok": True, "omitido": "otro_ciclo_en_ejecucion"}
 
+        t0 = time.monotonic()
+        inicio_iso = datetime.now().replace(microsecond=0).isoformat()
+
+        def _marcar_paso(paso: str) -> None:
+            _escribir_latido({
+                "en_curso": True,
+                "pid": os.getpid(),
+                "paso": paso,
+                "inicio": inicio_iso,
+                "actualizado": datetime.now().replace(microsecond=0).isoformat(),
+            })
+
         database.init_db()
         cfg = autopilot_dispatcher.load_env_file()
         ajustes = database.get_settings()
         en_ventana = autopilot_dispatcher._is_within_sending_window(ajustes)
 
         reporte: dict[str, object] = {"ok": True, "en_ventana_horaria": en_ventana}
+        _marcar_paso("Revisando respuestas IMAP y landing")
 
-        # 1 y 2: Entrantes SIEMPRE se atienden (las bajas y leads calientes no esperan).
-        reporte["respuestas_imap"] = _ejecutar_seguro(autopilot_dispatcher.sync_imap_replies)
-        reporte["landing"] = _ejecutar_seguro(autopilot_dispatcher.sync_landing_messages)
+        try:
+            # 1 y 2: Entrantes SIEMPRE se atienden (las bajas y leads calientes no esperan).
+            reporte["respuestas_imap"] = _ejecutar_seguro(autopilot_dispatcher.sync_imap_replies)
+            reporte["landing"] = _ejecutar_seguro(autopilot_dispatcher.sync_landing_messages)
 
-        # 3, 4 y 5: Prospección, redacción comercial y envío SMTP en ventana horaria.
-        reporte["prospeccion"] = _ejecutar_seguro(autopilot_dispatcher.ensure_daily_pipeline)
-        if autopilot_dispatcher._tiene_anthropic_key(cfg):
-            reporte["agente_ventas"] = _ejecutar_seguro(autopilot_dispatcher.run_sales_agent_cycle)
-        else:
-            reporte["agente_ventas"] = {"ran": False, "reason": "sin_api_key"}
+            # 3, 4 y 5: Prospección, redacción comercial y envío SMTP en ventana horaria.
+            _marcar_paso("Revisando prospección y agente comercial")
+            reporte["prospeccion"] = _ejecutar_seguro(autopilot_dispatcher.ensure_daily_pipeline)
+            if autopilot_dispatcher._tiene_anthropic_key(cfg):
+                reporte["agente_ventas"] = _ejecutar_seguro(autopilot_dispatcher.run_sales_agent_cycle)
+            else:
+                reporte["agente_ventas"] = {"ran": False, "reason": "sin_api_key"}
 
-        reporte["despacho_smtp"] = _ejecutar_seguro(
-            autopilot_dispatcher.dispatch_due_jobs,
-            respect_pacing=True, respect_window=True,
-        )
-
-        # El token de Instagram se ha muerto en silencio varias veces y se descubria tarde,
-        # con el motor horas sin publicar. Se revisa en CADA latido: si murio suena el celular,
-        # y si es un token de usuario al que le queda poco se cambia solo por uno de pagina
-        # (que no vence). Nunca mas enterarse por casualidad.
-        reporte["token_ig"] = _ejecutar_seguro(renovar_token_ig.vigilar_token)
-
-        # 5 bis: una vez al día, Lui mira si Raymond terminó un trabajo nuevo y le escribe su
-        # ficha de caso (`casos/`). Va ANTES de planear el contenido para que el caso nuevo
-        # pueda salir el mismo día. Una vez al día y no cada latido: cuesta una llamada al
-        # modelo y los proyectos no aparecen cada quince minutos.
-        reporte["casos_nuevos"] = _ejecutar_seguro(buscar_casos_nuevos, cfg, ajustes)
-
-        # 6 y 7: Contenido + Instagram (SOLO dentro de ventana 8:00-21:00 y tras atender ventas).
-        if not sin_contenido and en_ventana:
-            cerebro_c = content_brain.CerebroContenido(cfg)
-            reporte["cerebro_contenido"] = _ejecutar_seguro(
-                cerebro_c.planear_y_crear_lote_diario, max_renders_video=1,
+            reporte["despacho_smtp"] = _ejecutar_seguro(
+                autopilot_dispatcher.dispatch_due_jobs,
+                respect_pacing=True, respect_window=True,
             )
-            reporte["instagram"] = _ejecutar_seguro(
-                ig_publisher.ciclo_publicacion_autonoma, cfg=_cfg_ig(),
-            )
-        else:
-            reporte["cerebro_contenido"] = {
-                "omitido": "sin_contenido_flag" if sin_contenido else "fuera_de_ventana_horaria"
-            }
 
-        # 8: Resultados reales de mercado (silencios vencidos + comentarios reales IG) + panel.
-        reporte["silencios_correo"] = _ejecutar_seguro(
-            autopilot_dispatcher.registrar_silencios_vencidos
-        )
-        reporte["metricas_ig"] = _ejecutar_seguro(ig_publisher.sincronizar_resultados_ig, cfg=_cfg_ig())
-        _ejecutar_seguro(panel_mensajes.regenerate)
-        reporte["paquete_manual"] = _ejecutar_seguro(content_manager.armar_paquete_pendiente)
-        return reporte
+            # El token de Instagram se ha muerto en silencio varias veces y se descubria tarde,
+            # con el motor horas sin publicar. Se revisa en CADA latido: si murio suena el celular,
+            # y si es un token de usuario al que le queda poco se cambia solo por uno de pagina
+            # (que no vence). Nunca mas enterarse por casualidad.
+            reporte["token_ig"] = _ejecutar_seguro(renovar_token_ig.vigilar_token)
+
+            # 5 bis: una vez al día, Lui mira si Raymond terminó un trabajo nuevo y le escribe su
+            # ficha de caso (`casos/`). Va ANTES de planear el contenido para que el caso nuevo
+            # pueda salir el mismo día. Una vez al día y no cada latido: cuesta una llamada al
+            # modelo y los proyectos no aparecen cada quince minutos.
+            reporte["casos_nuevos"] = _ejecutar_seguro(buscar_casos_nuevos, cfg, ajustes)
+
+            # 6 y 7: Contenido + Instagram (SOLO dentro de ventana 8:00-21:00 y tras atender ventas).
+            if not sin_contenido and en_ventana:
+                _marcar_paso("Revisando contenido y cola de Instagram")
+                cerebro_c = content_brain.CerebroContenido(cfg)
+                reporte["cerebro_contenido"] = _ejecutar_seguro(
+                    cerebro_c.planear_y_crear_lote_diario, max_renders_video=1,
+                )
+                reporte["instagram"] = _ejecutar_seguro(
+                    ig_publisher.ciclo_publicacion_autonoma, cfg=_cfg_ig(),
+                )
+            else:
+                reporte["cerebro_contenido"] = {
+                    "omitido": "sin_contenido_flag" if sin_contenido else "fuera_de_ventana_horaria"
+                }
+
+            # 8: Resultados reales de mercado (silencios vencidos + comentarios reales IG) + panel.
+            _marcar_paso("Sincronizando métricas y panel")
+            reporte["silencios_correo"] = _ejecutar_seguro(
+                autopilot_dispatcher.registrar_silencios_vencidos
+            )
+            reporte["metricas_ig"] = _ejecutar_seguro(ig_publisher.sincronizar_resultados_ig, cfg=_cfg_ig())
+            # El colector de insights (alcance, vistas, retención) no lo llamaba NADIE: ni el
+            # cerebro ni launchd. Corrió una sola vez a mano el 2026-11-29 y por eso había 4
+            # reels medidos de 12 — con el motor de aprendizaje cableado encima de esos cuatro
+            # y la pregunta "por qué no pasamos de 200 vistas" imposible de responder. Es la
+            # única fuente de verdad sobre si el contenido funciona: va en el latido.
+            reporte["insights"] = _ejecutar_seguro(insights_collector.capturar)
+            _ejecutar_seguro(panel_mensajes.regenerate)
+            reporte["paquete_manual"] = _ejecutar_seguro(content_manager.armar_paquete_pendiente)
+            return reporte
+        finally:
+            resumen = _resumir_latido(reporte)
+            _escribir_latido({
+                "en_curso": False,
+                "pid": os.getpid(),
+                "paso": "En guardia",
+                "en_ventana_horaria": en_ventana,
+                "inicio": inicio_iso,
+                "actualizado": datetime.now().replace(microsecond=0).isoformat(),
+                "duracion_s": round(time.monotonic() - t0, 2),
+                **resumen,
+            })
 
 
 def main(argv: list[str] | None = None) -> int:

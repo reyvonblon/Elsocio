@@ -1038,6 +1038,17 @@ class TestMixDiarioStoriesYReservaVentas(BaseAutonoma):
             content_brain._guia_podada("# Otra cosa\n\n## 99. Seccion que no existe\n\ntexto")
         self.assertIn("SECCIONES_GUIA_AL_MODELO", str(ctx.exception))
 
+    def test_el_latido_captura_insights(self) -> None:
+        """`insights_collector` no lo llamaba NADIE: ni el cerebro ni launchd. Corrió una vez
+        a mano el 2026-11-29 y por eso había 4 reels medidos de 12, con el aprendizaje montado
+        encima de esos cuatro. Sin esto, 'por qué no pasamos de 200 vistas' no tiene respuesta."""
+        import socio_cerebro  # noqa: PLC0415
+
+        fuente = Path(socio_cerebro.__file__).read_text(encoding="utf-8")
+        self.assertIn("insights_collector.capturar", fuente,
+                      "el latido tiene que capturar métricas, o el motor vuelve a quedar ciego")
+        self.assertIn("import insights_collector", fuente)
+
     def test_el_mix_del_dia_se_reparte_en_tandas_que_caben(self) -> None:
         # Un Reel trae storyboard completo (un plano por frase): va solo en su llamada.
         self.assertEqual(

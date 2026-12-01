@@ -24,8 +24,21 @@
   `.env` pasado de 644 a **600**. Los patrones van calibrados: `EA[A-Z]\w{40,}` saltaba dentro de un
   hash `integrity:` de package-lock y el auditor se detectaba a sí mismo. **Pendiente de Raymond:
   rotar la clave de Anthropic y el token de IG** — se imprimieron en pantalla el 01-dic.
-- **`contexto/CONSULTA_EXTERNA.md`**: prompt autocontenido para una IA ajena (el amigo usa
-  Antigravity, así que va neutro de asistente y avisa de que NO es tarea de código). Pregunta principal,
+- **La pregunta del alcance estaba mal planteada, y el motivo era un cable suelto.**
+  `scripts/insights_collector.py` **no lo llamaba NADIE** —ni el cerebro ni launchd—: corrió una
+  sola vez a mano el 29-nov, así que había **4 reels medidos de 12** y el aprendizaje estaba montado
+  sobre esos cuatro. Ya va en el latido (`socio_cerebro.py`, con guarda en pruebas). Con la serie
+  completa **no hay techo en 200 vistas: hay un derrumbe desde el 29-nov** y una varianza de 8× entre
+  piezas del MISMO día (29-nov: 122 y 21 vistas · 30-nov: 147 y 36, contra 117-143 estable del 26 al
+  28). Sin comprobar: volumen a 5 piezas/día con 7 seguidores, la muerte del token el 29-nov (la
+  fecha encaja), y la duración —las dos de peor retención (17,5 %) duran 38,6 s y 30,3 s—.
+  **Hacen falta datos, no teorías**: con 9 piezas medidas casi nada se distingue del ruido; la
+  ventana de 7 días ya se captura sola.
+- **`RELEVO_ANTIGRAVITY.md`**: relevo para seguir el trabajo en Antigravity (mismo Mac, misma
+  carpeta — Raymond se quedó sin créditos en Claude). Lleva las reglas de oro del motor vivo, el
+  mapa del proyecto, los comandos, la tabla de métricas y los nueve commits de hoy con su porqué.
+  Sustituye a `contexto/CONSULTA_EXTERNA.md`, que estaba escrito como consulta de negocio a un
+  tercero y partía de una premisa equivocada. Pregunta principal,
   **el techo de las 200 vistas** (ninguna pieza ha pasado de 191 con 7 seguidores); después el correo
   frío (244 leads, 0 interesados) y el modelo de negocio. Sin claves ni nombres de clientes.
 - **Presupuesto pactado en 0,75 USD/día y REPARTIDO por lo medido** (`.env`): contenido **0,35**
