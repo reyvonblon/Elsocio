@@ -61,7 +61,13 @@ MAX_TOKENS_CONTENIDO = 4000
 # 4400 era justo el largo de un mix completo con carrusel: el 2026-11-25 la respuesta se cortó
 # en `stop=max_tokens` y se pagaron 0.1111 USD por un plan inservible (más el reintento). Un tope
 # alto no cuesta más —solo se paga lo que el modelo escribe— y evita pagar por respuestas a medias.
-MAX_TOKENS_PLAN_DIARIO = 8000
+# Medido el 2026-12-01 contra los storyboards reales de `guiones.json`: una pieza completa
+# ocupa 345-516 tokens. Las dos tandas de reel de esa corrida se fueron a 8000 cada una —18
+# veces lo que la pieza necesita— y se cortaron sin entregar nada, a 0.11 USD por intento.
+# Un techo alto no hace que quepa: hace que el desborde salga caro. Con el techo bajo, los
+# dos reels salieron a la primera en 2732 tokens — justo al borde de 3000, así que queda en
+# 4000: aire para una pieza buena y un desborde que cuesta 0.06 USD en vez de 0.11.
+MAX_TOKENS_PLAN_DIARIO = 4000
 
 # El 2026-12-01 pedir las 6 piezas del día en UNA llamada se cortó en `stop=max_tokens`,
 # no dejó ni una pieza válida y costó 0.2255 USD — la mitad del tope diario del motor, por
@@ -70,7 +76,36 @@ MAX_TOKENS_PLAN_DIARIO = 8000
 # storyboard completo (un plano por frase), así que se pide solo; las piezas ligeras van de
 # a tres. Cada tanda arranca con su propia conversación.
 PIEZAS_LIGERAS_POR_TANDA = 3
-MAX_LLAMADAS_LOTE_DIARIO = 6
+# Cada tanda tiene su propio reintento: con un cupo compartido, dos reels que se desbordan
+# se comían las 6 llamadas y la última historia no llegaba a pedirse nunca (01-dic).
+MAX_INTENTOS_POR_TANDA = 2
+MAX_LLAMADAS_LOTE_DIARIO = 10
+
+
+def _piezas_del_bloque(bloque: dict) -> list:
+    """Las piezas del `tool_use`, vengan como objetos o como texto JSON.
+
+    `strict` fija el esquema, no el tipo de lo que el modelo serializa: el 2026-12-01 mandó
+    cada pieza como una cadena JSON y el lote reventó con AttributeError DESPUÉS de pagar
+    la llamada (0.1672 USD). Lo mismo que ya pasaba con el storyboard: se parsea, no se cae.
+    """
+    crudas = (bloque.get("input") or {}).get("piezas") or []
+    if isinstance(crudas, str):
+        try:
+            crudas = json.loads(crudas)
+        except (ValueError, TypeError):
+            return []
+    if not isinstance(crudas, list):
+        return []
+    salida = []
+    for item in crudas:
+        if isinstance(item, str):
+            try:
+                item = json.loads(item)
+            except (ValueError, TypeError):
+                pass
+        salida.append(item)
+    return salida
 
 
 def _tandas_de_piezas(faltantes: list[str]) -> list[list[str]]:
@@ -1013,7 +1048,10 @@ class CerebroContenido:
             mensajes: list[dict] = [{"role": "user", "content": construir_contexto_creativo(
                 formatos_lote=pendientes_pedir, planes=planes[videos_hechos:])}]
 
-            while pendientes_pedir and llamadas < MAX_LLAMADAS_LOTE_DIARIO:
+            intentos = 0
+            while (pendientes_pedir and intentos < MAX_INTENTOS_POR_TANDA
+                   and llamadas < MAX_LLAMADAS_LOTE_DIARIO):
+                intentos += 1
                 if self._presupuesto_agotado_en_loop():
                     ultimo_error = "tope_gasto"
                     corte_presupuesto = True
@@ -1053,7 +1091,7 @@ class CerebroContenido:
                     break
 
                 bloque = tools[0]
-                crudas = (bloque.get("input") or {}).get("piezas") or []
+                crudas = _piezas_del_bloque(bloque)
                 errores_lote: list[str] = []
                 restantes_por_tipo: dict[str, int] = {}
                 for t in pendientes_pedir:
@@ -1062,6 +1100,9 @@ class CerebroContenido:
                 for idx_p, item in enumerate(crudas):
                     if len(aceptadas) >= len(faltantes):
                         break
+                    if not isinstance(item, dict):
+                        errores_lote.append(f"pieza {idx_p + 1}: no llegó como objeto")
+                        continue
                     # A cada reel aceptado le toca el siguiente plan de la tanda, en orden.
                     usados = sum(1 for a in aceptadas if a.get("tipo") == "video")
                     ok_p, det = self._validar_propuesta(

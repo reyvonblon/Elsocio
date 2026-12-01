@@ -957,8 +957,37 @@ class TestMixDiarioStoriesYReservaVentas(BaseAutonoma):
         self.assertFalse(res["ok"])
         self.assertEqual(res["creadas"], 0)
         self.assertIn("cortada", res["motivo"])
-        # Una llamada por tanda (2 reels + 3 ligeras + 1 ligera), nunca dos sobre la misma.
+        # Una sola llamada por tanda (2 reels + 3 ligeras + 1 ligera): la cortada se abandona
+        # en vez de gastar su reintento encima de una respuesta truncada.
         self.assertEqual(api.call_count, 4, "una tanda cortada no se reintenta encima de sí misma")
+
+    def test_un_reel_desbordado_no_le_quita_el_turno_a_las_demas_piezas(self) -> None:
+        """01-dic: los dos reels se desbordaron, se comieron el cupo compartido de llamadas y
+        la última historia no se llegó a pedir nunca. Cada tanda tiene su propio reintento."""
+        self.assertEqual(content_brain.MAX_INTENTOS_POR_TANDA, 2)
+        tandas = content_brain._tandas_de_piezas(
+            ["video", "historia", "post", "carrusel", "video", "historia"])
+        self.assertGreaterEqual(
+            content_brain.MAX_LLAMADAS_LOTE_DIARIO,
+            len(tandas) * content_brain.MAX_INTENTOS_POR_TANDA,
+            "el cupo global tiene que alcanzar para que cada tanda use sus dos intentos")
+
+    def test_las_piezas_valen_como_objeto_o_como_texto_json(self) -> None:
+        """2026-12-01: el modelo mandó cada pieza como cadena JSON y el lote reventó con
+        AttributeError DESPUÉS de pagar la llamada (0.1672 USD). Se parsea, no se cae."""
+        pieza = {"tipo": "historia", "gancho": "Una frase"}
+        self.assertEqual(
+            content_brain._piezas_del_bloque({"input": {"piezas": [json.dumps(pieza)]}}),
+            [pieza], "una pieza serializada como texto tiene que valer igual")
+        self.assertEqual(
+            content_brain._piezas_del_bloque({"input": {"piezas": json.dumps([pieza])}}),
+            [pieza], "la lista entera serializada también")
+        # Basura: lista vacía, nunca una excepción con la llamada ya pagada.
+        for roto in ({"input": {"piezas": "{no es json"}}, {"input": {"piezas": 7}}, {}):
+            self.assertEqual(content_brain._piezas_del_bloque(roto), [])
+        # Y lo que no sea objeto se rechaza como pieza inválida, sin tumbar la tanda.
+        self.assertEqual(content_brain._piezas_del_bloque({"input": {"piezas": ["x", pieza]}}),
+                         ["x", pieza])
 
     def test_el_mix_del_dia_se_reparte_en_tandas_que_caben(self) -> None:
         # Un Reel trae storyboard completo (un plano por frase): va solo en su llamada.

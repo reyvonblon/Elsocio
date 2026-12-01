@@ -8,6 +8,18 @@
 - **El motor ya sabe dibujar una habitación (2026-11-30, §20).** `socio/habitacion.tsx`: el mismo cuarto vacío y amoblado, perspectiva de un punto con los muebles puestos en coordenadas de PLANTA. Sustituye a `AntesDespues`, que eran cuatro rectángulos de colores — el mismo fallo de §18 bis en la pieza de al lado. Tres lecciones: un volumen translúcido es una caja de cristal (tapa 0,88 · frente ×0,72 · costado ×0,46, que TAPEN), el cuarto se apaga para que los muebles resalten, y menos cosas que se lean. Y con ello **tres fallos de maquetación** que solo se disparan con `visual: objeto` sobre piel sin soporte propio (5 de 8 formatos): la etiqueta se iba del cuadro con el objeto, el objeto pisaba el subtítulo (que no se puede bajar: a 400 px está la botonera de IG) y una palabra gigante se salía por la izquierda. `PIEZA` recibe ahora el ancho que le queda, como el resto de vistas.
 
 ## En prueba / Pendiente
+- **Probado contra la API real (01-dic): las 6 piezas del día salieron, 3 llamadas, 0 reintentos.**
+  Reels #34 y #35 + 3 ligeras, seis nichos distintos. Dos fallos más que destapó la prueba y ya
+  están cerrados: el modelo mandó las piezas **como texto JSON** y el lote reventó DESPUÉS de pagar
+  (`_piezas_del_bloque` las parsea), y **un reel solo tampoco cabía en 8000 tokens** — medido contra
+  `guiones.json`, un storyboard real ocupa **345-516 tokens** y el modelo escribía 8000, o sea 18×.
+  Techo a **4000** (un desborde cuesta 0.06 en vez de 0.11) y **reintento propio por tanda**: con
+  cupo compartido, dos reels desbordados dejaban sin turno a la última historia.
+- **El que manda en el costo ya no son las piezas: es el system prompt.** 100.889 caracteres
+  (**~28.000 tokens**, 134 secciones acumuladas de la guía de estilo) que se cachean a 50.909: la
+  **primera llamada de cada corrida cuesta 0.17 USD** solo por escribir ese caché, y las siguientes
+  0.03-0.05. Con 0.50/día de tope, un tercio se va antes de escribir una línea. **Decisión pendiente
+  de Raymond:** podar la guía (muchas §bis/§ter ya están en código) o subir el tope.
 - **Tres fallos que destapó la respuesta de Sensorial (01-dic), los tres arreglados y con test.**
   (1) **El saludo cambiaba de persona**: a `juanita.villa@` le escribió "Hola **Juan**" —el truco de
   "el nombre va al principio" encontró `juan` dentro de `juanita`— y contestó que no. Ahora un
