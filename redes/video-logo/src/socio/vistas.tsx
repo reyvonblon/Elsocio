@@ -14,6 +14,7 @@ import { Archivador, Caja, Carpetas, Tablero } from "./oficina";
 import { Casa, Edificio, Local, MapaPunto } from "./lugares";
 import { Carro, Gato, Perro, Persona, Reloj, Telefono } from "./cosas";
 import { CasaAcabada, TazaAcabada } from "./acabado";
+import { CasaColor, TazaColor } from "./color";
 
 /**
  * LO QUE SE VE. Una vista por cada `Ve` del guion.
@@ -443,6 +444,8 @@ const PIEZA: Record<PiezaId, (acento: string, ancho: number) => React.ReactNode>
   persona: (a, w) => <Persona acento={a} ancho={w} />,
   tazaReal: (a, w) => <TazaAcabada acento={a} ancho={w} />,
   casaReal: (a, w) => <CasaAcabada acento={a} ancho={w} />,
+  tazaColor: (_a, w) => <TazaColor ancho={w} />,
+  casaColor: (_a, w) => <CasaColor ancho={w} />,
 };
 
 /**
@@ -493,6 +496,8 @@ const PIEZA_CHICA: Partial<Record<PiezaId, (acento: string, ancho: number) => Re
   persona: (a) => <Persona acento={a} ancho={376} />,
   tazaReal: (a) => <TazaAcabada acento={a} ancho={376} />,
   casaReal: (a) => <CasaAcabada acento={a} ancho={376} />,
+  tazaColor: () => <TazaColor ancho={376} />,
+  casaColor: () => <CasaColor ancho={376} />,
   plano: (a) => <Chica esc={0.42}><Plano resaltado={2} acento={a} /></Chica>,
   // Como el croquis: la habitacion no se encoge con `scale`, se le pide el ancho que cabe.
   // Escalada, el rodapie y las patas se vuelven un pelo y el cuarto amoblado deja de

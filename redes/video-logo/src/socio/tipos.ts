@@ -147,7 +147,9 @@ export type PiezaId =
    * existen para poder compararlas con la taza y la casa planas, el cerebro todavía no las
    * puede pedir.
    */
-  | "tazaReal" | "casaReal";
+  | "tazaReal" | "casaReal"
+  /** PRUEBA DE ILUSTRACIÓN A COLOR (`socio/color.tsx`), también fuera del cerebro. */
+  | "tazaColor" | "casaColor";
 
 export type MensajeChat = {
   de: "ellos" | "tu" | "socio";
