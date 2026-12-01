@@ -1,4 +1,5 @@
 import React from "react";
+import { useCurrentFrame, useVideoConfig } from "remotion";
 
 /**
  * PRUEBA "CINE" (fuera del cerebro, como `acabado.tsx` y `color.tsx`).
@@ -41,6 +42,61 @@ const C = {
   calido: "#FFB55C",
   calidoFuerte: "#FFD9A0",
   niebla: "#2B3A4D",
+};
+
+/**
+ * LA CÁMARA.
+ *
+ * Raymond: *"con ese detalle que junto con la animación podemos hacer un formato fluido como
+ * grabado que parezca con estabilizador"*. Eso no es un efecto de entrada, es movimiento
+ * CONTINUO — y es lo que separa "animación de vectores" de "metraje".
+ *
+ * Dos cosas sumadas, y las dos hacen falta:
+ *
+ *   1. UN DOLLY LENTO. Acercamiento constante y pequeñísimo (2 % en toda la escena). Si se
+ *      nota, está mal; lo que tiene que notarse es que la imagen NUNCA está quieta.
+ *   2. LA DERIVA DEL OPERADOR. Dos senos de periodo que no es múltiplo uno del otro, con
+ *      amplitudes de pocos píxeles. Un solo seno se oye como un bucle a los tres segundos;
+ *      dos que no cierran a la vez no se repiten dentro del reel. Eso es exactamente lo que
+ *      hace un estabilizador: no quita el movimiento del cuerpo, lo suaviza.
+ *
+ * Y el PARALLAX, que es lo que convierte las dos cosas de arriba en profundidad de verdad:
+ * cada capa multiplica el movimiento por su factor. Lo que está delante se mueve casi el
+ * doble, el fondo apenas un tercio. Sin esto la escena entera se desliza como una postal y
+ * no hay nada que ganar con haberla dibujado en capas.
+ */
+const camara = (frame: number, fps: number) => {
+  const t = frame / Math.max(1, fps);
+  return {
+    escala: 1 + t * 0.006,
+    x: Math.sin(t * 0.61) * 7 + Math.sin(t * 1.13 + 1.2) * 3.1,
+    y: Math.cos(t * 0.47) * 5 + Math.sin(t * 0.97 + 0.4) * 2.2,
+  };
+};
+
+/**
+ * Una capa a su profundidad. `f` es cuánto le afecta la cámara: 1,9 lo que está pegado al
+ * objetivo, 1 el tema, 0,3 el fondo.
+ *
+ * El `transform` se escribe a mano y no con `style`: dentro de un SVG la propiedad CSS
+ * `scale` suelta no crea el mismo origen que el atributo, y las capas se iban cada una por
+ * su lado.
+ */
+const Capa: React.FC<{ f: number; cx: number; cy: number; children: React.ReactNode }> = ({
+  f,
+  cx,
+  cy,
+  children,
+}) => {
+  const frame = useCurrentFrame();
+  const { fps } = useVideoConfig();
+  const c = camara(frame, fps);
+  const e = 1 + (c.escala - 1) * f;
+  return (
+    <g transform={`translate(${(c.x * f).toFixed(2)} ${(c.y * f).toFixed(2)}) translate(${cx} ${cy}) scale(${e.toFixed(4)}) translate(${-cx} ${-cy})`}>
+      {children}
+    </g>
+  );
 };
 
 const Fotograma: React.FC<{ ancho: number; vista: string; id: string; children: React.ReactNode }> = ({
@@ -96,6 +152,7 @@ export const CasaCine: React.FC<{ acento?: string; ancho?: number }> = ({ ancho 
     <Fotograma ancho={ancho} vista={V} id={id}>
       <rect x={0} y={0} width={760} height={560} fill={`url(#${id}-cielo)`} />
 
+      <Capa f={0.3} cx={380} cy={300}>
       {/* CAPA 3 — el fondo, lavado por la atmósfera: una loma y dos árboles apenas */}
       <path d="M 0 392 C 160 356 300 372 420 388 C 540 404 672 386 760 366 L 760 420 L 0 420 Z" fill={C.niebla} opacity={0.22} />
       <g fill={C.niebla} opacity={0.3}>
@@ -103,6 +160,9 @@ export const CasaCine: React.FC<{ acento?: string; ancho?: number }> = ({ ancho 
         <path d="M 648 388 C 648 348 678 332 678 332 C 678 332 708 348 708 388 Z" />
       </g>
 
+      </Capa>
+
+      <Capa f={1} cx={380} cy={330}>
       {/* el halo general de la casa: la luz que se escapa y tiñe el aire a su alrededor */}
       <ellipse cx={356} cy={372} rx={210} ry={120} fill={C.calido} opacity={0.1} filter={`url(#${id}-glow)`} />
 
@@ -153,12 +213,21 @@ export const CasaCine: React.FC<{ acento?: string; ancho?: number }> = ({ ancho 
       <ellipse cx={356} cy={486} rx={240} ry={22} fill={C.calido} opacity={0.14} filter={`url(#${id}-glow)`} />
       <line x1={0} y1={476} x2={760} y2={476} stroke={C.rimSuave} strokeWidth={2} opacity={0.4} />
 
-      {/* CAPA 1 — delante y en negro puro: la rama. La profundidad es esto, no el dibujo */}
+      </Capa>
+
+      {/*
+        CAPA 1 — delante y en negro puro: la rama. La profundidad es esto, no el dibujo.
+        Con f = 1,9 se mueve casi el doble que la casa: es el trozo que de verdad hace que se
+        lea como una cámara desplazándose y no como una postal deslizándose entera.
+      */}
+      <Capa f={1.9} cx={100} cy={120}>
       <path
         d="M 0 70 C 90 96 128 60 196 92 C 164 96 150 112 120 108 C 142 124 140 142 160 150
            C 120 150 96 126 68 120 C 86 142 84 158 96 172 C 62 150 44 112 0 104 Z"
         fill={C.frente}
       />
+      </Capa>
+      {/* la viñeta NO se mueve: va pegada al objetivo, como el borde del encuadre */}
       <rect x={0} y={0} width={760} height={560} fill={`url(#${id}-vineta)`} />
     </Fotograma>
   );
@@ -173,8 +242,11 @@ export const TazaCine: React.FC<{ acento?: string; ancho?: number }> = ({ ancho 
   return (
     <Fotograma ancho={ancho} vista={V} id={id}>
       <rect x={0} y={0} width={760} height={560} fill={`url(#${id}-cielo)`} />
-      {/* el haz: la luz entra por la izquierda y se ve el aire */}
-      <polygon points="0,40 250,0 470,560 0,560" fill={C.calido} opacity={0.07} filter={`url(#${id}-glow)`} />
+      {/* el haz: la luz entra por la izquierda y se ve el aire. Al fondo, se mueve poco */}
+      <Capa f={0.35} cx={200} cy={280}>
+        <polygon points="0,40 250,0 470,560 0,560" fill={C.calido} opacity={0.07} filter={`url(#${id}-glow)`} />
+      </Capa>
+      <Capa f={1} cx={400} cy={330}>
 
       {/* el vapor, ILUMINADO contra el fondo oscuro: a contraluz es lo que más se ve */}
       <g fill="none" stroke={C.calidoFuerte} strokeWidth={7} strokeLinecap="round" opacity={0.5}>
@@ -215,6 +287,7 @@ export const TazaCine: React.FC<{ acento?: string; ancho?: number }> = ({ ancho 
       <ellipse cx={403} cy={470} rx={196} ry={34} fill={C.masa} />
       <path d="M 207 470 C 240 452 566 452 599 470" fill="none" stroke={C.rim} strokeWidth={3} opacity={0.4} />
       <ellipse cx={403} cy={492} rx={150} ry={16} fill={C.calido} opacity={0.12} filter={`url(#${id}-glow)`} />
+      </Capa>
       <rect x={0} y={0} width={760} height={560} fill={`url(#${id}-vineta)`} />
     </Fotograma>
   );

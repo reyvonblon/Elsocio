@@ -883,3 +883,80 @@ gesto y sin animación propia. `persona` y la cola de `localLleno` son eso.
 
 Y lo de siempre: la gorra, la camiseta y el rótulo del local van **lisos**. Ningún objeto
 lleva el diseño de un cliente, ni dicho ni quemado en pantalla.
+
+## §21 EL MODO CINE: UNA LUZ, UN CÁLIDO, Y LA CÁMARA NUNCA QUIETA (2026-11-30)
+
+Viene de una pregunta de Raymond que parecía de dibujo y era de dirección: *"¿podrías
+enseñarle a Lui a dibujar más detallado? con textura, sombras, colores? que parezca más
+real"*, y después seis referencias y el criterio que lo decidió todo: ***"el que lo haga ver
+mejor y más HD, más netflix"***.
+
+### Las tres vías que se probaron, y por qué ganó la tercera
+
+Se dibujaron **la misma taza y la misma casa** en tres acabados, para decidir mirando:
+
+| Vía | Qué es | Veredicto |
+|---|---|---|
+| `socio/acabado.tsx` | La pieza de siempre + luz por cara, trama de impresión, sombra difusa y reflejo | Mejora, pero sigue siendo un diagrama bien pintado |
+| `socio/color.tsx` | Ilustración plana a color, nivel referencia: contorno de 7 px, silueta orgánica, dos tonos por superficie | Se ve muy bien **y no es lo que se buscaba**: look de app, no de serie |
+| `socio/cine.tsx` | Alto contraste, una luz, un cálido, capas | **Gana, y no está cerca** |
+
+El error que había que corregir era mío: di por hecho que "más real" quería decir más color.
+Lo que el catálogo de una serie tiene es exactamente lo contrario — **casi nada de color**.
+
+### Las cuatro reglas del modo cine
+
+1. **UNA sola fuente de luz, y que se note de dónde viene.** Todo lo demás cae de ahí.
+2. **Paleta de UN color.** Todo en un gris azulado frío y **un único cálido** —la luz
+   práctica: las ventanas encendidas, el café devolviendo la luz— que se lleva la atención
+   entera. Dos colores peleando es lo que convierte una imagen en infografía.
+3. **`RIM LIGHT`**: un filo claro, y solo en el canto que mira al foco. Separa el objeto del
+   fondo **sin dibujarle contorno**. Y es lo que hace que se vea nítido: lo que el ojo lee
+   como definición es un borde claro pegado a uno oscuro.
+4. **Profundidad por capas**: algo delante en negro puro, el tema en medio, el fondo lavado
+   por la atmósfera. Una sola capa se ve plana por bien dibujada que esté.
+
+### "Más HD" no se arregla con píxeles
+
+El render ya sale a 1080×1920. Lo que se percibe como nitidez es **contraste local**, no
+resolución: la casa en modo cine se ve más definida que la plana con exactamente los mismos
+píxeles. Subir la resolución solo sube el tiempo de render.
+
+### El fotograma propio, que resolvió el problema del color de regalo
+
+Las piezas de cine traen **su propio fondo con sus bordes**, como un fotograma. Eso las mete
+en `MATERIAL_PROPIO` (`socio/vistas.tsx`), la lista que ya existía para `foto`, `pedido` y
+`lista`: **no se tiñen con la piel, se incrustan en ella**. Así desaparece de golpe la pelea
+con el `filtroObjeto` que hundía la versión a color — en la piel de cartel la taza menta salía
+verde botella con el café rosa salmón.
+
+### La cámara: lo que convierte el dibujo en metraje
+
+Raymond, en la misma frase: *"que junto con la animación podemos hacer un formato fluido como
+grabado que parezca con estabilizador y a 60fps"*. Las capas del punto 4 existen para esto.
+
+- **Dolly lento**: acercamiento constante y pequeñísimo. Si se nota, está mal. Lo que tiene
+  que notarse es que la imagen **nunca** está quieta, no hacia dónde va.
+- **Deriva del operador**: dos senos de periodo que no es múltiplo uno del otro, con amplitud
+  de pocos píxeles. Un solo seno se oye como un bucle a los tres segundos. Eso es lo que hace
+  un estabilizador de verdad: no quita el movimiento del cuerpo, lo suaviza.
+- **PARALLAX**: cada capa multiplica el movimiento por su factor (1,9 lo que está pegado al
+  objetivo · 1 el tema · 0,3 el fondo). **Sin esto no hay nada que ganar con haber dibujado en
+  capas**: la escena entera se desliza como una postal.
+- **La viñeta no se mueve.** Va pegada al objetivo, es el borde del encuadre.
+
+La cámara vive dentro de la pieza (`useCurrentFrame`), no en el motor: así ninguna firma
+cambia y la hoja de contacto —que congela un frame— sigue funcionando igual.
+
+### Lo que costó una pasada
+
+**Un objeto a contraluz sigue necesitando SILUETA.** La taza iba del mismo valor que el fondo:
+en grande era elegante y a tamaño de columna una mancha, solo se veían el filo de luz y el
+café. Se le sube el valor al cuerpo y se le deja en la masa oscura **solo el lado por donde no
+entra la luz**. Es la regla 3 de §20 otra vez, disfrazada.
+
+### Dónde NO va el modo cine
+
+En las columnas de un `partido`. Ahí el cuadro mide 376 px, el negro se come el dibujo y lo
+que hace falta es silueta limpia en una tinta. El modo cine es para el objeto protagonista —
+uno o dos por reel, a pantalla grande.

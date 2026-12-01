@@ -6,6 +6,7 @@ import { ReelLateral, duracionLateral } from "./ReelLateral";
 import { ContactoLateral } from "./ContactoLateral";
 import { ReelObjetos, ContactoObjetos, duracionObjetos } from "./ReelObjetos";
 import { ReelSocio, ContactoSocio, duracionSocio, altoContacto } from "./ReelSocio";
+import { PruebaCine } from "./PruebaCine";
 import { GUION_DEMO } from "./socio/guiones";
 import { ReelEscenaReal } from "./ReelEscenaReal";
 import { HistoriaVertical, historiaVerticalSchema } from "./HistoriaVertical";
@@ -156,6 +157,19 @@ export const MyComposition = () => {
         width={1080}
         height={1920}
         defaultProps={GUION_DEMO}
+      />
+      {/*
+        Banco de pruebas del modo cine: una sola pieza a pantalla completa, a 60 fps. Sirve
+        para mirar el movimiento de camara sin renderizar un reel entero.
+      */}
+      <Composition
+        id="PruebaCine"
+        component={PruebaCine}
+        durationInFrames={300}
+        fps={60}
+        width={1080}
+        height={1920}
+        defaultProps={{ pieza: "casa" }}
       />
       {/* Hoja de contacto del motor nuevo: todas las escenas en una imagen, 25 s en vez de 15 min. */}
       <Composition
