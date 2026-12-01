@@ -141,7 +141,13 @@ export type PiezaId =
    * El resto del fondo de armario (`socio/cosas.tsx`). `persona` es una figura que ESTÁ, sin
    * cara ni gesto: lo descartado en §20 fue el personaje que ACTÚA.
    */
-  | "carro" | "perro" | "gato" | "telefono" | "reloj" | "persona";
+  | "carro" | "perro" | "gato" | "telefono" | "reloj" | "persona"
+  /**
+   * PRUEBA DE ACABADO (`socio/acabado.tsx`), a propósito fuera de `scripts/reel_visual.py`:
+   * existen para poder compararlas con la taza y la casa planas, el cerebro todavía no las
+   * puede pedir.
+   */
+  | "tazaReal" | "casaReal";
 
 export type MensajeChat = {
   de: "ellos" | "tu" | "socio";
