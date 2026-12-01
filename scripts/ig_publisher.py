@@ -719,6 +719,74 @@ def obtener_mejores_horas_ig(cfg: dict[str, str] | None = None, *, forzar: bool 
     return {"ok": True, "mejores_horas_utc": mejores_utc, "por_hora": por_hora}
 
 
+# ------------------------------------------------ las franjas fijas del reel
+#
+# Raymond, 30-nov, viendo que los tres reels del día habían salido a las 10:49, 12:11 y 14:47:
+# *"las horas están raras, siento que los 2 reels fuertes siempre deberían ser 1pm y 6pm"*, y
+# *"si hay otro que va a salir extra por cualquier motivo, que salga a las 8pm"*.
+#
+# Tenía razón y la causa no era la que parecía. La hora la decidía `_mejor_momento_para_publicar`
+# con `ig_mejores_horas_utc` —las seis horas con más seguidores conectados según Meta— pero esa
+# métrica NUNCA LLEGÓ: `online_followers` no se sirve para cuentas con pocos seguidores, así que
+# el ajuste estaba vacío y la función devolvía «sin_datos_de_horario_aun» = publica ya. Lo único
+# que separaba las piezas era la pausa orgánica de 75 min, y por eso el día entero salía en
+# bloque por la mañana: en cuanto había piezas listas, fuera.
+#
+# Las franjas fijas MANDAN sobre el aprendizaje de Meta. Si algún día esa métrica empieza a
+# llegar, no puede mover la publicación de la 1pm: un horario que el dueño eligió no se negocia
+# con un promedio, y además lo que Meta mide es cuándo hay gente conectada, no cuándo esa gente
+# se para a ver un reel de venta.
+FRANJAS_REEL = (13, 18, 20)   # hora LOCAL: los dos fuertes y el extra
+
+# Cuánto sigue abierta una franja después de su hora.
+#
+# No es un margen de cortesía: el cerebro late cada 15 min y el Mac puede estar dormido, en
+# render o sin internet justo a la hora en punto. Con una ventana de dos horas una franja
+# perdida se recupera sola; sin ella, un portátil cerrado a la 1pm se come el reel del día.
+# No llega a pisar la franja siguiente porque la de las 18:00 cierra a las 20:00, que es
+# justo cuando abre la del extra.
+MINUTOS_FRANJA = 120
+
+
+def _franja_de_reel(ahora: datetime | None = None) -> int | None:
+    """La franja abierta en este momento, o None si no toca reel."""
+    ahora = ahora or datetime.now()
+    for hora in sorted(FRANJAS_REEL, reverse=True):
+        inicio = ahora.replace(hour=hora, minute=0, second=0, microsecond=0)
+        if inicio <= ahora < inicio + timedelta(minutes=MINUTOS_FRANJA):
+            return hora
+    return None
+
+
+def _reel_ya_salio_en_franja(franja: int, ahora: datetime | None = None) -> bool:
+    """¿Ya se publicó un reel en esta franja de hoy?
+
+    Se cuenta por la hora REAL de publicación y no con un contador aparte: así el sistema no
+    puede desincronizarse con la realidad, y si una franja se perdió del todo no se "debe"
+    nada — cada franja da un reel o ninguno, nunca dos seguidos para ponerse al día.
+    """
+    ahora = ahora or datetime.now()
+    inicio = ahora.replace(hour=franja, minute=0, second=0, microsecond=0)
+    fin = inicio + timedelta(minutes=MINUTOS_FRANJA)
+    try:
+        publicados = database.list_content(estado="publicado", limit=40)
+    except Exception:  # noqa: BLE001 — sin BD legible, que no bloquee la publicación
+        return False
+    for pieza in publicados:
+        if str(pieza.get("tipo") or "").strip().lower() != "video":
+            continue
+        marca = str(pieza.get("published_at") or "").strip()
+        if not marca:
+            continue
+        try:
+            cuando = datetime.strptime(marca[:19], "%Y-%m-%d %H:%M:%S")
+        except ValueError:
+            continue
+        if inicio <= cuando < fin:
+            return True
+    return False
+
+
 def _mejor_momento_para_publicar(cfg: dict[str, str]) -> tuple[bool, str]:
     """True si ahora es buena hora (o no hay dato aún). False = esperar una hora mejor hoy."""
     if not database.DB_PATH.exists():
@@ -1103,9 +1171,13 @@ def ciclo_publicacion_autonoma(*, cfg: dict[str, str] | None = None, dry_run: bo
         except Exception:
             pass  # el aprendizaje de horario nunca debe bloquear la publicación
 
-    es_buen_momento, razon_horario = _mejor_momento_para_publicar(cfg)
-    if not es_buen_momento:
-        return {"ejecutado": False, "dry_run": dry_run, "razon": razon_horario, "estado": est}
+    # LAS FRANJAS FIJAS MANDAN. Si estamos dentro de una, no se le pregunta a Meta: un horario
+    # que el dueño eligió no se negocia con un promedio de seguidores conectados.
+    franja = _franja_de_reel()
+    if franja is None:
+        es_buen_momento, razon_horario = _mejor_momento_para_publicar(cfg)
+        if not es_buen_momento:
+            return {"ejecutado": False, "dry_run": dry_run, "razon": razon_horario, "estado": est}
 
     # Pausa orgánica entre publicaciones del mismo día para no saturar en un solo minuto.
     lims = limites_diarios_ig(cfg)
@@ -1135,6 +1207,27 @@ def ciclo_publicacion_autonoma(*, cfg: dict[str, str] | None = None, dry_run: bo
     listas = database.list_content(estado="generado", limit=25)
     if not listas:
         return {"ejecutado": False, "dry_run": dry_run, "razon": "sin_piezas_generadas", "estado": est}
+
+    # El filtro de franja se aplica a la LISTA DE CANDIDATAS y no a la pieza ya elegida: si el
+    # reel no puede salir ahora pero hay una historia lista, la historia sale. Al revés —elegir
+    # primero y bloquear después— un reel fuera de hora dejaría el día sin publicar nada aunque
+    # hubiera otra cosa que sí podía salir.
+    #
+    # Y las franjas son SOLO para el reel. Una historia dura 24 h, no compite por el sitio del
+    # feed ni por la misma atención, así que se queda como estaba: puede salir cuando toque.
+    if franja is None or _reel_ya_salio_en_franja(franja):
+        sin_reels = [p for p in listas if str(p.get("tipo") or "").strip().lower() != "video"]
+        if not sin_reels:
+            proxima = next((h for h in sorted(FRANJAS_REEL) if h > datetime.now().hour), FRANJAS_REEL[0])
+            return {
+                "ejecutado": False,
+                "dry_run": dry_run,
+                "razon": (f"reel_ya_publicado_en_la_franja_de_las_{franja}"
+                          if franja is not None else f"esperando_franja_de_reel_{proxima}"),
+                "franjas": list(FRANJAS_REEL),
+                "estado": est,
+            }
+        listas = sin_reels
 
     # EL PORTERO DE LA PUERTA, y la regla de Raymond que manda sobre él:
     #
