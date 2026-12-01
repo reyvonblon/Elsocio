@@ -24,7 +24,8 @@
   `.env` pasado de 644 a **600**. Los patrones van calibrados: `EA[A-Z]\w{40,}` saltaba dentro de un
   hash `integrity:` de package-lock y el auditor se detectaba a sí mismo. **Pendiente de Raymond:
   rotar la clave de Anthropic y el token de IG** — se imprimieron en pantalla el 01-dic.
-- **`contexto/CONSULTA_EXTERNA.md`**: prompt autocontenido para una Claude ajena. Pregunta principal,
+- **`contexto/CONSULTA_EXTERNA.md`**: prompt autocontenido para una IA ajena (el amigo usa
+  Antigravity, así que va neutro de asistente y avisa de que NO es tarea de código). Pregunta principal,
   **el techo de las 200 vistas** (ninguna pieza ha pasado de 191 con 7 seguidores); después el correo
   frío (244 leads, 0 interesados) y el modelo de negocio. Sin claves ni nombres de clientes.
 - **Presupuesto pactado en 0,75 USD/día y REPARTIDO por lo medido** (`.env`): contenido **0,35**

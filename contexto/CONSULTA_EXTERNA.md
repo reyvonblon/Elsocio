@@ -1,14 +1,17 @@
-# Consulta para una Claude externa — El Socio
+# Consulta para una IA externa — El Socio
 
-> **Cómo usar esto:** copia TODO lo que hay debajo de la línea y pégaselo a tu Claude.
-> No hace falta que tenga acceso a ningún repositorio: aquí va todo el contexto y los datos
-> son reales y medidos. No hay claves ni datos de clientes dentro de este archivo.
+> **Cómo usar esto:** copia TODO lo que hay debajo de la línea y pégaselo a tu asistente
+> (Antigravity, ChatGPT, Claude, el que uses). **No hace falta que tenga acceso a ningún
+> repositorio ni que abra una carpeta de proyecto**: no es una tarea de código, es una
+> consulta de negocio y aquí va todo el contexto. Los datos son reales y medidos. No hay
+> claves ni datos de clientes dentro de este archivo.
 
 ---
 
 Hola. Te escribo de parte de un amigo que está montando un negocio y necesita una segunda
-opinión independiente. No tienes acceso a su código y no hace falta: abajo va todo lo que
-necesitas, con números medidos, no estimados.
+opinión independiente. **Esto no es una tarea de programación**: no tienes que abrir ningún
+proyecto, leer código ni escribir archivos. Es una consulta de estrategia, y abajo va todo lo
+que necesitas, con números medidos, no estimados. Respóndeme en el chat.
 
 ## Qué es el negocio
 
