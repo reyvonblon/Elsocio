@@ -833,3 +833,53 @@ misma tinta (cara `0,82` · costado `0,46` · canto `0,62`) y pocas cosas.
 - Las costuras de la prenda en acento y a trazos **gruesos**: con 2 px no se veían, y son la
   mitad del sentido de esa pieza — separan "una camiseta" de "una camiseta que alguien tiene
   que fabricar".
+
+### §20 ter — Veintiséis objetos de golpe, y las cuatro reglas que ya no cuestan tres pasadas
+
+§20 dejó escrito que el repertorio visual es el cuello de botella y no el plan. Esta sesión lo
+atacó entero: tres nichos que no tenían **ni un solo objeto propio** (video, restaurantes y
+bares, herramientas internas) y un fondo de armario para el nicho que venga.
+
+- `socio/rodaje.tsx` — cámara, claqueta, `montaje`/`montajeOk`, pantallaReel.
+- `socio/mesa.tsx` — `plato`/`platoOk`, mesaPuesta, taza, barra.
+- `socio/oficina.tsx` — `carpetas`/`carpetasOk`, archivador, tablero, caja.
+- `socio/lugares.tsx` — casa, edificio, `local`/`localLleno`, mapaPunto.
+- `socio/cosas.tsx` — carro, perro, gato, teléfono, reloj, persona.
+
+**Cinco pares con dos lecturas**, que es lo que mejor ha funcionado desde la cocina: los
+mismos cinco clips tirados y cuadrados, el mismo plato con los mismos tres elementos servido
+y emplatado, las mismas cinco carpetas en montón y en fila, el mismo local un martes y otro
+martes. Dos objetos distintos dicen "dos cosas"; la misma geometría dice "lo mismo, y una de
+las dos te ahorra el problema".
+
+La receta de §20 (planos que tapan · cara 0,82 / costado 0,46 / canto 0,62 · lo importante es
+lo más marcado · pocas cosas) se aplicó desde el primer trazo y aguantó: de veintiséis piezas,
+solo seis necesitaron una segunda pasada. Lo que falló fue siempre otra cosa:
+
+1. **Cinco superficies claras pegadas no son cinco objetos, son un muro.** Las carpetas de
+   pie, rectas y juntas, se leían como una valla. Lo que las devuelve a ser objetos es que
+   estén TODAS inclinadas igual y apoyadas en una guía: el ojo lee el canto de cada una.
+2. **Dentro de una superficie clara no se puede dibujar en claro.** La esfera del reloj se
+   rellenó a 0,9 y encima fueron las marcas en la misma tinta a 0,26: sobre un fondo ya claro
+   bajar la opacidad no oscurece nada, así que quedó un plato blanco con una raya. Esto se
+   dibuja **en claro sobre transparente**: el detalle se recorta contra lo OSCURO, así que la
+   esfera va casi vacía y el aro lleva todo el valor. Es la regla 3 vista del revés.
+3. **Un contorno largo que da la vuelta al animal entero no controla nada.** El perro salió de
+   un solo `path` y el cuello y el lomo venían de la misma curva: se leía como una vaca con la
+   cabeza torcida. En piezas separadas —cuerpo horizontal, cabeza más arriba, cuatro patas—
+   cada trozo se corrige solo.
+4. **Una silueta de animal se reconoce por tres rasgos, y hay que elegirlos.** Perro: oreja
+   caída, hocico largo, cuerpo horizontal. Gato: orejas de punta, cuerpo vertical sentado,
+   cola barriendo el suelo **por delante** de las patas (enroscada hacia arriba por detrás
+   parecía el asa de una taza).
+
+Y la nota de la cola del local: las siluetas caían encima de la puerta, que es la nota de
+acento, y salían recortadas en azul. **Una figura se pone contra el valor neutro**, nunca
+contra la única mancha de color del cuadro.
+
+Sobre las personas: siguen descartados los formatos con personaje —§20— porque un personaje
+que ACTÚA no se consigue con código. Una silueta que ESTÁ (de pie, en fila) sí: sin cara, sin
+gesto y sin animación propia. `persona` y la cola de `localLleno` son eso.
+
+Y lo de siempre: la gorra, la camiseta y el rótulo del local van **lisos**. Ningún objeto
+lleva el diseño de un cliente, ni dicho ni quemado en pantalla.

@@ -12,6 +12,7 @@ import { Camara, Claqueta, Montaje, PantallaReel } from "./rodaje";
 import { Barra, MesaPuesta, Plato, Taza } from "./mesa";
 import { Archivador, Caja, Carpetas, Tablero } from "./oficina";
 import { Casa, Edificio, Local, MapaPunto } from "./lugares";
+import { Carro, Gato, Perro, Persona, Reloj, Telefono } from "./cosas";
 
 /**
  * LO QUE SE VE. Una vista por cada `Ve` del guion.
@@ -433,6 +434,12 @@ const PIEZA: Record<PiezaId, (acento: string, ancho: number) => React.ReactNode>
   local: (a, w) => <Local acento={a} ancho={w} />,
   localLleno: (a, w) => <Local lleno acento={a} ancho={w} />,
   mapaPunto: (a, w) => <MapaPunto acento={a} ancho={w} />,
+  carro: (a, w) => <Carro acento={a} ancho={w} />,
+  perro: (a, w) => <Perro acento={a} ancho={w} />,
+  gato: (a, w) => <Gato acento={a} ancho={w} />,
+  telefono: (a, w) => <Telefono acento={a} ancho={w} />,
+  reloj: (a, w) => <Reloj acento={a} ancho={w} />,
+  persona: (a, w) => <Persona acento={a} ancho={w} />,
 };
 
 /**
@@ -475,6 +482,12 @@ const PIEZA_CHICA: Partial<Record<PiezaId, (acento: string, ancho: number) => Re
   local: (a) => <Local acento={a} ancho={376} />,
   localLleno: (a) => <Local lleno acento={a} ancho={376} />,
   mapaPunto: (a) => <MapaPunto acento={a} ancho={376} />,
+  carro: (a) => <Carro acento={a} ancho={376} />,
+  perro: (a) => <Perro acento={a} ancho={376} />,
+  gato: (a) => <Gato acento={a} ancho={376} />,
+  telefono: (a) => <Telefono acento={a} ancho={376} />,
+  reloj: (a) => <Reloj acento={a} ancho={376} />,
+  persona: (a) => <Persona acento={a} ancho={376} />,
   plano: (a) => <Chica esc={0.42}><Plano resaltado={2} acento={a} /></Chica>,
   // Como el croquis: la habitacion no se encoge con `scale`, se le pide el ancho que cabe.
   // Escalada, el rodapie y las patas se vuelven un pelo y el cuarto amoblado deja de

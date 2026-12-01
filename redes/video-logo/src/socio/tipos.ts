@@ -136,7 +136,12 @@ export type PiezaId =
    * para cualquiera. `local` y `localLleno` son EL MISMO local —mismo toldo, mismo
    * escaparate— un día sin nadie y un día con cola: "tu local, un martes".
    */
-  | "casa" | "edificio" | "local" | "localLleno" | "mapaPunto";
+  | "casa" | "edificio" | "local" | "localLleno" | "mapaPunto"
+  /**
+   * El resto del fondo de armario (`socio/cosas.tsx`). `persona` es una figura que ESTÁ, sin
+   * cara ni gesto: lo descartado en §20 fue el personaje que ACTÚA.
+   */
+  | "carro" | "perro" | "gato" | "telefono" | "reloj" | "persona";
 
 export type MensajeChat = {
   de: "ellos" | "tu" | "socio";
