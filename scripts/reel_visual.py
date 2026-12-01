@@ -38,7 +38,8 @@ PIEZAS = ("ficha", "agenda", "plano", "cuarto", "cuartoOk", "grid", "gridMal",
           "libro", "libroSerie", "gorra", "prenda",
           "camara", "claqueta", "montaje", "montajeOk", "pantallaReel",
           "plato", "platoOk", "mesaPuesta", "taza", "barra",
-          "carpetas", "carpetasOk", "archivador", "tablero", "caja")
+          "carpetas", "carpetasOk", "archivador", "tablero", "caja",
+          "casa", "edificio", "local", "localLleno", "mapaPunto")
 
 # Qué vistas pertenecen a cada visual dominante del plan. Al menos la mitad de los bloques
 # tiene que salir de la familia que pidió el plan; el resto puede respirar.
@@ -173,7 +174,11 @@ def esquema_plano() -> dict:
                           "pestañas escalonadas. Los dos juntos en un `partido` enseñan qué cuesta "
                           "encontrar una cosa · archivador = un archivador con un cajón abierto · "
                           "tablero = un tablero de tareas en tres columnas · caja = una caja de "
-                          "cartón abierta (un pedido, un envío, una entrega).")},
+                          "cartón abierta (un pedido, un envío, una entrega) · casa = una casa · "
+                          "edificio = un bloque de oficinas · local = un local con toldo, sin nadie "
+                          "delante · localLleno = ESE MISMO local con cola en la puerta. Los dos "
+                          "juntos en un `partido` dicen «tu local, un martes» · mapaPunto = un mapa "
+                          "con un punto marcado.")},
             "items": {"type": "array", "description": "barras: 2 o 3 barras comparadas.",
                       "items": {"type": "object", "additionalProperties": False, "properties": {
                           "et": {**txt, "description": "Nombre de la barra, corto."},

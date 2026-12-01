@@ -130,7 +130,13 @@ export type PiezaId =
    * cinco carpetas tiradas en un montón y puestas de pie con las pestañas escalonadas: no
    * son cinco malas y cinco buenas, son las que la empresa ya tiene.
    */
-  | "carpetas" | "carpetasOk" | "archivador" | "tablero" | "caja";
+  | "carpetas" | "carpetasOk" | "archivador" | "tablero" | "caja"
+  /**
+   * Fondo de armario de sitios (`socio/lugares.tsx`), que no son de ningún nicho y sirven
+   * para cualquiera. `local` y `localLleno` son EL MISMO local —mismo toldo, mismo
+   * escaparate— un día sin nadie y un día con cola: "tu local, un martes".
+   */
+  | "casa" | "edificio" | "local" | "localLleno" | "mapaPunto";
 
 export type MensajeChat = {
   de: "ellos" | "tu" | "socio";
