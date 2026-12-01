@@ -8,14 +8,17 @@
 - **El motor ya sabe dibujar una habitación (2026-11-30, §20).** `socio/habitacion.tsx`: el mismo cuarto vacío y amoblado, perspectiva de un punto con los muebles puestos en coordenadas de PLANTA. Sustituye a `AntesDespues`, que eran cuatro rectángulos de colores — el mismo fallo de §18 bis en la pieza de al lado. Tres lecciones: un volumen translúcido es una caja de cristal (tapa 0,88 · frente ×0,72 · costado ×0,46, que TAPEN), el cuarto se apaga para que los muebles resalten, y menos cosas que se lean. Y con ello **tres fallos de maquetación** que solo se disparan con `visual: objeto` sobre piel sin soporte propio (5 de 8 formatos): la etiqueta se iba del cuadro con el objeto, el objeto pisaba el subtítulo (que no se puede bajar: a 400 px está la botonera de IG) y una palabra gigante se salía por la izquierda. `PIEZA` recibe ahora el ancho que le queda, como el resto de vistas.
 
 ## En prueba / Pendiente
-- **Costo real medido en vivo (01-dic), con los precios del código.** Cortar la llamada de
-  cierre en frío bajó el lead de **0,0264 a 0,0137 USD (−48 %)**: una llamada por lead en vez de
-  cinco, verificado con los 8 correos de las 11:59 (0,1099 USD los ocho). **Un día completo cuesta
-  ahora ~0,50 USD**: ventas 15 correos ≈ 0,21 + contenido 6 piezas en UNA corrida ≈ 0,29. Justo en
-  el tope, sin margen para un reintento → **el número cómodo es 0,60/día**. **Lo único que queda
-  por podar es el system prompt**: 100.889 chars / ~28.000 tokens / 134 secciones, y escribir su
-  caché cuesta **0,127 USD cada día**; a ~12k el día quedaría en **~0,43** y cabría de sobra en
-  0,50. Es la guía de estilo de Raymond, así que no se toca sin que lo diga.
+- **Presupuesto pactado en 0,75 USD/día y REPARTIDO por lo medido** (`.env`): contenido **0,35**
+  (cuesta 0,29: 6 piezas en UNA corrida, de los cuales 0,127 son solo escribir el caché del system
+  prompt) y a ventas le quedan **0,40** blindados para gastar 0,21 (`CONTENT_SALES_RESERVE_USD=0.25`).
+  Subir el total sin tocar el reparto le daba todo el aumento a ventas —el lado que no lo necesita—
+  y contenido se cortaba igual. **Se reajusta cuando se arregle la segmentación del correo**: ahí
+  ventas pedirá más y este reparto deja de valer. Antes costaba 0,74/día contra un tope de 0,50, por
+  eso el motor se apagaba a media mañana sin avisar. Lo que lo bajó: **el turno de cierre en frío**
+  (0,0264 → **0,0137 por lead, −48 %**, una llamada en vez de cinco; verificado con los 8 correos de
+  las 11:59, 0,1099 los ocho). **Pendiente, la última grasa gorda:** el system prompt son 100.889
+  chars / ~28.000 tokens / 134 secciones y su caché cuesta 0,127 cada día; a ~12k el día bajaría a
+  ~0,43. Es la guía de estilo de Raymond, no se toca sin que lo diga.
 - **Excepción de tope con caducidad** (`settings.max_usd_excepcion` = `{"usd":…, "hasta":"YYYY-MM-DD"}`,
   la lee `sales_agent.leer_configuracion`): sube el tope SOLO ese día y se apaga sola. Subirlo en
   `.env` para terminar un día se queda subido para siempre y nadie se acuerda de bajarlo.
