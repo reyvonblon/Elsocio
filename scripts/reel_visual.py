@@ -144,6 +144,20 @@ OBLIGATORIOS_ARMADA: dict[str, tuple[str, ...]] = {
     "sello": ("texto",),
 }
 
+def _texto_campos_obligatorios() -> str:
+    """La regla "cada vista exige SUS campos", escrita desde `OBLIGATORIOS`.
+
+    Estaba solo en el validador: el modelo elegía `chat` sin `mensajes` o `barras` sin
+    `items`, la pieza se rechazaba y la llamada —0,11-0,15 USD— se tiraba entera. Copiarla
+    a mano al esquema sería dejar que se desincronicen; se genera del mismo diccionario.
+    """
+    partes = [f"{v} exige {' y '.join(repr(c) for c in campos)}"
+              for v, campos in OBLIGATORIOS.items() if campos]
+    return ("OBLIGATORIO: cada vista pide SUS campos y sin ellos la pieza entera se rechaza — "
+            + " · ".join(partes)
+            + ". Si no tienes con qué llenarlos, elige otra vista en vez de dejarlos vacíos.")
+
+
 MAX_TEXTO = 46        # la palabra gigante no puede ser una frase
 MAX_ETIQUETA = 22
 MAX_PIE = 90
@@ -174,7 +188,8 @@ def esquema_plano() -> dict:
                        "chat = una conversación real con quien escribe y qué se contesta · "
                        "bandeja = mensajes sin responder · agenda = la semana con sus huecos · "
                        "partido = pantalla partida A contra B · lista = puntos numerados · "
-                       "pieza = uno de los objetos ya dibujados · sello = una estampa de cierre.")},
+                       "pieza = uno de los objetos ya dibujados · sello = una estampa de cierre.\n"
+                       + _texto_campos_obligatorios())},
             "anim": {"type": "string", "enum": list(ANIMACIONES),
                      "description": (
                          "CÓMO SE MUEVE. Un verbo con intención, no un efecto: cuenta (solo sobre un "
@@ -238,7 +253,11 @@ def esquema_plano() -> dict:
                           "la puerta, recortada contra la luz del escaparate. REGLA: si un reel "
                           "usa una de estas, TODAS sus piezas tienen que ser de esta familia — una "
                           "pieza nocturna entre piezas planas se lee como un error de montaje.")},
-            "items": {"type": "array", "description": "barras: 2 o 3 barras comparadas.",
+            "items": {"type": "array",
+                      "description": ("barras: OBLIGATORIO si `ve` es 'barras', y van 2 o 3, cada "
+                                      "una con su `et` (nombre). Una barra sola, o sin nombre, "
+                                      "TUMBA la pieza entera: no hay comparación que mostrar. Si "
+                                      "no tienes dos cosas que comparar, usa otro `ve`."),
                       "items": {"type": "object", "additionalProperties": False, "properties": {
                           "et": {**txt, "description": "Nombre de la barra, corto."},
                           "valor": {**txt, "description": "Lo que se lee a la derecha ('2 días'). Sin moneda."},

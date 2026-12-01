@@ -888,7 +888,14 @@ class AgenteVentas:
 
     def _log(self, herramienta: str, *, argumentos: str = "", resultado: str = "",
              uso: dict | None = None, costo_usd: float = 0.0, bloqueado: str = "") -> None:
-        if self.dry_run:
+        # `--dry-run --con-api` SÍ llama a la API y SÍ cuesta. No anotarlo dejaba un gasto
+        # REAL invisible para el tope diario y para el panel: el 2026-12-01 se fueron ~0,73 USD
+        # por este agujero probando el prompt podado, sin que nada lo registrara. En seco se
+        # sigue sin tocar la BD, pero lo que se PAGA se anota siempre: un gasto que nadie ve
+        # es un tope que no blinda nada.
+        if self.simulado:
+            return
+        if self.dry_run and not costo_usd:
             return
         u = uso or {}
         database.log_agent_action(

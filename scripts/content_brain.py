@@ -30,6 +30,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 from datetime import date
 from pathlib import Path
@@ -219,8 +220,13 @@ _PROPIEDADES_PIEZA = {
     },
 }
 
+# `planos` iba descrito como "EL STORYBOARD, y es obligatorio" en prosa pero fuera de
+# `required`: con `strict` eso significa que el modelo PUEDE omitirlo, y lo omitía. Dos veces
+# el 2026-12-01 ("hay 5 frases y 0 planos") a 0,11-0,15 USD la llamada tirada. Una regla en el
+# texto se diluye; en `required` la hace cumplir la API. Para las piezas que no son Reel, su
+# propia descripción ya dice que va "[]", así que exigirlo no les cambia nada.
 _CAMPOS_REQUERIDOS_PIEZA = [
-    "tipo", "nicho", "gancho", "bloques", "cierre", "caption", "escena", "etiquetas"
+    "tipo", "nicho", "gancho", "bloques", "cierre", "caption", "escena", "etiquetas", "planos"
 ]
 
 HERRAMIENTA_PIEZA = [
@@ -402,12 +408,50 @@ def calcular_faltantes_hoy(conf: dict[str, object]) -> list[str]:
     return cola[:cupo_restante]
 
 
+# Qué parte de la guía de estilo viaja al modelo. El archivo entero son 71.312 chars y es el
+# cuaderno de laboratorio del MOTOR: tiempos de render, por qué murieron seis formatos, qué
+# costó una pasada de hojas de contacto, §18 bis/ter/quater, §20 bis/ter, §21 bis/ter/quater.
+# Eso es el registro de Raymond y se queda INTACTO en disco — aquí solo se elige qué se manda.
+# Mandarlo entero costaba 0,127 USD de caché cada día (un tercio del presupuesto de contenido)
+# y encima le enseñaba cosas FALSAS: §7 y §8 describen `toma`/`lado`/`foco`/`tarjeta`, que son
+# el vocabulario de `ReelMundo` —descartado—, mientras el vigente (`ve`/`anim`/`marca`) ya
+# viaja en el esquema de la herramienta. Solo pasan las secciones que dicen cómo ESCRIBIR y
+# que siguen siendo ciertas. Para devolver una sección al prompt, basta añadirla aquí.
+SECCIONES_GUIA_AL_MODELO = (
+    "## 2. Estructura de guion",
+    "## 4. Qué NO copiar",
+    "## §19 EL LARGO NO LO DECIDE EL RITMO",
+)
+
+
+def _guia_podada(texto: str) -> str:
+    """Las secciones de `SECCIONES_GUIA_AL_MODELO` con su contenido hasta el próximo título.
+
+    Si una deja de existir, revienta en vez de seguir: un prompt que encoge en silencio es
+    un modelo que dejó de saber el presupuesto de palabras y nadie se entera hasta la factura.
+    """
+    lineas = texto.split("\n")
+    cortes = [i for i, l in enumerate(lineas) if re.match(r"^#{1,3} ", l)] + [len(lineas)]
+    bloques = {lineas[cortes[k]]: lineas[cortes[k]:cortes[k + 1]] for k in range(len(cortes) - 1)}
+    salida = []
+    for prefijo in SECCIONES_GUIA_AL_MODELO:
+        titulo = next((t for t in bloques if t.startswith(prefijo)), None)
+        if titulo is None:
+            raise SystemExit(
+                f"guia-estilo-video.md ya no tiene la sección '{prefijo}'. Si la renombraste, "
+                "actualiza SECCIONES_GUIA_AL_MODELO en content_brain.py."
+            )
+        salida.append("\n".join(bloques[titulo]).rstrip())
+    return "\n\n".join(salida)
+
+
 def construir_system_prompt_contenido() -> str:
     """Prompt estable cacheado (`ephemeral`) para pensar contenido con criterio de socio."""
     partes = [sales_agent.construir_system_prompt()]
     for ruta in (GUIA_VIDEO_FILE, FRASES_FILE):
         if ruta.exists():
-            partes.append(ruta.read_text(encoding="utf-8").strip())
+            crudo = ruta.read_text(encoding="utf-8").strip()
+            partes.append(_guia_podada(crudo) if ruta == GUIA_VIDEO_FILE else crudo)
     partes.append(
         "## Tu rol ahora: Director Creativo Autónomo de El Socio\n"
         "- No eres un community manager genérico: hablas con voz de socio con estatus, calma y verdad incómoda.\n"
@@ -732,7 +776,14 @@ class CerebroContenido:
 
     def _log(self, herramienta: str, *, argumentos: str = "", resultado: str = "",
              uso: dict | None = None, costo_usd: float = 0.0, bloqueado: str = "") -> None:
-        if self.dry_run:
+        # `--dry-run --con-api` SÍ llama a la API y SÍ cuesta. No anotarlo dejaba un gasto
+        # REAL invisible para el tope diario y para el panel: el 2026-12-01 se fueron ~0,73 USD
+        # por este agujero probando el prompt podado, sin que nada lo registrara. En seco se
+        # sigue sin tocar la BD, pero lo que se PAGA se anota siempre: un gasto que nadie ve
+        # es un tope que no blinda nada.
+        if self.simulado:
+            return
+        if self.dry_run and not costo_usd:
             return
         u = uso or {}
         database.log_agent_action(

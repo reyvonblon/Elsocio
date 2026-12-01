@@ -20,9 +20,24 @@
   `cola_llena` cuando lo enviado hoy más TODA la cola pendiente (la de ayer también ocupa turno)
   cubre el límite de envío. **0,11 USD/día** que se tiraban. Dos grasas más ya cortadas: el **turno
   de cierre en frío** (0,0264 → **0,0137 por lead, −48 %**) y los desbordes de reel.
-- **Pendiente, la última grasa:** el system prompt son 100.889 chars / ~28.000 tokens / 134 secciones
-  y escribir su caché cuesta **0,127 cada día**; a ~12k el día bajaría a ~0,32. Es la guía de estilo
-  de Raymond, no se toca sin que lo diga.
+- **System prompt podado (01-dic): 100.889 → 35.666 chars (~28.000 → ~9.900 tokens, −65 %).**
+  `SECCIONES_GUIA_AL_MODELO` en `content_brain.py` elige qué secciones de `guia-estilo-video.md`
+  viajan: **solo §2 Estructura de guion, §4 Qué NO copiar y §19 el presupuesto de palabras**. El
+  archivo queda **INTACTO** en disco (es el cuaderno de Raymond); lo que se podó es lo que se manda.
+  El resto era cuaderno del MOTOR —tiempos de render, por qué murieron seis formatos, §18/§20/§21
+  bis/ter/quater— y encima **enseñaba cosas FALSAS**: §7 y §8 describen `toma`/`lado`/`foco`/`tarjeta`,
+  el vocabulario de `ReelMundo` (descartado), mientras el vigente ya viaja en el esquema. Escribir el
+  caché baja de **0,127 a ~0,045 USD/día**. Si renombran una sección, `_guia_podada` **revienta**: un
+  prompt que encoge en silencio es un modelo que dejó de saber una regla.
+- **Dos agujeros del esquema que tiraban llamadas enteras** (0,11-0,15 USD cada una, y pasaban desde
+  antes de podar): `planos` se describía como obligatorio en prosa pero **no estaba en `required`**,
+  así que el modelo lo omitía ("hay 5 frases y 0 planos"); y cada `ve` exige campos propios
+  (`chat`→`mensajes`, `barras`→`items`…) que solo conocía el validador — ahora esa regla se **genera
+  desde `OBLIGATORIOS`** para que esquema y validador no puedan desincronizarse. Sigue habiendo
+  rechazos en el PRIMER intento de vez en cuando; el reintento por tanda los absorbe.
+- **`--dry-run --con-api` gastaba de verdad sin anotar nada**: el tope diario y el panel no veían ese
+  gasto. El 01-dic se fueron **0,7338 USD** por ahí probando el podado (ya registrados a mano en
+  `agent_log`). Ahora lo que se PAGA se anota siempre, aunque sea en seco; lo que no cuesta, no.
 - **Excepción de tope con caducidad** (`settings.max_usd_excepcion` = `{"usd":…, "hasta":"YYYY-MM-DD"}`,
   la lee `sales_agent.leer_configuracion`): sube el tope SOLO ese día y se apaga sola. Subirlo en
   `.env` para terminar un día se queda subido para siempre y nadie se acuerda de bajarlo.

@@ -989,6 +989,55 @@ class TestMixDiarioStoriesYReservaVentas(BaseAutonoma):
         self.assertEqual(content_brain._piezas_del_bloque({"input": {"piezas": ["x", pieza]}}),
                          ["x", pieza])
 
+    def test_al_modelo_solo_le_viaja_lo_que_dice_como_ESCRIBIR(self) -> None:
+        """El system prompt eran 100.889 chars (~28.000 tokens): escribir su caché costaba
+        0,127 USD CADA día, un tercio del presupuesto de contenido. La guía entera es el
+        cuaderno del MOTOR y encima enseñaba el vocabulario de `ReelMundo`, descartado."""
+        sp = content_brain.construir_system_prompt_contenido()
+        self.assertLess(len(sp), 45000, f"el prompt se volvió a inflar: {len(sp)} chars")
+
+        # Lo que el modelo SÍ necesita para escribir y tiene que seguir llegando.
+        self.assertIn("EL LARGO NO LO DECIDE EL RITMO", sp, "sin esto no sabe el presupuesto")
+        self.assertIn("Qué NO copiar", sp)
+        self.assertIn("Estructura de guion", sp)
+
+        # Vocabulario del motor descartado: enseñárselo es pedirle un storyboard inválido.
+        guia = content_brain.GUIA_VIDEO_FILE.read_text(encoding="utf-8")
+        podada = content_brain._guia_podada(guia)
+        self.assertIn("Storyboard (`planos`)", guia, "la sección sigue en el archivo de Raymond")
+        self.assertNotIn("Storyboard (`planos`)", podada, "pero no viaja al modelo")
+        for muerto in ("ReelMundo", "Tiempos reales de un reel", "§18 quater"):
+            self.assertNotIn(muerto, podada, f"'{muerto}' es cuaderno del motor, no se manda")
+
+    def test_el_gasto_en_seco_con_api_SI_se_anota(self) -> None:
+        """`--dry-run --con-api` llama a la API de verdad y cobra de verdad. No anotarlo
+        dejaba un gasto real invisible para el tope diario y para el panel: el 2026-12-01 se
+        fueron ~0,73 USD por ese agujero. Lo que se paga se anota; lo demás sigue sin tocarse."""
+        respuesta = {"stop_reason": "end_turn", "content": [{"type": "text", "text": "no"}],
+                     "usage": {"input_tokens": 1000, "output_tokens": 100}}
+        cfg = {"ANTHROPIC_API_KEY": "clave-falsa", "SALES_AGENT_MAX_DAILY_USD": "0.50"}
+        antes = database.agent_cost_today_usd()
+        with mock.patch.object(sales_agent, "llamar_api", return_value=respuesta):
+            content_brain.CerebroContenido(cfg, dry_run=True, con_api=True).crear_pieza_del_dia(
+                tipo_forzado="historia", renderizar=False)
+        self.assertGreater(database.agent_cost_today_usd(), antes,
+                           "una llamada pagada en seco tiene que quedar registrada")
+
+        # Y en seco SIN API no se anota nada: ahí no se paga nada.
+        antes = database.agent_cost_today_usd()
+        with mock.patch.object(sales_agent, "llamar_api",
+                               side_effect=AssertionError("dry-run puro no llama a la API")):
+            content_brain.CerebroContenido(cfg, dry_run=True).crear_pieza_del_dia(
+                tipo_forzado="historia", renderizar=False)
+        self.assertEqual(database.agent_cost_today_usd(), antes)
+
+    def test_si_renombran_una_seccion_revienta_en_vez_de_encoger_callado(self) -> None:
+        """Un prompt que encoge solo es un modelo que dejó de saber una regla, y nadie se
+        entera hasta que sale una pieza mala."""
+        with self.assertRaises(SystemExit) as ctx:
+            content_brain._guia_podada("# Otra cosa\n\n## 99. Seccion que no existe\n\ntexto")
+        self.assertIn("SECCIONES_GUIA_AL_MODELO", str(ctx.exception))
+
     def test_el_mix_del_dia_se_reparte_en_tandas_que_caben(self) -> None:
         # Un Reel trae storyboard completo (un plano por frase): va solo en su llamada.
         self.assertEqual(
