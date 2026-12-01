@@ -31,8 +31,11 @@ PATRONES = (
     ("contraseña en texto", r"(?i)(password|contrasena)[\"']?\s*[:=]\s*[\"']?\S{8,}"),
 )
 
-# Donde un churro largo en base64 es NORMAL y no es un secreto.
-RUIDO = ("package-lock.json", "yarn.lock", "pnpm-lock.yaml", "/node_modules/")
+# Donde un churro largo en base64 —o el patrón escrito como texto— es NORMAL y no es un
+# secreto: los locks de npm, las pruebas con valores falsos, y este mismo archivo, que lleva
+# los patrones escritos dentro y se detectaba a sí mismo.
+RUIDO = ("package-lock.json", "yarn.lock", "pnpm-lock.yaml", "/node_modules/",
+         "revisar_secretos.py", "scripts/test_", ".env.example")
 
 # Archivos que DEBEN estar fuera de Git y solo legibles por el dueño.
 PRIVADOS = (".env", "data/el_socio.db")
