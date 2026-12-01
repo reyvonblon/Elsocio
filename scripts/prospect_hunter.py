@@ -821,6 +821,25 @@ _SENALES_DE_NICHO: dict[str, tuple[str, ...]] = {
         "desarrollo web", "pauta", "community manager", "estrategia digital",
         "fotografia de producto", "fotografía de producto", "nuestros clientes",
     ),
+    "autores-kdp-amazon": (
+        "libro", "libros", "autor", "autora", "escritor", "escritora", "editorial",
+        "autopublicacion", "autopublicación", "kindle", "amazon kdp", "manuscrito",
+        "novela", "publicar tu libro", "bestseller",
+    ),
+    "video-reels-marcas": (
+        "reels", "contenido para redes", "video marketing", "creación de contenido",
+        "creacion de contenido", "marca personal", "tienda de", "lanzamiento",
+        "redes sociales", "instagram", "tiktok",
+    ),
+    "contenido-restaurantes-bares": (
+        "restaurante", "bar", "café", "cafe", "cafetería", "cafeteria", "repostería",
+        "reposteria", "pastelería", "pasteleria", "gastronomía", "gastronomia", "menú",
+        "menu", "carta", "reservas", "cócteles", "cocteles", "hamburgues", "sushi", "pizza",
+    ),
+    "herramientas-internas-pymes": (
+        "operación", "operacion", "inventario", "facturación", "facturacion", "logística",
+        "logistica", "bodega", "procesos internos", "cotizaciones", "reportes", "pyme",
+    ),
 }
 
 
@@ -847,6 +866,7 @@ _SENALES_FUERTES: dict[str, tuple[str, ...]] = {
     "agente-whatsapp-citas": (
         "agendar cita", "agenda tu cita", "odontolog", "clinica estetica", "clínica estética",
         "medicina estetica", "medicina estética", "veterinaria", "fisioterapia",
+        "barberia", "barbería",
     ),
     "catalogo-mayorista-digital": (
         "distribuidora", "mayorista", "al por mayor", "lista de precios", "importador",
@@ -859,6 +879,21 @@ _SENALES_FUERTES: dict[str, tuple[str, ...]] = {
     "automatizacion-agencias-estudios": (
         "agencia de marketing", "agencia de publicidad", "branding", "marketing agency",
         "productora audiovisual", "desarrollo web", "diseño gráfico", "graphic design",
+    ),
+    "autores-kdp-amazon": (
+        "amazon kdp", "kindle direct", "autopublicación", "autopublicacion",
+        "editorial independiente", "manuscrito",
+    ),
+    "video-reels-marcas": (
+        "producción de reels", "produccion de reels", "video marketing", "social media video",
+    ),
+    "contenido-restaurantes-bares": (
+        "restaurante", "gastronomía", "gastronomia", "repostería", "reposteria",
+        "pastelería", "pasteleria", "gastrobar", "coctelería", "cocteleria",
+    ),
+    "herramientas-internas-pymes": (
+        "procesos internos", "gestión de inventario", "gestion de inventario",
+        "operación diaria", "operacion diaria",
     ),
 }
 
@@ -887,11 +922,88 @@ def clasificar_nicho_por_texto(texto: str, *, nicho_actual: str = "") -> str:
     return mejor
 
 
-def _encaja_con_nicho(raw_html: str, texto_total: str, nicho: str) -> tuple[bool, str]:
-    """Filtra sitios que claramente no son clientes objetivo del nicho (ej. clínicas médicas en e-commerce)."""
-    bajo = texto_total.lower()
-    if any(bad in bajo[:600] for bad in ("agencia de viajes", "vuelos baratos", "boletos aéreos", "boletos aereos")):
-        return False, "turismo_fuera_de_nicho"
+# Dominios y rubros que NUNCA son clientes PyME de correo frío (bancos, medios, cadenas
+# gigantes, gremios, gobierno, firmas contables/legales). Detectados sobre casos reales
+# que el buscador coló en la cola entre nov 24 y dic 01 (BBVA, DAVIbank, Datacrédito,
+# EPA, El Comercio, Mayorca, La Lonja, AyG Contadores, Finesa Seguros, Toxement).
+_DOMINIOS_EXCLUIDOS_GLOBAL = (
+    "bbva.com", "davibank.com", "davivienda.com", "bancolombia.com", "scotiabank",
+    "datacredito.com", "experian.com", "epa.com.co", "homecenter.com", "sodimac.com",
+    "falabella.com", "alkosto.com", "exito.com", "century21", "remax.", "elcomercio.com",
+    "eltiempo.com", "elespectador.com", "economiafinanzas.com", "lonja.org.co",
+    "toxement.com", "mayorca.com.co", "finesaseguros.com", "aduagran.com",
+    "clinicalacolina.com", "clinicadelamujer.com", "bienestarips.com", "medilaser.com",
+    "clinicamedical.com", "cllapaz.com",
+)
+
+_REGLAS_DESCARTE_GLOBAL: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("turismo_fuera_de_nicho", ("agencia de viajes", "vuelos baratos", "boletos aéreos", "boletos aereos")),
+    ("banco_o_financiera", (
+        "tu banco", "banco ideal", "banca personas", "banca empresas", "tarjeta de crédito",
+        "datacrédito", "datacredito", "central de riesgo", "historia crediticia",
+        "agencia de seguros", "pólizas de seguro", "polizas de seguro", "aseguradora",
+    )),
+    ("medio_de_noticias", (
+        "noticias de ecuador", "noticias económicas", "noticias economicas",
+        "diario digital", "periódico digital", "periodico digital", "últimas noticias",
+    )),
+    ("gobierno_o_gremio", (
+        "somos el gremio", "cámara de comercio", "camara de comercio",
+        "entidad sin ánimo de lucro", "alcaldía de", "ministerio de",
+    )),
+    ("centro_comercial_o_cadena", (
+        "centro comercial", "ferretería más grande", "cadena de tiendas",
+    )),
+    ("servicios_contables_legales_aduanas", (
+        "contadores públicos", "contadores publicos", "revisoría fiscal", "revisoria fiscal",
+        "firma de abogados", "bufete de abogados", "agencia de aduanas", "aduanera grancolombiana",
+    )),
+)
+
+_SENALES_COMPETIDOR_IA = (
+    "agencia de ia", "agencia de inteligencia artificial", "automatización con ia",
+    "automatizacion con ia", "automatización de ventas", "automatizacion de ventas",
+    "agentes de ia", "chatbots con ia", "implementamos ia", "soluciones de ia para empresas",
+)
+
+_SENALES_HOSPITAL_GRANDE = (
+    "ips ", " ips", "eps ", " eps", "hospitalización", "hospitalizacion", "urgencias 24",
+    "unidad de cuidados intensivos", "alta complejidad", "clínica hospital", "clinica hospital",
+    "hospital psiquiátrico", "hospital psiquiatrico",
+)
+
+_RE_MUCHAS_SEDES = re.compile(r"\b(?:1\d|[2-9]\d)\s+sedes\b", re.IGNORECASE)
+
+
+def _encaja_con_nicho(raw_html: str, texto_total: str, nicho: str, url: str = "") -> tuple[bool, str]:
+    """Filtra sitios que claramente no son clientes objetivo del nicho (cero costo de API)."""
+    bajo = (texto_total or "").lower()
+    url_bajo = (url or "").lower()
+
+    if any(ext in url_bajo for ext in (".gov.", ".edu.", ".gob.")):
+        return False, "entidad_gobierno_o_educacion"
+    if any(dom in url_bajo for dom in _DOMINIOS_EXCLUIDOS_GLOBAL):
+        return False, "empresa_grande_o_excluida"
+
+    # Las señales globales aplican sobre el texto extraído (título, meta, titulares, extracto).
+    ventana_global = bajo[:1600]
+    for motivo, patrones in _REGLAS_DESCARTE_GLOBAL:
+        if any(p in ventana_global for p in patrones):
+            return False, motivo
+
+    if _RE_MUCHAS_SEDES.search(ventana_global):
+        return False, "cadena_multiples_sedes"
+
+    if nicho == "automatizacion-agencias-estudios":
+        if any(s in ventana_global for s in _SENALES_COMPETIDOR_IA):
+            return False, "competidor_ia_automatizacion"
+        if any(s in ventana_global for s in ("inmobiliaria", "finca raíz", "finca raiz", "contadores")):
+            return False, "rubro_ajeno_en_agencias"
+
+    if nicho in ("agente-whatsapp-citas", "herramientas-internas-pymes"):
+        if any(s in ventana_global for s in _SENALES_HOSPITAL_GRANDE):
+            return False, "hospital_o_ips_grande"
+
     if nicho == "ecommerce-catalogo-visual":
         senales_clinica = (
             "clínica dermatológica", "clinica dermatologica", "dermatología estética",
@@ -908,7 +1020,14 @@ def _encaja_con_nicho(raw_html: str, texto_total: str, nicho: str) -> tuple[bool
         tiene_tienda = any(s in raw_html.lower() or s in bajo for s in senales_tienda)
         if es_clinica and not tiene_tienda:
             return False, "clinica_medica_sin_ecommerce"
+
     return True, ""
+
+
+def evaluar_encaje_lead(company: str, website: str, dossier: str, nicho: str) -> tuple[bool, str]:
+    """Valida si un lead ya en BD encaja con su nicho ANTES de gastar API en redactarle."""
+    texto = " ".join(p for p in (company or "", dossier or "") if p).strip()
+    return _encaja_con_nicho("", texto, (nicho or "").strip(), url=website or "")
 
 
 def analizar_sitio_web(home_html: str, url: str, nicho: str = "", sub_html: str = "") -> dict[str, object]:
@@ -941,7 +1060,7 @@ def analizar_sitio_web(home_html: str, url: str, nicho: str = "", sub_html: str 
     plataforma = _detectar_plataforma(combinado[:60_000])
     whatsapp = _extraer_whatsapp(combinado[:80_000])
     instagram = _extraer_instagram(combinado[:80_000])
-    encaja, motivo_descarte = _encaja_con_nicho(combinado[:80_000], texto_para_senales, nicho)
+    encaja, motivo_descarte = _encaja_con_nicho(combinado[:80_000], texto_para_senales, nicho, url=url)
 
     lineas_dossier = [f"Web: {url}", f"Marca real: {marca}"]
     if ciudad:

@@ -317,7 +317,7 @@ _SENALES_BAJA = (
 # aparte es exactamente como se ve un boletín masivo: el lector lo reconoce antes
 # de leer el correo. Se conserva la palabra BAJA (es el mecanismo de baja que no
 # gasta saldo de IA) pero redactada como la diría alguien escribiendo a mano.
-LINEA_BAJA = "\n\nSi no les aplica me dices BAJA y no insisto más."
+LINEA_BAJA = "\n\nSi prefieres que no vuelva a escribirte, con responder BAJA te saco de la lista."
 
 
 def tiene_linea_de_baja(cuerpo: str) -> bool:
@@ -420,9 +420,10 @@ MODELOS_CORREO: tuple[dict[str, str], ...] = (
         "nombre": "Muestra o ejemplo primero",
         "guia": (
             "Asunto de 1-4 palabras. Saludo natural ('Hola [Nombre],'; sin nombre, 'Buen día,' seco, nunca 'señores'). "
-            "Abre mencionando 1 detalle real del dossier ('Pasé por su perfil y vi...'). En una frase corta explica qué "
-            "haces en El Socio para un negocio como el suyo. Cierra ofreciendo mostrar un ejemplo sin compromiso "
-            "y remata con 'Quedo atento, muchas gracias.' (0 exclamaciones). 50-80 palabras."
+            "Abre con 1 detalle real del dossier (un producto, espacio o servicio concreto que ofrecen). En una frase "
+            "directa propón hacerles una prueba tangible sin reunión (ej. con una foto suya devolverles el ejemplo "
+            "armado). Cierra sin pedir perdón ni dar salidas sumisas ('Si te sirve, me mandas una foto y te lo "
+            "muestro hecho. Quedo atento.'). 45-75 palabras, 0 exclamaciones."
         ),
     },
     {
@@ -430,29 +431,32 @@ MODELOS_CORREO: tuple[dict[str, str], ...] = (
         "nombre": "Observación puntual + pregunta de colega",
         "guia": (
             "Asunto de 1-4 palabras. Saludo sobrio ('Hola [Nombre],'; sin nombre, 'Buen día,' seco, nunca 'señores'). "
-            "Abre con una observación concreta sobre lo que viste en su perfil/web ('me surgió la duda de...'), "
-            "sin halagos vacíos. Conecta en 1 frase práctica y cierra con pregunta directa ('¿les funciona para su formato "
-            "o ya lo tienen resuelto?'). Remata con 'Quedo atento, muchas gracias.' (0 exclamaciones). 45-75 palabras."
+            "Abre con una observación concreta sobre lo que viste en su web sin halagos vacíos. Conecta en 1 frase "
+            "práctica con el cuello de botella real de ese rubro y cierra con una sola pregunta directa de colega "
+            "('¿Eso hoy lo resuelven interno o les quita tiempo?'). Sin muletillas de disculpa ('si ahorita no es "
+            "prioridad, cero lío'). 45-75 palabras, 0 exclamaciones."
         ),
     },
     {
         "id": "caso_real",
-        "nombre": "Caso real breve sin cifras",
+        "nombre": "Caso real del mismo sector sin cifras",
         "guia": (
-            "Asunto de 1-4 palabras. Saludo natural de Raymond y presentación breve como Raymond, de El Socio. "
-            "Conecta su negocio (del dossier) con un caso real y concreto que ya resolvimos (ej. motor que edita "
-            "historias automáticas para un bar, marca creada desde cero, registro INVIMA — sin cifras ni inventos). "
-            "Explica en 1 línea cómo aplicaría hoy y pregunta con calma si vale la pena mostrarles cómo funciona. "
-            "Cierra con 'Quedo atento, muchas gracias.' (0 exclamaciones). 55-85 palabras."
+            "Asunto de 1-4 palabras. Saludo natural y presentación breve como Raymond, de El Socio. "
+            "SOLO menciona un caso real si corresponde al MISMO sector del lead (historias automáticas solo para "
+            "restaurantes/bares; ficha técnica solo para confección/ropa; libro en varios idiomas solo para autores). "
+            "PROHIBIDO mezclar el caso de un bar con agencias, productoras u otros sectores: si no hay caso del mismo "
+            "rubro, describe en 1 línea el entregable exacto que les armarías y ofrece mostrar un ejemplo concreto. "
+            "Sin cifras ni disculpas sumisas. 50-80 palabras, 0 exclamaciones."
         ),
     },
     {
         "id": "ultra_breve",
         "nombre": "Nota relámpago desde el celular",
         "guia": (
-            "Estilo ultra directo de Raymond desde el celular (35-55 palabras, asunto de 1-3 palabras, 0 exclamaciones). "
-            "Saludo corto + qué viste en su perfil/web + qué resuelves en El Socio + pregunta liviana "
-            "('¿les sirve ver un ejemplo o ahorita no están en eso? Quedo atento, muchas gracias.'). Cero adornos."
+            "Estilo ultra directo desde el celular (35-55 palabras, asunto de 1-3 palabras, 0 exclamaciones). "
+            "Saludo corto + 1 detalle exacto de su web + el resultado concreto que entregas en El Socio + cierre seco "
+            "ofreciendo mandar un ejemplo armado ('¿Te sirve si te armo una prueba rápida con algo tuyo?'). "
+            "Cero adornos, cero 'si ahorita no es prioridad, cero lío'."
         ),
     },
 )
@@ -810,8 +814,9 @@ def construir_system_prompt() -> str:
         "exceso de longitud o asuntos repetidos el mismo día.\n"
         "- NO escribas firma ('Saludos, El Socio', 'Raymond') ni líneas de baja: el motor agrega la "
         "firma minimalista y el pie de baja una sola vez al enviar.\n"
-        "- Si el dossier demuestra que el negocio NO encaja con El Socio (ej. telecomunicaciones, "
-        "clínica médica sin tienda online, empresa gigante irrelevante), NO envíes correo: llama "
+        "- Si el dossier demuestra que el negocio NO encaja con El Socio (bancos, seguros, medios de "
+        "noticias, hospitales/IPS grandes, gremios, cadenas/centros comerciales, firmas contables/legales, "
+        "competidores que ya venden IA/automatización, o rubro ajeno al nicho), NO envíes correo: llama "
         "`cambiar_etapa` con `no_interesado` explicando por qué.\n"
         "- Autorrespuestas, confirmaciones de `Form Submitted`, mensajes de tokens/códigos de verificación, "
         "tickets automáticos o avisos de sistema NUNCA son leads ni ventas: jamás los respondas ni avises al dueño.\n"
@@ -1304,6 +1309,33 @@ class AgenteVentas:
         self.estilo_actual = ""
         if es_frio and not es_seguimiento:
             self._enriquecer_lead_si_falta(nicho_efectivo)
+            try:
+                import prospect_hunter  # noqa: PLC0415
+
+                encaja, motivo_encaje = prospect_hunter.evaluar_encaje_lead(
+                    str(self.lead.get("company") or ""),
+                    str(self.lead.get("website") or ""),
+                    str(self.lead.get("dossier") or ""),
+                    nicho_efectivo,
+                )
+            except Exception:
+                encaja, motivo_encaje = True, ""
+            if not encaja:
+                nota = f"{(self.lead.get('notes') or '')} | descartado_encaje ({motivo_encaje})".strip(" |")
+                if not self.dry_run and self.lead.get("id"):
+                    database.update_lead_stage(int(self.lead["id"]), "no_interesado", notes=nota)
+                self._log(
+                    "descarte_encaje",
+                    argumentos=json.dumps({"nicho": nicho_efectivo, "motivo": motivo_encaje}, ensure_ascii=False),
+                    resultado="descartado antes de llamar a la API",
+                )
+                return {
+                    "ok": False,
+                    "motivo": f"fuera_de_nicho:{motivo_encaje}",
+                    "acciones": [f"descartado sin API ({motivo_encaje})"],
+                    "costo_usd": 0.0,
+                    "turnos": 0,
+                }
             modelo_elegido = elegir_modelo_correo(nicho_efectivo)
             self.estilo_actual = str(modelo_elegido["id"])
 
@@ -1349,7 +1381,8 @@ class AgenteVentas:
                 )
             contexto_lead += (
                 "Es primer contacto en frío. Primero analiza el dossier:\n"
-                "1) Si el negocio claramente NO encaja con El Socio (ej. telecom, banco, clínica médica sin tienda online), "
+                "1) Si el negocio claramente NO encaja con El Socio (banco, seguro, medio de noticias, "
+                "hospital/IPS grande, gremio, cadena gigante, contadores/abogados o competidor que ya vende IA), "
                 "NO le escribas: llama `cambiar_etapa` con `no_interesado` y explica el motivo.\n"
                 "2) Si SÍ encaja, redacta el correo siguiendo el modelo asignado abajo, usando al menos un detalle "
                 "real del dossier. Asunto humano de 2-5 palabras, sin firma y sin línea de baja manual. "

@@ -1906,5 +1906,68 @@ class TestColchonDeLaCola(BaseConBDTemporal):
         self.assertEqual(res["colchon_objetivo"], 45)
 
 
+class TestSegmentacionYRotacionNichos(BaseConBDTemporal):
+    """Bloqueo de bancos/medios/hospitales/competidores de IA sin gastar API y rotación por nicho."""
+
+    def test_descarta_empresas_ajenas_y_deja_pasar_pymes_reales(self) -> None:
+        import prospect_hunter  # noqa: PLC0415
+
+        malos = [
+            ("BBVA", "https://www.bbva.com/", "Banca empresas", "herramientas-internas-pymes"),
+            ("DAVIbank", "https://www.davibank.com/", "Tu banco ideal", "fichas-tecnicas-ropa"),
+            ("Datacrédito", "https://www.datacredito.com.co/", "Central de riesgo", "cocinas-closets-render"),
+            ("El Comercio", "https://www.elcomercio.com/", "Noticias de Ecuador", "autores-kdp-amazon"),
+            ("Asísomos", "https://asisomos.co/", "Agencia de IA y automatización de ventas", "automatizacion-agencias-estudios"),
+            ("AyG Contadores", "https://aygcontadores.com.co/", "Contadores públicos", "automatizacion-agencias-estudios"),
+            ("Petplus", "https://petplusclinica.com/", "Manejamos 18 sedes y urgencias 24 horas", "agente-whatsapp-citas"),
+            ("Bienestar IPS", "https://bienestarips.com/", "Somos una IPS nacional", "agente-whatsapp-citas"),
+            ("Mayorca", "https://mayorca.com.co/", "Centro Comercial en Medellín", "fichas-tecnicas-ropa"),
+            ("La Lonja", "https://lonja.org.co/", "Somos el gremio inmobiliario", "home-staging-inmobiliario"),
+        ]
+        for empresa, web, dossier, nicho in malos:
+            ok, motivo = prospect_hunter.evaluar_encaje_lead(empresa, web, dossier, nicho)
+            self.assertFalse(ok, f"Debió rechazar {empresa} ({nicho})")
+            self.assertTrue(motivo)
+
+        buenos = [
+            ("Carpintería Los Laureles", "https://carpinterialoslaureles.com/", "Cocinas integrales y closets en Medellín", "cocinas-closets-render"),
+            ("Nova Inmobiliaria", "https://novainmobiliaria.co/", "Inmobiliaria boutique en Bogotá", "home-staging-inmobiliario"),
+            ("Clínica Dra Luz Marina", "https://draluzmarinadiaz.com/", "Dermatología y estética privada", "agente-whatsapp-citas"),
+            ("Gari Sushi", "https://garisushi.com/", "Restaurante japonés en Medellín", "contenido-restaurantes-bares"),
+        ]
+        for empresa, web, dossier, nicho in buenos:
+            ok, motivo = prospect_hunter.evaluar_encaje_lead(empresa, web, dossier, nicho)
+            self.assertTrue(ok, f"No debió rechazar {empresa}: {motivo}")
+
+    def test_agente_descarta_fuera_de_nicho_con_cero_llamadas_api(self) -> None:
+        lid = database.upsert_lead(
+            name="Contacto", company="DAVIbank", email="hola@davibank.com",
+            nicho="fichas-tecnicas-ropa", stage="nuevo_lead",
+        )
+        database.update_lead_enrichment(lid, website="https://www.davibank.com/", dossier="Tu banco ideal en Bogotá")
+        with mock.patch.object(sales_agent, "llamar_api", side_effect=AssertionError("NO debe llamar API")):
+            res = self.agente().correr(lead_email="hola@davibank.com", nicho="fichas-tecnicas-ropa")
+        self.assertFalse(res["ok"])
+        self.assertEqual(res["costo_usd"], 0.0)
+        self.assertIn("fuera_de_nicho:", res["motivo"])
+        self.assertEqual(database.get_lead_by_email("hola@davibank.com")["stage"], "no_interesado")
+
+    def test_rotacion_de_nichos_prioriza_los_menos_enviados(self) -> None:
+        # Simula 10 envíos previos en agencias y 0 en cocinas e inmobiliario.
+        for i in range(10):
+            database.enqueue_email(
+                recipient=f"viejo{i}@ag.com", subject="s", body="b", nicho="automatizacion-agencias-estudios",
+            )
+        database.upsert_lead(name="A1", company="Ag1", email="a1@ag.com", nicho="automatizacion-agencias-estudios", stage="nuevo_lead")
+        database.upsert_lead(name="A2", company="Ag2", email="a2@ag.com", nicho="automatizacion-agencias-estudios", stage="nuevo_lead")
+        database.upsert_lead(name="C1", company="Coc1", email="c1@coc.com", nicho="cocinas-closets-render", stage="nuevo_lead")
+        database.upsert_lead(name="H1", company="Hom1", email="h1@hom.com", nicho="home-staging-inmobiliario", stage="nuevo_lead")
+
+        elegidos = database.list_cold_leads_for_agent(limit=3)
+        nichos = [l["nicho"] for l in elegidos]
+        self.assertEqual(set(nichos[:2]), {"cocinas-closets-render", "home-staging-inmobiliario"})
+        self.assertEqual(nichos[2], "automatizacion-agencias-estudios")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

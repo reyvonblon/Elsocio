@@ -133,6 +133,7 @@ HERRAMIENTA_ETIQUETA: dict[str, tuple[str, str]] = {
     "programar_seguimiento": ("Programó un seguimiento", "exito"),
     "baja_automatica": ("Un lead se dio de baja", "exito"),
     "rechazo_lead_cerrado": ("No insistió: el lead ya estaba cerrado", "exito"),
+    "descarte_encaje": ("Descartó un lead fuera de nicho sin gastar IA", "exito"),
     "venta_registrada": ("Cierre de venta registrado", "exito"),
     "avisar_al_dueno": ("Te marcó algo para revisar", "alerta"),
     "pedir_precio_al_dueno": ("Necesita que confirmes un precio", "alerta"),
@@ -333,11 +334,11 @@ def list_cold_leads_for_agent(limit: int = 5) -> list[dict]:
     """Leads que el agente puede contactar en frío: nuevos, sin rebote y a los que NUNCA
     se les ha escrito.
 
-    El filtro NO se limita al día de hoy a propósito: una vez contactado en frío, un lead
-    no vuelve a salir por esta puerta nunca más (si no, cada día amanece con el mismo
-    correo en frío = spam). Los recontactos van solo por `agent_followups`.
-    Los más viejos primero, para no dejar a nadie en la cola para siempre.
+    Rota en round-robin por nicho priorizando los nichos con MENOS envíos históricos
+    (sent/pending) para no atascar la cuota diaria en 1-2 nichos viejos mientras el resto
+    queda en cero. Dentro de cada nicho salen los más viejos primero.
     """
+    limite = max(1, int(limit))
     with _conn() as conn:
         rows = conn.execute(
             "SELECT * FROM leads WHERE stage='nuevo_lead' AND COALESCE(bounced, 0)=0 "
@@ -345,10 +346,42 @@ def list_cold_leads_for_agent(limit: int = 5) -> list[dict]:
             "AND LOWER(TRIM(email)) NOT IN ("
             "    SELECT LOWER(TRIM(recipient)) FROM outbox WHERE status IN ('pending', 'sent')"
             ") "
-            "ORDER BY COALESCE(updated_at, created_at) ASC LIMIT ?",
-            (max(1, limit),),
+            "ORDER BY COALESCE(updated_at, created_at) ASC, id ASC"
         ).fetchall()
-        return [dict(r) for r in rows]
+        if not rows:
+            return []
+        enviados_por_nicho = {
+            str(r["nicho"] or "").strip(): int(r["n"])
+            for r in conn.execute(
+                "SELECT COALESCE(nicho, '') AS nicho, COUNT(*) AS n "
+                "FROM outbox WHERE status IN ('sent', 'pending') GROUP BY COALESCE(nicho, '')"
+            ).fetchall()
+        }
+
+    por_nicho: dict[str, list[dict]] = {}
+    for r in rows:
+        item = dict(r)
+        clave = str(item.get("nicho") or "").strip()
+        por_nicho.setdefault(clave, []).append(item)
+
+    nichos_ordenados = sorted(
+        por_nicho.keys(),
+        key=lambda n: (enviados_por_nicho.get(n, 0), str(por_nicho[n][0].get("created_at") or ""), n),
+    )
+
+    salida: list[dict] = []
+    while len(salida) < limite:
+        progreso = False
+        for n in nichos_ordenados:
+            cola = por_nicho[n]
+            if cola:
+                salida.append(cola.pop(0))
+                progreso = True
+                if len(salida) >= limite:
+                    break
+        if not progreso:
+            break
+    return salida
 
 
 def update_lead_stage(lead_id: int, stage: str, *, notes: str | None = None) -> dict | None:
