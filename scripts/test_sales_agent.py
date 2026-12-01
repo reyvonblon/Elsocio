@@ -465,6 +465,32 @@ class TestCancelacionAlDarDeBaja(BaseConBDTemporal):
                 self.assertFalse(sales_agent.pide_la_baja(texto))
 
 
+class TestTopeExcepcional(BaseConBDTemporal):
+    """Tiene que correr contra BD temporal: escribe en `settings`."""
+
+    def test_el_tope_excepcional_caduca_solo_al_dia_siguiente(self) -> None:
+        """Subir el tope en `.env` para terminar un día se queda subido para siempre.
+        La excepción vale por fecha y mañana el motor vuelve solo a sus 0.50."""
+        from datetime import datetime, timedelta  # noqa: PLC0415
+        hoy = datetime.now().strftime("%Y-%m-%d")
+        ayer = (datetime.now() - timedelta(days=1)).strftime("%Y-%m-%d")
+        cfg = {"SALES_AGENT_MAX_DAILY_USD": "0.50"}
+
+        database.update_settings({"max_usd_excepcion": json.dumps({"usd": 1.55, "hasta": hoy})})
+        self.assertEqual(sales_agent.leer_configuracion(cfg)["max_usd"], 1.55)
+
+        database.update_settings({"max_usd_excepcion": json.dumps({"usd": 1.55, "hasta": ayer})})
+        self.assertEqual(sales_agent.leer_configuracion(cfg)["max_usd"], 0.50,
+                         "una excepción vencida no puede seguir subiendo el tope")
+
+        # Nunca BAJA el tope del .env, y la basura no tumba la configuración.
+        database.update_settings({"max_usd_excepcion": json.dumps({"usd": 0.10, "hasta": hoy})})
+        self.assertEqual(sales_agent.leer_configuracion(cfg)["max_usd"], 0.50)
+        for roto in ("", "{no es json", json.dumps({"hasta": hoy})):
+            database.update_settings({"max_usd_excepcion": roto})
+            self.assertEqual(sales_agent.leer_configuracion(cfg)["max_usd"], 0.50)
+
+
 class TestLeadsCerrados(BaseConBDTemporal):
     def _correr_sin_api(self, email: str) -> dict:
         with mock.patch.object(sales_agent, "llamar_api",
@@ -1785,28 +1811,6 @@ class TestSoloLePidoPersonasReales(unittest.TestCase):
         for correo in ("fpedraza.acc@gmail.com", "luisalfesp@gmail.com", "j.perez@x.com"):
             with self.subTest(correo=correo):
                 self.assertEqual(prospect_hunter.nombre_de_pila_desde_email(correo), "")
-
-    def test_el_tope_excepcional_caduca_solo_al_dia_siguiente(self) -> None:
-        """Subir el tope en `.env` para terminar un día se queda subido para siempre.
-        La excepción vale por fecha y mañana el motor vuelve solo a sus 0.50."""
-        from datetime import datetime, timedelta  # noqa: PLC0415
-        hoy = datetime.now().strftime("%Y-%m-%d")
-        ayer = (datetime.now() - timedelta(days=1)).strftime("%Y-%m-%d")
-        cfg = {"SALES_AGENT_MAX_DAILY_USD": "0.50"}
-
-        database.update_settings({"max_usd_excepcion": json.dumps({"usd": 1.55, "hasta": hoy})})
-        self.assertEqual(sales_agent.leer_configuracion(cfg)["max_usd"], 1.55)
-
-        database.update_settings({"max_usd_excepcion": json.dumps({"usd": 1.55, "hasta": ayer})})
-        self.assertEqual(sales_agent.leer_configuracion(cfg)["max_usd"], 0.50,
-                         "una excepción vencida no puede seguir subiendo el tope")
-
-        # Nunca BAJA el tope del .env, y la basura no tumba la configuración.
-        database.update_settings({"max_usd_excepcion": json.dumps({"usd": 0.10, "hasta": hoy})})
-        self.assertEqual(sales_agent.leer_configuracion(cfg)["max_usd"], 0.50)
-        for roto in ("", "{no es json", json.dumps({"hasta": hoy})):
-            database.update_settings({"max_usd_excepcion": roto})
-            self.assertEqual(sales_agent.leer_configuracion(cfg)["max_usd"], 0.50)
 
     def test_un_diminutivo_no_se_recorta_a_otra_persona(self) -> None:
         import prospect_hunter  # noqa: PLC0415
