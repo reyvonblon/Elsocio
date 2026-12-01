@@ -15,7 +15,7 @@ import { Casa, Edificio, Local, MapaPunto } from "./lugares";
 import { Carro, Gato, Perro, Persona, Reloj, Telefono } from "./cosas";
 import { CasaAcabada, TazaAcabada } from "./acabado";
 import { CasaColor, TazaColor } from "./color";
-import { CasaCine, TazaCine } from "./cine";
+import { CasaCine, LocalCine, TazaCine } from "./cine";
 
 /**
  * LO QUE SE VE. Una vista por cada `Ve` del guion.
@@ -449,6 +449,8 @@ const PIEZA: Record<PiezaId, (acento: string, ancho: number) => React.ReactNode>
   casaColor: (_a, w) => <CasaColor ancho={w} />,
   tazaCine: (_a, w) => <TazaCine ancho={w} />,
   casaCine: (_a, w) => <CasaCine ancho={w} />,
+  localCine: (_a, w) => <LocalCine ancho={w} />,
+  localCineLleno: (_a, w) => <LocalCine lleno ancho={w} />,
 };
 
 /**
@@ -503,6 +505,8 @@ const PIEZA_CHICA: Partial<Record<PiezaId, (acento: string, ancho: number) => Re
   casaColor: () => <CasaColor ancho={376} />,
   tazaCine: () => <TazaCine ancho={376} />,
   casaCine: () => <CasaCine ancho={376} />,
+  localCine: () => <LocalCine ancho={376} />,
+  localCineLleno: () => <LocalCine lleno ancho={376} />,
   plano: (a) => <Chica esc={0.42}><Plano resaltado={2} acento={a} /></Chica>,
   // Como el croquis: la habitacion no se encoge con `scale`, se le pide el ancho que cabe.
   // Escalada, el rodapie y las patas se vuelven un pelo y el cuarto amoblado deja de
@@ -562,6 +566,8 @@ const MATERIAL_PROPIO = new Set<PiezaId>([
   // que es de lo que viven.
   "tazaCine",
   "casaCine",
+  "localCine",
+  "localCineLleno",
 ]);
 
 export const tieneMaterialPropio = (ve: Ve): boolean =>

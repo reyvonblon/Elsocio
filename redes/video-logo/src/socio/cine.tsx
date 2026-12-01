@@ -292,3 +292,148 @@ export const TazaCine: React.FC<{ acento?: string; ancho?: number }> = ({ ancho 
     </Fotograma>
   );
 };
+
+// ------------------------------------------------------------------ el local, de noche
+
+/**
+ * EL MISMO LOCAL, cerrado y con cola. En modo cine y de noche, que es cuando un negocio
+ * tiene algo que enseñar: la luz del escaparate es la única fuente del cuadro.
+ *
+ * Y el contraluz resuelve de regalo el problema de dibujar gente. §20 dejó descartado el
+ * personaje que ACTÚA porque con código no se llega a animación dibujada a mano. Una
+ * silueta RECORTADA CONTRA LA LUZ no tiene cara, ni gesto, ni ropa, ni piel que acertar: es
+ * una mancha negra con una forma humana, y eso es lo que de verdad se ve en una calle de
+ * noche. Lo que en la versión plana era una limitación, aquí es la técnica correcta.
+ *
+ * Las dos versiones comparten la geometría entera, como manda la regla del par: mismo
+ * toldo, mismo escaparate, misma puerta. Lo único que cambia es si hay alguien y cuánta luz
+ * sale por la puerta.
+ */
+export const LocalCine: React.FC<{ acento?: string; ancho?: number; lleno?: boolean }> = ({
+  ancho = 720,
+  lleno = false,
+}) => {
+  const id = lleno ? "cnLcL" : "cnLc";
+  const V = "0 0 760 560";
+  const cola = [
+    { x: 300, alto: 150, ancho: 46 },
+    { x: 238, alto: 138, ancho: 42 },
+    { x: 180, alto: 146, ancho: 44 },
+    { x: 122, alto: 134, ancho: 40 },
+  ];
+  return (
+    <Fotograma ancho={ancho} vista={V} id={id}>
+      <rect x={0} y={0} width={760} height={560} fill={`url(#${id}-cielo)`} />
+
+      {/* CAPA 3 — la calle de enfrente: una masa y una farola. Apenas se ve, y ese es el punto */}
+      <Capa f={0.3} cx={380} cy={200}>
+        <rect x={40} y={96} width={300} height={190} fill={C.niebla} opacity={0.17} />
+        <rect x={520} y={120} width={210} height={166} fill={C.niebla} opacity={0.13} />
+        <g opacity={0.5}>
+          <circle cx={676} cy={150} r={26} fill={C.calido} filter={`url(#${id}-glow)`} />
+          <circle cx={676} cy={150} r={8} fill={C.calidoFuerte} />
+          <rect x={672} y={158} width={6} height={150} fill={C.masa} />
+        </g>
+      </Capa>
+
+      {/* CAPA 2 — el local */}
+      <Capa f={1} cx={380} cy={340}>
+        {/* el aire encendido alrededor del escaparate */}
+        <ellipse cx={330} cy={400} rx={230} ry={130} fill={C.calido} opacity={0.12} filter={`url(#${id}-glow)`} />
+
+        {/* la fachada, en masa */}
+        <rect x={96} y={168} width={568} height={312} fill={C.masa} />
+        {/* el rótulo: apagado, solo con su filo de luz. Nunca el nombre de un cliente */}
+        <rect x={160} y={186} width={440} height={54} fill={C.frente} />
+        <line x1={160} y1={186} x2={600} y2={186} stroke={C.rim} strokeWidth={3} />
+        <rect x={214} y={202} width={300} height={22} fill={C.rimSuave} opacity={0.35} />
+
+        {/* el toldo: masa negra con el filo de luz por arriba */}
+        <polygon points="112,252 648,252 680,320 80,320" fill={C.frente} />
+        <line x1={112} y1={252} x2={648} y2={252} stroke={C.rim} strokeWidth={3.4} />
+        <path
+          d="M 80 320 q 25 22 50 0 q 25 22 50 0 q 25 22 50 0 q 25 22 50 0 q 25 22 50 0 q 25 22 50 0
+             q 25 22 50 0 q 25 22 50 0 q 25 22 50 0 q 25 22 50 0 q 25 22 50 0 q 25 22 50 0"
+          fill={C.frente}
+        />
+
+        {/*
+          EL ESCAPARATE: la única fuente de luz, y por tanto lo más claro del cuadro. El
+          glow va primero y el cristal encima, que es el orden en que se construye una luz
+          práctica — al revés, el resplandor se come el cristal.
+        */}
+        <rect x={150} y={332} width={266} height={130} fill={C.calido} opacity={0.8} filter={`url(#${id}-glow)`} />
+        <rect x={150} y={332} width={266} height={130} fill={C.calido} />
+        <rect x={158} y={340} width={250} height={54} fill={C.calidoFuerte} opacity={0.55} />
+        <line x1={283} y1={332} x2={283} y2={462} stroke={C.frente} strokeWidth={5} />
+        {/* dos bultos dentro, en silueta: un local vacío de verdad no tiene nada dentro */}
+        <rect x={186} y={400} width={54} height={62} fill={C.frente} opacity={0.75} />
+        <rect x={322} y={392} width={46} height={70} fill={C.frente} opacity={0.75} />
+
+        {/* la puerta: abierta con la cola, casi cerrada sin ella */}
+        <rect x={466} y={330} width={118} height={132} fill={C.masa} />
+        <rect x={466} y={330} width={lleno ? 118 : 26} height={132} fill={C.calido} opacity={lleno ? 0.95 : 0.5} />
+        <rect x={466} y={330} width={118} height={132} fill="none" stroke={C.rimSuave} strokeWidth={3} />
+
+        {/* la acera, y el reflejo del escaparate en el suelo: es lo que dice "de noche" */}
+        <rect x={0} y={462} width={760} height={98} fill={C.suelo} />
+        <line x1={0} y1={462} x2={760} y2={462} stroke={C.rimSuave} strokeWidth={2} opacity={0.4} />
+        <ellipse cx={288} cy={486} rx={190} ry={20} fill={C.calido} opacity={0.17} filter={`url(#${id}-glow)`} />
+        <ellipse cx={524} cy={490} rx={96} ry={14} fill={C.calido} opacity={lleno ? 0.2 : 0.1} filter={`url(#${id}-glow)`} />
+
+        {/*
+          LA COLA, en negro puro contra la luz. Sin cara, sin gesto y sin animación propia:
+          en contraluz no hay nada de eso que dibujar, y por eso aquí sí funciona.
+        */}
+        {lleno &&
+          cola.map((p) => {
+            const rCabeza = p.ancho * 0.3;
+            const hombro = 462 - p.alto + rCabeza * 2.2;
+            return (
+              <g key={p.x} fill={C.frente}>
+                <path
+                  d={`M ${p.x - p.ancho / 2} 462
+                      L ${p.x - p.ancho / 2} ${hombro + 8}
+                      C ${p.x - p.ancho / 2} ${hombro - 10} ${p.x + p.ancho / 2} ${hombro - 10} ${p.x + p.ancho / 2} ${hombro + 8}
+                      L ${p.x + p.ancho / 2} 462 Z`}
+                />
+                <circle cx={p.x} cy={462 - p.alto + rCabeza} r={rCabeza} />
+              </g>
+            );
+          })}
+      </Capa>
+
+      {/*
+        CAPA 1 — un carro aparcado, cortado por la esquina. Da la calle entera y es lo que
+        más se mueve (f = 1,9), que es de donde sale la sensación de cámara.
+
+        La primera versión era solo una curva baja y se leía como una loma negra. Lo que
+        hace reconocible un carro recortado contra una luz es el ESCALÓN del techo a la
+        cabina y la rueda asomando: sin los dos, cualquier silueta tumbada es un montículo.
+      */}
+      <Capa f={1.9} cx={200} cy={520}>
+        <path
+          d="M -40 560 L -40 500
+             C 20 498 48 494 70 476
+             C 96 454 180 450 212 474
+             C 240 494 272 498 320 502
+             L 320 560 Z"
+          fill={C.frente}
+        />
+        <path
+          d="M -40 500 C 20 498 48 494 70 476 C 96 454 180 450 212 474 C 240 494 272 498 320 502"
+          fill="none"
+          stroke={C.rimSuave}
+          strokeWidth={3}
+          opacity={0.6}
+        />
+        {/* la ventanilla: el hueco que confirma que es una cabina y no un bulto */}
+        <path d="M 92 474 C 108 460 134 458 150 460 L 150 474 Z" fill={C.rimSuave} opacity={0.3} />
+        {/* la rueda, asomando por debajo del faldón */}
+        <circle cx={246} cy={530} r={34} fill={C.frente} />
+        <path d="M 212 530 A 34 34 0 0 1 280 530" fill="none" stroke={C.rimSuave} strokeWidth={3} opacity={0.5} />
+      </Capa>
+      <rect x={0} y={0} width={760} height={560} fill={`url(#${id}-vineta)`} />
+    </Fotograma>
+  );
+};
