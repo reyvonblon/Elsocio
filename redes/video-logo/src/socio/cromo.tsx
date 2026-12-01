@@ -195,72 +195,57 @@ export const LUGAR: Record<Composicion, {
   texto?: React.CSSProperties;
 }> = {
   centro: {
-    ancho: 940,
-    objeto: { left: "50%", top: 752, translate: "-50% -50%" },
-    sub: { left: 80, right: 170, bottom: 400 },
-    escala: 1.16, origen: "center center",
-    alto: 1044,
-    soporte: { ancho: 940, objeto: { left: "50%", top: 900, translate: "-50% -50%" } },
+    ancho: 860,
+    objeto: { left: "50%", top: 750, translate: "-50% -50%" },
+    sub: { left: 82, right: 176, bottom: 430 },
+    escala: 1.04, origen: "center center",
+    alto: 860,
+    soporte: { ancho: 836, objeto: { left: "50%", top: 880, translate: "-50% -50%" } },
   },
   pleno: {
-    ancho: 980,
-    objeto: { left: "50%", top: 800, translate: "-50% -50%" },
-    sub: { left: 110, right: 190, bottom: 330 },
+    ancho: 860,
+    objeto: { left: "50%", top: 770, translate: "-50% -50%" },
+    sub: { left: 88, right: 178, bottom: 430 },
     escala: 1, origen: "center center",
-    alto: 1120,
-    soporte: { ancho: 976, objeto: { left: "50%", top: 880, translate: "-50% -50%" } },
+    alto: 880,
+    soporte: { ancho: 836, objeto: { left: "50%", top: 880, translate: "-50% -50%" } },
   },
   sangre: {
-    // el objeto arranca arriba y crece hacia abajo hasta donde empieza el texto: la pantalla
-    // no cabe en el cuadro, y eso es exactamente lo que se quiere contar
-    ancho: 1000,
-    objeto: { left: "50%", top: 340, translate: "-50% 0" },
-    sub: { left: 60, right: 170, bottom: 400 },
-    escala: 1.08, origen: "center top",
-    alto: 950,
-    plancha: 1000, desborda: true,
-    soporte: { ancho: 1000, objeto: { left: "50%", top: 400, translate: "-50% 0" } },
+    // Interfaz protagonista arriba, sin desbordar los bordes ni chocar con la botonera de IG.
+    ancho: 860,
+    objeto: { left: "50%", top: 296, translate: "-50% 0" },
+    sub: { left: 82, right: 176, bottom: 430 },
+    escala: 1.02, origen: "center top",
+    alto: 880,
+    plancha: 860,
+    soporte: { ancho: 836, objeto: { left: "50%", top: 320, translate: "-50% 0" } },
   },
   apilado: {
-    // todo colgando de un mismo margen izquierdo, como una página maquetada
-    ancho: 880,
-    objeto: { left: 96, top: 640 },
-    sub: { left: 96, right: 180, top: 268 },
-    escala: 1.2, origen: "left top",
-    alto: 985,
-    soporte: { ancho: 888, objeto: { left: 96, top: 470 } },
+    // Todo colgando de un mismo margen izquierdo seguro, sin meterse en los botones derechos.
+    ancho: 820,
+    objeto: { left: 80, top: 605 },
+    sub: { left: 80, right: 176, top: 278 },
+    escala: 1.02, origen: "left top",
+    alto: 790,
+    soporte: { ancho: 820, objeto: { left: 80, top: 320 } },
   },
   desplazado: {
-    /*
-      El objeto se sale POR LA IZQUIERDA (nunca por la derecha, ahí está la botonera de IG).
-
-      Pero se sale MENOS de lo que se salía, y por una razón que solo apareció al mirar la
-      hoja de contacto del formato `pregunta`: la etiqueta del objeto viaja DENTRO de la
-      plancha, así que se iba fuera del cuadro con ella y se leía «LICS, NINGUNA VISITA». La
-      regla de §18 ter es "el objeto puede salirse del cuadro, el texto no", y una etiqueta es
-      texto. Con 92 px de sangrado la plancha visible va de −92 a 831 y la etiqueta, centrada
-      en ~370, cabe entera aunque gaste los 22 caracteres que permite el vocabulario.
-
-      Y el objeto SUBE. Antes arrancaba en 610 y con el alto de la plancha acababa pisando el
-      subtítulo, que no se puede bajar para hacerle sitio: a menos de `SEGURO.abajo` (400 px)
-      está la botonera de Instagram. Así que lo que se mueve es el objeto.
-    */
-    ancho: 900,
-    objeto: { left: -92, top: 392 },
-    // el texto ya no tiene que esquivar al objeto por la derecha: cabe centrado en el cuadro
-    sub: { left: 110, right: 170, bottom: 400 },
-    texto: { left: 70, right: 70, top: 430 },
-    escala: 1.24, origen: "left top",
-    alto: 895,
-    soporte: { ancho: 848, objeto: { left: 40, top: 520 } },
+    // Asimetría editorial cargada a la izquierda pero SIEMPRE dentro de la pantalla de IG (nunca left negativo).
+    ancho: 820,
+    objeto: { left: 76, top: 300 },
+    sub: { left: 80, right: 176, bottom: 430 },
+    texto: { left: 80, right: 176, top: 430 },
+    escala: 1.02, origen: "left top",
+    alto: 880,
+    soporte: { ancho: 820, objeto: { left: 76, top: 330 } },
   },
   apaisado: {
-    ancho: 968,
-    objeto: { left: "50%", top: 1120, translate: "-50% -50%" },
-    sub: { left: 80, right: 170, top: 258 },
-    escala: 1.04, origen: "center center",
-    alto: 800,
-    soporte: { ancho: 968, objeto: { left: "50%", top: 1020, translate: "-50% -50%" } },
+    ancho: 860,
+    objeto: { left: "50%", top: 990, translate: "-50% -50%" },
+    sub: { left: 82, right: 176, top: 278 },
+    escala: 1.0, origen: "center center",
+    alto: 840,
+    soporte: { ancho: 836, objeto: { left: "50%", top: 880, translate: "-50% -50%" } },
   },
 };
 
@@ -298,7 +283,7 @@ export const TarjetaCierre: React.FC<{
   });
 
   const arroba = (
-    <div style={{ fontFamily: piel.fuenteUI, fontSize: 40, fontWeight: 700, letterSpacing: "0.04em", color: ac }}>
+    <div style={{ fontFamily: piel.fuenteUI, fontSize: 38, fontWeight: 700, letterSpacing: "0.04em", color: ac }}>
       @elsociotuia
     </div>
   );
@@ -306,10 +291,10 @@ export const TarjetaCierre: React.FC<{
   const dentro = (() => {
     if (tipo === "pregunta-flotando") {
       return (
-        <div style={{ textAlign: "center", display: "flex", flexDirection: "column", alignItems: "center", gap: 60, padding: sobrePapel ? 0 : "0 90px" }}>
-          <div style={{ ...titular(84), lineHeight: 1.08 }}>{remate}</div>
+        <div style={{ textAlign: "center", display: "flex", flexDirection: "column", alignItems: "center", gap: 54, padding: sobrePapel ? 0 : "0 100px", maxWidth: 840 }}>
+          <div style={{ ...titular(76), lineHeight: 1.08 }}>{remate}</div>
           <div style={{ display: "flex", alignItems: "center", gap: 24 }}>
-            <LogoEnPiel piel={sobrePapel ? piel : { ...piel, soporteClaro: false }} alto={92} />
+            <LogoEnPiel piel={sobrePapel ? piel : { ...piel, soporteClaro: false }} alto={88} />
             {arroba}
           </div>
         </div>
@@ -318,10 +303,10 @@ export const TarjetaCierre: React.FC<{
 
     if (tipo === "resumen" || tipo === "giro") {
       return (
-        <div style={{ textAlign: "center", display: "flex", flexDirection: "column", alignItems: "center", gap: 42, padding: sobrePapel ? 0 : "0 80px" }}>
+        <div style={{ textAlign: "center", display: "flex", flexDirection: "column", alignItems: "center", gap: 40, padding: sobrePapel ? 0 : "0 100px", maxWidth: 840 }}>
           <div style={{ width: 120, height: 6, backgroundColor: ac }} />
-          <div style={{ ...titular(66, Math.min(800, piel.pesoTitular)), lineHeight: 1.16, maxWidth: 880 }}>{remate}</div>
-          <LogoEnPiel piel={sobrePapel ? piel : { ...piel, soporteClaro: false }} alto={150} />
+          <div style={{ ...titular(62, Math.min(800, piel.pesoTitular)), lineHeight: 1.16, maxWidth: 800 }}>{remate}</div>
+          <LogoEnPiel piel={sobrePapel ? piel : { ...piel, soporteClaro: false }} alto={144} />
           {arroba}
         </div>
       );
@@ -329,10 +314,10 @@ export const TarjetaCierre: React.FC<{
 
     if (tipo === "contraste") {
       return (
-        <div style={{ textAlign: "center", display: "flex", flexDirection: "column", alignItems: "center", gap: 34 }}>
-          <div style={{ fontFamily: piel.fuenteUI, fontSize: 36, letterSpacing: "0.14em", color: tintaSuave }}>{remate}</div>
-          <div style={{ ...titular(132, Math.max(piel.pesoTitular, 700)), lineHeight: 0.95, textTransform: "uppercase" }}>EL SOCIO</div>
-          <div style={{ width: 220, height: 8, backgroundColor: ac }} />
+        <div style={{ textAlign: "center", display: "flex", flexDirection: "column", alignItems: "center", gap: 32, padding: sobrePapel ? 0 : "0 100px", maxWidth: 840 }}>
+          <div style={{ fontFamily: piel.fuenteUI, fontSize: 34, letterSpacing: "0.12em", color: tintaSuave }}>{remate}</div>
+          <div style={{ ...titular(110, Math.max(piel.pesoTitular, 700)), lineHeight: 0.96, textTransform: "uppercase" }}>EL SOCIO</div>
+          <div style={{ width: 200, height: 8, backgroundColor: ac }} />
           {arroba}
         </div>
       );
@@ -340,11 +325,11 @@ export const TarjetaCierre: React.FC<{
 
     // "marca"
     return (
-      <div style={{ textAlign: "center", display: "flex", flexDirection: "column", alignItems: "center" }}>
-        <LogoEnPiel piel={sobrePapel ? piel : { ...piel, soporteClaro: false }} alto={300} />
-        <div style={{ ...titular(98, Math.max(piel.pesoTitular, 700)), marginTop: 26, textTransform: "uppercase" }}>EL SOCIO</div>
-        <div style={{ margin: "16px auto 0", width: 170, height: 6, backgroundColor: ac }} />
-        <div style={{ marginTop: 34 }}>{arroba}</div>
+      <div style={{ textAlign: "center", display: "flex", flexDirection: "column", alignItems: "center", padding: sobrePapel ? 0 : "0 100px" }}>
+        <LogoEnPiel piel={sobrePapel ? piel : { ...piel, soporteClaro: false }} alto={260} />
+        <div style={{ ...titular(92, Math.max(piel.pesoTitular, 700)), marginTop: 24, textTransform: "uppercase" }}>EL SOCIO</div>
+        <div style={{ margin: "16px auto 0", width: 160, height: 6, backgroundColor: ac }} />
+        <div style={{ marginTop: 32 }}>{arroba}</div>
       </div>
     );
   })();
@@ -352,8 +337,8 @@ export const TarjetaCierre: React.FC<{
   if (!sobrePapel) return <div style={{ opacity: vis }}>{dentro}</div>;
   return (
     <div style={{ opacity: vis }}>
-      <Plancha piel={piel} acento={ac} ancho={880} filtrar={false}>
-        <div style={{ display: "flex", justifyContent: "center", padding: "40px 0" }}>{dentro}</div>
+      <Plancha piel={piel} acento={ac} ancho={836} filtrar={false} minAlto={560}>
+        <div style={{ display: "flex", justifyContent: "center", padding: "32px 0" }}>{dentro}</div>
       </Plancha>
     </div>
   );

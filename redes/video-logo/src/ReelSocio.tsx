@@ -231,14 +231,9 @@ export const CuadroSocio: React.FC<PropsSocio & { frame: number }> = (crudo) => 
       : { ...lugar.objeto, transform: `scale(${lugar.escala})`, transformOrigin: lugar.origen };
   const anchoPlancha = subEnSoporte
     ? lugar.soporte.ancho
-    : lugar.desborda
-      ? lugar.plancha
-      // El tope cuenta también con el acercamiento del verbo `empuja`, que se monta encima
-      // del de la composición: sin eso la plancha se salía del lienzo por los dos lados
-      // durante casi todo el bloque, y eso no se lee como un movimiento de cámara sino como
-      // un recorte.
-      : Math.min(lugar.plancha ?? ANCHO_PLANCHA, Math.floor(1012 / (lugar.escala * ESCALA_MAX_ANIM)));
-  const ancho = (subEnSoporte ? lugar.soporte.ancho : anchoPlancha ?? lugar.ancho) - (enPlancha ? 2 * piel.relleno : 0);
+    : Math.min(lugar.plancha ?? ANCHO_PLANCHA, Math.floor(880 / (lugar.escala * ESCALA_MAX_ANIM)));
+  const anchoSinPlancha = !enPlancha && lugar.texto ? 820 : lugar.ancho;
+  const ancho = (subEnSoporte ? lugar.soporte.ancho : enPlancha ? anchoPlancha : anchoSinPlancha) - (enPlancha ? 2 * piel.relleno : 0);
 
   const elSubtitulo = (
     <Subtitulo
@@ -255,18 +250,18 @@ export const CuadroSocio: React.FC<PropsSocio & { frame: number }> = (crudo) => 
   );
 
   /*
-    El sitio que tiene la vista. El ancho ya lo repartía la plancha; el alto es lo que
-    faltaba, y es de donde salían los choques con el subtítulo (§20). Se le descuenta la
-    etiqueta cuando la hay, porque va debajo del objeto y dentro de la misma caja.
-
-    Va en píxeles de la VISTA: lo que se dibuja aquí lo escala después la composición
-    (`lugar.escala`) y, encima, el acercamiento del verbo de animación. Por eso el alto
-    disponible se divide entre los dos, igual que ya se hacía con el ancho.
+    El sitio que tiene la vista. Descuenta padding + borde de la plancha, la píldora de
+    etiqueta y el subtítulo cuando va dentro de la hoja, para que la plancha escalada NUNCA
+    pise el subtítulo ni se salga de la zona segura de Instagram Reels.
   */
   const hayEtiqueta = "etiqueta" in bloque.ve && Boolean(bloque.ve.etiqueta);
+  const extraPlanchaH = enPlancha ? 2 * piel.relleno + (piel.borde !== "none" ? 36 : 0) : 0;
+  const extraSubSoporteH = subEnSoporte ? 240 : 0;
+  const escalaTotal = subEnSoporte ? 1 : lugar.escala * ESCALA_MAX_ANIM;
+  const altoBase = subEnSoporte ? 1060 : lugar.alto;
   const caja = {
-    w: ancho,
-    h: Math.floor(lugar.alto / (subEnSoporte ? 1 : lugar.escala * ESCALA_MAX_ANIM)) - (hayEtiqueta ? 118 : 0),
+    w: Math.max(240, ancho),
+    h: Math.max(240, Math.floor(altoBase / escalaTotal) - extraPlanchaH - extraSubSoporteH - (hayEtiqueta ? 124 : 0)),
   };
 
   const laVista = (
@@ -337,14 +332,14 @@ export const CuadroSocio: React.FC<PropsSocio & { frame: number }> = (crudo) => 
                 }}
               >
                 {enPlancha ? (
-                  <Plancha piel={piel} acento={acento} filtrar={filtrar} ancho={anchoPlancha} minAlto={subEnSoporte ? 820 : 620}>
-                    <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 30 }}>{laVista}</div>
+                  <Plancha piel={piel} acento={acento} filtrar={filtrar} ancho={anchoPlancha} minAlto={subEnSoporte ? 740 : 540}>
+                    <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 28 }}>{laVista}</div>
                     {/*
                       Fuera del div filtrado: el filtro de material invierte la luminancia para
                       convertir los vectores en tinta, y el subtítulo ya está escrito en tinta.
                     */}
                     {subEnSoporte && (
-                      <div style={{ position: "relative", marginTop: 44, width: "100%" }}>{elSubtitulo}</div>
+                      <div style={{ position: "relative", marginTop: 40, width: "100%" }}>{elSubtitulo}</div>
                     )}
                   </Plancha>
                 ) : (
@@ -375,14 +370,12 @@ export const CuadroSocio: React.FC<PropsSocio & { frame: number }> = (crudo) => 
           )}
 
           {/*
-            El pie de página de la composición apilada: una página maquetada no acaba en nada,
-            acaba en un filete. Es además lo que quita el tercio de negro muerto que quedaba
-            abajo en todos los reels.
+            El pie de página de la composición apilada, por encima de la zona segura inferior de IG.
           */}
           {cromo.composicion === "apilado" && (
             <div
               style={{
-                position: "absolute", left: 96, right: 180, bottom: 232,
+                position: "absolute", left: 80, right: 176, bottom: 420,
                 display: "flex", alignItems: "center", gap: 20,
                 fontFamily: piel.fuenteUI, fontSize: 26, color: PALETA.textoApagado,
               }}
@@ -408,7 +401,7 @@ export const CuadroSocio: React.FC<PropsSocio & { frame: number }> = (crudo) => 
       )}
 
       {enCierre && (
-        <AbsoluteFill style={{ display: "flex", alignItems: "center", justifyContent: "center" }}>
+        <AbsoluteFill style={{ display: "flex", alignItems: "center", justifyContent: "center", paddingTop: 220, paddingBottom: 400, boxSizing: "border-box" }}>
           <TarjetaCierre
             tipo={plan.cierre}
             remate={props.remate ?? "El Socio consigue el cliente. Tú haces el trabajo."}

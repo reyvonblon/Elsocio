@@ -39,8 +39,12 @@ export const Encaja: React.FC<{
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
-    const w = el.offsetWidth;
-    const h = el.offsetHeight;
+    let w = Math.max(el.offsetWidth, el.scrollWidth);
+    let h = Math.max(el.offsetHeight, el.scrollHeight);
+    el.querySelectorAll("*").forEach((node) => {
+      const html = node as HTMLElement;
+      if (html.scrollWidth > w) w = html.scrollWidth;
+    });
     if (!w || !h) return;
     // El umbral de 1 px evita el bucle de re-render por redondeos del navegador.
     if (!nat || Math.abs(nat.w - w) > 1 || Math.abs(nat.h - h) > 1) setNat({ w, h });

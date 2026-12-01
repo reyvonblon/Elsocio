@@ -454,7 +454,7 @@ export const Textura: React.FC<{ piel: Piel; acento: string }> = ({ piel, acento
  * (`anchoDeContenido`). 968 px sobre un lienzo de 1080 deja 56 px de aire a cada lado: lo
  * suficiente para que se lea como un objeto apoyado y no como un recorte a sangre.
  */
-export const ANCHO_PLANCHA = 968;
+export const ANCHO_PLANCHA = 880;
 
 /**
  * Las cuatro cruces de registro y las cotas del borde. Son lo que convierte un recuadro con
@@ -505,7 +505,7 @@ export const Plancha: React.FC<{
   /** Alto mínimo. Sube cuando la hoja lleva además el texto escrito encima. */
   minAlto?: number;
   children: React.ReactNode;
-}> = ({ piel, acento, ancho, filtrar = true, minAlto = 620, children }) => {
+}> = ({ piel, acento, ancho, filtrar = true, minAlto = 560, children }) => {
   const registro = piel.material === "imprenta";
   /*
     Un soporte propio (papel, cartel) necesita TAMAÑO DE SOPORTE. La primera versión dejaba
@@ -575,16 +575,16 @@ export const Esquina: React.FC<{ piel: Piel; rotulo: string; acento: string; arr
   if (piel.esquina === "ninguna") return null;
 
   if (piel.esquina === "sello") {
-    // un sello de goma: girado, con doble filete y la tinta un poco gastada
+    // Sello de goma dentro de zona segura IG (debajo de notch/cámara y lejos del borde derecho).
     return (
-      <div style={{ position: "absolute", top: arriba - 150, right: 58, rotate: "-5deg", opacity: 0.9 }}>
+      <div style={{ position: "absolute", top: Math.max(204, arriba - 26), right: 86, rotate: "-4deg", opacity: 0.9 }}>
         <div
           style={{
-            padding: "18px 30px 15px",
-            border: `5px double ${acento}`,
+            padding: "12px 22px 10px",
+            border: `4px double ${acento}`,
             borderRadius: 5,
             fontFamily: piel.fuenteUI,
-            fontSize: 42,
+            fontSize: 30,
             fontWeight: 700,
             letterSpacing: "0.05em",
             color: acento,
@@ -593,23 +593,23 @@ export const Esquina: React.FC<{ piel: Piel; rotulo: string; acento: string; arr
           }}
         >
           {rotulo}
-          <div style={{ fontSize: 24, letterSpacing: "0.08em", opacity: 0.78, marginTop: 6 }}>@elsociotuia</div>
+          <div style={{ fontSize: 19, letterSpacing: "0.08em", opacity: 0.78, marginTop: 4 }}>@elsociotuia</div>
         </div>
       </div>
     );
   }
 
   if (piel.esquina === "pie") {
-    // pie de foto de revista: abajo a la izquierda, un filete fino y el crédito
+    // Crédito editorial arriba a la izquierda (en bottom: 112 lo tapaba el caption de IG).
     return (
       <div
         style={{
-          position: "absolute", bottom: 112, left: 80,
+          position: "absolute", top: Math.max(212, arriba - 18), left: 82,
           display: "flex", alignItems: "center", gap: 16,
-          fontFamily: piel.fuenteUI, fontSize: 25, color: PALETA.textoApagado,
+          fontFamily: piel.fuenteUI, fontSize: 24, color: PALETA.textoApagado,
         }}
       >
-        <div style={{ width: 54, height: 1, backgroundColor: acento }} />
+        <div style={{ width: 48, height: 1, backgroundColor: acento }} />
         <span>{rotulo}</span>
         <span style={{ opacity: 0.45 }}>@elsociotuia</span>
       </div>
@@ -619,9 +619,9 @@ export const Esquina: React.FC<{ piel: Piel; rotulo: string; acento: string; arr
   return (
     <div
       style={{
-        position: "absolute", top: arriba - 96, left: 64, right: 64,
+        position: "absolute", top: Math.max(210, arriba - 20), left: 82, right: 82,
         display: "flex", justifyContent: "space-between",
-        fontFamily: piel.fuenteUI, fontSize: 26, letterSpacing: "0.1em", color: PALETA.textoApagado,
+        fontFamily: piel.fuenteUI, fontSize: 24, letterSpacing: "0.1em", color: PALETA.textoApagado,
       }}
     >
       <span>

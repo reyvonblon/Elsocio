@@ -49,21 +49,26 @@ export const PalabraGigante: React.FC<{
     ancho aproximado por familia, medido a ojo sobre las hojas de contacto — basta, porque solo
     decide el tamaño de arranque y la caja tiene 920 px de holgura.
   */
-  const anchoChar = piel.mayusculas ? 0.66 : 0.56;
+  const tieneMayus = piel.mayusculas || /[A-ZÁÉÍÓÚÑ]{4,}/.test(texto);
+  const esAncha = /Typewriter|Courier|Mono|Menlo|Consolas|Didot|Futura/i.test(piel.fuente);
+  const anchoChar = tieneMayus ? (esAncha ? 0.8 : 0.72) : (esAncha ? 0.64 : 0.56);
   const masLarga = Math.max(...texto.split(/\s+/).map((p) => p.length), 1);
-  const tam = Math.max(74, Math.min(texto.length > 18 ? 128 : 170, Math.floor((ancho - 40) / (masLarga * anchoChar))));
+  const maxPorAncho = Math.floor((ancho - 56) / (masLarga * anchoChar * piel.escalaTexto));
+  const tam = Math.max(44, Math.min(texto.length > 18 ? 116 : 152, maxPorAncho));
   const tipo: React.CSSProperties = {
     fontFamily: piel.fuente,
     fontSize: Math.round(tam * piel.escalaTexto),
     fontWeight: piel.pesoTitular,
     fontStyle: piel.cursiva ? "italic" : "normal",
-    lineHeight: piel.mayusculas ? 0.96 : 1.02,
+    lineHeight: piel.mayusculas ? 0.96 : 1.04,
     letterSpacing: piel.trackingTitular,
     textTransform: piel.mayusculas ? "uppercase" : "none",
+    overflowWrap: "break-word",
+    maxWidth: "100%",
   };
   return (
-    <div style={{ width: ancho, display: "flex", flexDirection: "column", alignItems: "center", gap: 28 }}>
-      <div style={{ position: "relative", textAlign: "center" }}>
+    <div style={{ width: ancho, maxWidth: ancho, boxSizing: "border-box", padding: "0 16px", display: "flex", flexDirection: "column", alignItems: "center", gap: 28 }}>
+      <div style={{ position: "relative", textAlign: "center", maxWidth: "100%" }}>
         <div style={{ ...tipo, color: tinta }}>{texto}</div>
         {/*
           El tachado se dibuja con una COPIA encima, con line-through, descubierta de
@@ -88,7 +93,7 @@ export const PalabraGigante: React.FC<{
         )}
       </div>
       {sub && (
-        <div style={{ fontFamily: piel.fuenteUI, fontSize: 38, letterSpacing: "0.1em", color: acento, textTransform: piel.mayusculas ? "uppercase" : "none", textAlign: "center" }}>
+        <div style={{ fontFamily: piel.fuenteUI, fontSize: 34, letterSpacing: "0.08em", color: acento, textTransform: piel.mayusculas ? "uppercase" : "none", textAlign: "center", maxWidth: "100%", overflowWrap: "break-word" }}>
           {sub}
         </div>
       )}
@@ -112,28 +117,36 @@ const cuentaHasta = (valor: string, desde: string | undefined, revelado: number)
 
 export const DatoGrande: React.FC<{
   valor: string; pie: string; desde?: string; acento: string; revelado: number; piel: Piel; tinta: string; ancho: number;
-}> = ({ valor, pie, desde, acento, revelado, piel, tinta, ancho }) => (
-  <div style={{ width: ancho, display: "flex", flexDirection: "column", alignItems: "center", gap: 10 }}>
-    <div
-      style={{
-        fontFamily: piel.fuente,
-        fontSize: Math.round(250 * piel.escalaTexto),
-        fontWeight: piel.pesoTitular,
-        fontStyle: piel.cursiva ? "italic" : "normal",
-        lineHeight: 0.86,
-        letterSpacing: piel.trackingTitular,
-        color: acento,
-        fontVariantNumeric: "tabular-nums",
-      }}
-    >
-      {cuentaHasta(valor, desde, revelado)}
+}> = ({ valor, pie, desde, acento, revelado, piel, tinta, ancho }) => {
+  const tamValor = Math.max(
+    72,
+    Math.min(Math.round(230 * piel.escalaTexto), Math.floor((ancho - 48) / Math.max(valor.length * 0.68, 2))),
+  );
+  return (
+    <div style={{ width: ancho, maxWidth: ancho, boxSizing: "border-box", display: "flex", flexDirection: "column", alignItems: "center", gap: 10 }}>
+      <div
+        style={{
+          fontFamily: piel.fuente,
+          fontSize: tamValor,
+          fontWeight: piel.pesoTitular,
+          fontStyle: piel.cursiva ? "italic" : "normal",
+          lineHeight: 0.88,
+          letterSpacing: piel.trackingTitular,
+          color: acento,
+          fontVariantNumeric: "tabular-nums",
+          textAlign: "center",
+          maxWidth: "100%",
+        }}
+      >
+        {cuentaHasta(valor, desde, revelado)}
+      </div>
+      <div style={{ width: 150, height: 7, backgroundColor: acento, marginTop: 20, marginBottom: 16 }} />
+      <div style={{ fontFamily: piel.fuente, fontSize: 44, fontWeight: Math.min(700, piel.pesoTitular), lineHeight: 1.18, color: tinta, textAlign: "center", maxWidth: ancho - 80 }}>
+        {pie}
+      </div>
     </div>
-    <div style={{ width: 150, height: 7, backgroundColor: acento, marginTop: 20, marginBottom: 16 }} />
-    <div style={{ fontFamily: piel.fuente, fontSize: 46, fontWeight: Math.min(700, piel.pesoTitular), lineHeight: 1.18, color: tinta, textAlign: "center", maxWidth: ancho - 100 }}>
-      {pie}
-    </div>
-  </div>
-);
+  );
+};
 
 export const Barras: React.FC<{
   items: { et: string; v: number; marcado?: boolean; valor?: string }[]; pie?: string; acento: string; revelado: number; ancho: number;
@@ -298,7 +311,7 @@ export const Partido: React.FC<{
         </div>
         <div style={{ flex: 1, height: 2, backgroundColor: esGanador ? acento : PALETA.linea }} />
       </div>
-      <div style={{ fontSize: l.pieza ? 46 : 60, fontWeight: 900, lineHeight: 1.04, color: TEXTO_CLARO, letterSpacing: "-0.025em" }}>
+      <div style={{ fontSize: l.pieza ? 42 : 50, fontWeight: 900, lineHeight: 1.06, color: TEXTO_CLARO, letterSpacing: "-0.025em", overflowWrap: "break-word" }}>
         {l.titulo}
       </div>
       {/* El objeto manda sobre el texto: es lo que hace dinámica la comparación. */}
@@ -361,29 +374,37 @@ export const ListaNumerada: React.FC<{
   </div>
 );
 
-export const Sello: React.FC<{ texto: string; pie?: string; acento: string; piel: Piel; tinta: string }> = ({
-  texto, pie, acento, piel, tinta,
-}) => (
-  <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 24 }}>
-    <div
-      style={{
-        padding: "26px 54px",
-        border: `6px solid ${acento}`,
-        borderRadius: 14,
-        rotate: "-4deg",
-        fontFamily: piel.fuenteUI,
-        fontSize: 68,
-        fontWeight: 900,
-        letterSpacing: "0.08em",
-        color: acento,
-        textTransform: "uppercase",
-      }}
-    >
-      {texto}
+export const Sello: React.FC<{ texto: string; pie?: string; acento: string; piel: Piel; tinta: string; ancho: number }> = ({
+  texto, pie, acento, piel, tinta, ancho,
+}) => {
+  const masLarga = Math.max(...texto.split(/\s+/).map((p) => p.length), 1);
+  const tam = Math.max(40, Math.min(62, Math.floor((ancho - 140) / (masLarga * 0.72))));
+  return (
+    <div style={{ width: ancho, maxWidth: ancho, boxSizing: "border-box", display: "flex", flexDirection: "column", alignItems: "center", gap: 24, padding: "0 16px" }}>
+      <div
+        style={{
+          padding: "22px 42px",
+          border: `6px solid ${acento}`,
+          borderRadius: 14,
+          rotate: "-3deg",
+          fontFamily: piel.fuenteUI,
+          fontSize: tam,
+          fontWeight: 900,
+          letterSpacing: "0.06em",
+          color: acento,
+          textTransform: "uppercase",
+          textAlign: "center",
+          maxWidth: ancho - 48,
+          boxSizing: "border-box",
+          overflowWrap: "break-word",
+        }}
+      >
+        {texto}
+      </div>
+      {pie && <div style={{ fontFamily: piel.fuente, fontSize: 38, color: tinta, opacity: 0.72, textAlign: "center", maxWidth: ancho - 40 }}>{pie}</div>}
     </div>
-    {pie && <div style={{ fontFamily: piel.fuente, fontSize: 40, color: tinta, opacity: 0.72, textAlign: "center", maxWidth: 780 }}>{pie}</div>}
-  </div>
-);
+  );
+};
 
 // ------------------------------------------------------------------ piezas ya dibujadas
 
@@ -601,7 +622,7 @@ export const Vista: React.FC<{
     case "lista":
       return <ListaNumerada titulo={ve.titulo} items={ve.items} marcado={ve.marcado} acento={acento} revelado={revelado} ancho={ancho} />;
     case "sello":
-      return <Sello texto={ve.texto} pie={ve.pie} acento={acento} piel={piel} tinta={tinta} />;
+      return <Sello texto={ve.texto} pie={ve.pie} acento={acento} piel={piel} tinta={tinta} ancho={ancho} />;
     default:
       return <>{PIEZA[ve.id](acento, ancho)}</>;
   }
