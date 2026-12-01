@@ -15,6 +15,7 @@ import { Casa, Edificio, Local, MapaPunto } from "./lugares";
 import { Carro, Gato, Perro, Persona, Reloj, Telefono } from "./cosas";
 import { CasaAcabada, TazaAcabada } from "./acabado";
 import { CasaColor, TazaColor } from "./color";
+import { CasaCine, TazaCine } from "./cine";
 
 /**
  * LO QUE SE VE. Una vista por cada `Ve` del guion.
@@ -446,6 +447,8 @@ const PIEZA: Record<PiezaId, (acento: string, ancho: number) => React.ReactNode>
   casaReal: (a, w) => <CasaAcabada acento={a} ancho={w} />,
   tazaColor: (_a, w) => <TazaColor ancho={w} />,
   casaColor: (_a, w) => <CasaColor ancho={w} />,
+  tazaCine: (_a, w) => <TazaCine ancho={w} />,
+  casaCine: (_a, w) => <CasaCine ancho={w} />,
 };
 
 /**
@@ -498,6 +501,8 @@ const PIEZA_CHICA: Partial<Record<PiezaId, (acento: string, ancho: number) => Re
   casaReal: (a) => <CasaAcabada acento={a} ancho={376} />,
   tazaColor: () => <TazaColor ancho={376} />,
   casaColor: () => <CasaColor ancho={376} />,
+  tazaCine: () => <TazaCine ancho={376} />,
+  casaCine: () => <CasaCine ancho={376} />,
   plano: (a) => <Chica esc={0.42}><Plano resaltado={2} acento={a} /></Chica>,
   // Como el croquis: la habitacion no se encoge con `scale`, se le pide el ancho que cabe.
   // Escalada, el rodapie y las patas se vuelven un pelo y el cuarto amoblado deja de
@@ -548,7 +553,16 @@ export const esVistaDeTexto = (ve: Ve): boolean => ve.k === "palabra" || ve.k ==
  * pierde justo lo que las hacía distintas — en la primera hoja de contacto de la piel de
  * bloc, el pedido a mano salía como una losa negra encima del papel amarillo.
  */
-const MATERIAL_PROPIO = new Set<PiezaId>(["lista", "pedido", "foto"]);
+const MATERIAL_PROPIO = new Set<PiezaId>([
+  "lista",
+  "pedido",
+  "foto",
+  // Las pruebas de `cine.tsx` traen su propio FOTOGRAMA (fondo oscuro con sus bordes), que es
+  // justo el mismo caso: invertirlas sobre papel las devolvería a claro y perderían el negro,
+  // que es de lo que viven.
+  "tazaCine",
+  "casaCine",
+]);
 
 export const tieneMaterialPropio = (ve: Ve): boolean =>
   ve.k === "pieza" && MATERIAL_PROPIO.has(ve.id);

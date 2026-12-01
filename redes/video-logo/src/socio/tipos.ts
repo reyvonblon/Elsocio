@@ -149,7 +149,9 @@ export type PiezaId =
    */
   | "tazaReal" | "casaReal"
   /** PRUEBA DE ILUSTRACIÓN A COLOR (`socio/color.tsx`), también fuera del cerebro. */
-  | "tazaColor" | "casaColor";
+  | "tazaColor" | "casaColor"
+  /** PRUEBA "CINE" (`socio/cine.tsx`): alto contraste, una luz y un solo cálido. Fuera del cerebro. */
+  | "tazaCine" | "casaCine";
 
 export type MensajeChat = {
   de: "ellos" | "tu" | "socio";
