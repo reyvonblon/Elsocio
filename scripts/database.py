@@ -71,6 +71,7 @@ CREATE TABLE IF NOT EXISTS content_metrics (
     watch_time_ms INTEGER DEFAULT 0,
     duracion_s REAL DEFAULT 0.0,
     retencion_pct REAL,                 -- NULL = no se pudo calcular (sin duracion del archivo)
+    skip_rate_pct REAL,                 -- % que salta en los primeros 3 s (reels_skip_rate); NULL si Meta no lo dio
     capturado_en TEXT,
     UNIQUE (pieza_id, ventana)
 );
@@ -168,6 +169,9 @@ _MIGRACIONES = {
         ("hashtags_ig", "TEXT DEFAULT ''"),
         ("comentarios_ig", "INTEGER DEFAULT 0"),
         ("likes_ig", "INTEGER DEFAULT 0"),
+    ],
+    "content_metrics": [
+        ("skip_rate_pct", "REAL"),
     ],
 }
 
@@ -940,6 +944,7 @@ def guardar_metricas(
     pieza_id: int, ventana: str, *, alcance: int = 0, vistas: int = 0, guardados: int = 0,
     compartidos: int = 0, comentarios_reales: int = 0, comentarios_emoji: int = 0,
     likes: int = 0, watch_time_ms: int = 0, duracion_s: float = 0.0,
+    skip_rate_pct: float | None = None,
 ) -> dict:
     """Guarda (o reemplaza) la captura de una pieza en una ventana."""
     if ventana not in VENTANAS_METRICAS:
@@ -947,21 +952,23 @@ def guardar_metricas(
     retencion = None
     if duracion_s and watch_time_ms:
         retencion = round((watch_time_ms / 1000.0) / float(duracion_s) * 100.0, 2)
+    skip_rate = round(float(skip_rate_pct), 2) if skip_rate_pct is not None else None
     with _conn() as conn:
         conn.execute(
             "INSERT INTO content_metrics (pieza_id, ventana, alcance, vistas, guardados, "
             "compartidos, comentarios_reales, comentarios_emoji, likes, watch_time_ms, "
-            "duracion_s, retencion_pct, capturado_en) "
-            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) "
+            "duracion_s, retencion_pct, skip_rate_pct, capturado_en) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) "
             "ON CONFLICT(pieza_id, ventana) DO UPDATE SET "
             "alcance=excluded.alcance, vistas=excluded.vistas, guardados=excluded.guardados, "
             "compartidos=excluded.compartidos, comentarios_reales=excluded.comentarios_reales, "
             "comentarios_emoji=excluded.comentarios_emoji, likes=excluded.likes, "
             "watch_time_ms=excluded.watch_time_ms, duracion_s=excluded.duracion_s, "
-            "retencion_pct=excluded.retencion_pct, capturado_en=excluded.capturado_en",
+            "retencion_pct=excluded.retencion_pct, skip_rate_pct=excluded.skip_rate_pct, "
+            "capturado_en=excluded.capturado_en",
             (int(pieza_id), ventana, int(alcance), int(vistas), int(guardados), int(compartidos),
              int(comentarios_reales), int(comentarios_emoji), int(likes), int(watch_time_ms),
-             float(duracion_s), retencion, _now()),
+             float(duracion_s), retencion, skip_rate, _now()),
         )
     return metricas_de(pieza_id, ventana) or {}
 
@@ -997,9 +1004,9 @@ def reels_por_capturar(ventana: str, *, horas_minimas: float) -> list[dict]:
             "  AND IFNULL(c.ig_media_id,'') <> '' AND c.published_at IS NOT NULL "
             "  AND m.id IS NULL "
             "  AND IFNULL(c.error_ig,'') NOT LIKE '%media_archivada_o_borrada%' "
-            "  AND (julianday('now') - julianday(c.published_at)) * 24.0 >= ? "
+            "  AND (julianday(?) - julianday(c.published_at)) * 24.0 >= ? "
             "ORDER BY c.published_at",
-            (ventana, float(horas_minimas)),
+            (ventana, _now(), float(horas_minimas)),
         ).fetchall()
         return [dict(r) for r in rows]
 

@@ -32,7 +32,8 @@ import ig_publisher
 # Métricas de reel que pedimos a Meta. Se piden TODAS de una; si Meta rechaza alguna (cambian
 # de nombre entre versiones de la API), se reintenta con el set mínimo que siempre ha existido.
 METRICAS_REEL = (
-    "reach", "saved", "shares", "likes", "comments", "views", "ig_reels_avg_watch_time",
+    "reach", "saved", "shares", "likes", "comments", "views",
+    "ig_reels_avg_watch_time", "reels_skip_rate",
 )
 METRICAS_REEL_MINIMAS = ("reach", "saved", "shares", "likes", "comments")
 
@@ -101,21 +102,25 @@ def duracion_de(archivo: str) -> float:
 
 # ------------------------------------------------------------------ Graph API
 
-def _valores(respuesta: dict) -> dict[str, int]:
+def _valores(respuesta: dict) -> dict[str, int | float]:
     """Aplana la respuesta de `/insights` ({'data':[{'name':..,'values':[{'value':N}]}]})."""
-    fuera: dict[str, int] = {}
+    fuera: dict[str, int | float] = {}
     for item in respuesta.get("data") or []:
         nombre = str(item.get("name") or "")
         vals = item.get("values") or []
         if not nombre:
             continue
         bruto = (vals[0] or {}).get("value") if vals else item.get("total_value", {}).get("value")
-        if isinstance(bruto, (int, float)):
+        if isinstance(bruto, bool):
+            continue
+        if isinstance(bruto, float) and not bruto.is_integer():
+            fuera[nombre] = round(bruto, 2)
+        elif isinstance(bruto, (int, float)):
             fuera[nombre] = int(bruto)
     return fuera
 
 
-def insights_de_media(media_id: str, base: str, token: str) -> dict[str, int]:
+def insights_de_media(media_id: str, base: str, token: str) -> dict[str, int | float]:
     try:
         return _valores(ig_publisher._graph_get(
             f"{base}/{media_id}/insights", {"metric": ",".join(METRICAS_REEL)}, token))
@@ -186,12 +191,13 @@ def capturar(*, dry_run: bool = False) -> dict:
                 # sería mentir sobre la calidad del comentario: se deja en cero y se avisa.
             fila = {
                 "pieza_id": pieza["id"], "ventana": ventana,
-                "alcance": m.get("reach", 0), "vistas": m.get("views", 0),
-                "guardados": m.get("saved", 0), "compartidos": m.get("shares", 0),
-                "likes": m.get("likes", 0),
+                "alcance": int(m.get("reach", 0)), "vistas": int(m.get("views", 0)),
+                "guardados": int(m.get("saved", 0)), "compartidos": int(m.get("shares", 0)),
+                "likes": int(m.get("likes", 0)),
                 "comentarios_reales": reales, "comentarios_emoji": emoji,
-                "watch_time_ms": m.get("ig_reels_avg_watch_time", 0),
+                "watch_time_ms": int(m.get("ig_reels_avg_watch_time", 0)),
                 "duracion_s": duracion_de(str(pieza.get("archivo") or "")),
+                "skip_rate_pct": m.get("reels_skip_rate"),
             }
             if not dry_run:
                 database.guardar_metricas(**fila)

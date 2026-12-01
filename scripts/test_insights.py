@@ -9,6 +9,7 @@ import hashlib
 import sys
 import tempfile
 import unittest
+from datetime import datetime, timedelta
 from pathlib import Path
 from unittest import mock
 
@@ -44,11 +45,10 @@ class BaseInsights(unittest.TestCase):
         """Un reel ya publicado hace `horas`, listo para que lo capture el recolector."""
         pid = database.enqueue_content(tipo="video", gancho="Frase limpia")
         database.update_content(pid, estado="publicado", ig_media_id=media)
+        sello = (datetime.now() - timedelta(hours=horas)).strftime("%Y-%m-%d %H:%M:%S")
         import sqlite3
         with sqlite3.connect(database.DB_PATH) as conn:
-            conn.execute(
-                "UPDATE content_queue SET published_at = datetime('now', ?) WHERE id=?",
-                (f"-{horas} hours", pid))
+            conn.execute("UPDATE content_queue SET published_at = ? WHERE id=?", (sello, pid))
         return pid
 
 
@@ -106,6 +106,13 @@ class TestAQuienLeToca(BaseInsights):
         self.reel_publicado(horas=2)
         self.assertEqual(database.reels_por_capturar("24h", horas_minimas=24), [])
 
+    def test_un_reel_de_20_horas_locales_no_se_adelanta_por_utc(self) -> None:
+        """published_at se sella en hora local (_now); comparar contra UTC adelantaba 5h en CO."""
+        self.reel_publicado(horas=20, media="MEDIA_20H")
+        pid_listo = self.reel_publicado(horas=24.1, media="MEDIA_24H")
+        self.assertEqual([p["id"] for p in database.reels_por_capturar("24h", horas_minimas=24)],
+                         [pid_listo])
+
     def test_lo_ya_capturado_no_vuelve_a_salir(self) -> None:
         pid = self.reel_publicado(horas=30)
         database.guardar_metricas(pid, "24h", alcance=10)
@@ -115,10 +122,10 @@ class TestAQuienLeToca(BaseInsights):
         """§2 del diseño: solo los reels enseñan. La historia muere a las 24 h."""
         pid = database.enqueue_content(tipo="historia", gancho="Frase limpia")
         database.update_content(pid, estado="publicado", ig_media_id="MEDIA9")
+        sello = (datetime.now() - timedelta(hours=30)).strftime("%Y-%m-%d %H:%M:%S")
         import sqlite3
         with sqlite3.connect(database.DB_PATH) as conn:
-            conn.execute("UPDATE content_queue SET published_at=datetime('now','-30 hours') "
-                         "WHERE id=?", (pid,))
+            conn.execute("UPDATE content_queue SET published_at=? WHERE id=?", (sello, pid))
         self.assertEqual(database.reels_por_capturar("24h", horas_minimas=24), [])
 
     def test_sin_media_id_no_se_puede_capturar(self) -> None:
@@ -163,6 +170,11 @@ class TestRespuestaDeMeta(unittest.TestCase):
         resp = {"data": [{"name": "reach", "values": [{}]}]}
         self.assertEqual(ic._valores(resp), {})
 
+    def test_conserva_decimales_de_skip_rate(self) -> None:
+        resp = {"data": [{"name": "reels_skip_rate", "values": [{"value": 40.6}]},
+                         {"name": "reach", "values": [{"value": 126}]}]}
+        self.assertEqual(ic._valores(resp), {"reels_skip_rate": 40.6, "reach": 126})
+
 
 # ----------------------------------------------------- 5. el recolector completo, sin red
 
@@ -174,7 +186,8 @@ class TestRecolector(BaseInsights):
              mock.patch.object(ic.ig_publisher, "_url_base_graph", return_value="https://x"), \
              mock.patch.object(ic, "insights_de_media",
                                return_value={"reach": 800, "saved": 30, "shares": 12,
-                                             "likes": 40, "ig_reels_avg_watch_time": 9000}), \
+                                             "likes": 40, "ig_reels_avg_watch_time": 9000,
+                                             "reels_skip_rate": 40.6}), \
              mock.patch.object(ic, "comentarios_de_media", return_value=(3, 7, "")), \
              mock.patch.object(ic, "insights_de_cuenta",
                                return_value={"profile_views": 55, "reach": 2000,
@@ -186,7 +199,19 @@ class TestRecolector(BaseInsights):
         self.assertEqual((m["alcance"], m["guardados"], m["compartidos"]), (800, 30, 12))
         self.assertEqual((m["comentarios_reales"], m["comentarios_emoji"]), (3, 7))
         self.assertEqual(m["retencion_pct"], 50.0)
+        self.assertEqual(m["skip_rate_pct"], 40.6)
         self.assertEqual(database.metricas_cuenta()[0]["visitas_perfil"], 55)
+
+    def test_sin_skip_rate_queda_nulo_no_en_cero(self) -> None:
+        pid = self.reel_publicado(horas=30, media="MEDIA8")
+        with mock.patch.object(ic.ig_publisher, "cargar_config_ig",
+                               return_value={"IG_ACCESS_TOKEN": "T", "IG_USER_ID": ""}), \
+             mock.patch.object(ic.ig_publisher, "_url_base_graph", return_value="https://x"), \
+             mock.patch.object(ic, "insights_de_media", return_value={"reach": 50}), \
+             mock.patch.object(ic, "comentarios_de_media", return_value=(0, 0, "")), \
+             mock.patch.object(ic, "duracion_de", return_value=0.0):
+            ic.capturar()
+        self.assertIsNone(database.metricas_de(pid, "24h")["skip_rate_pct"])
 
     def test_dry_run_no_escribe(self) -> None:
         pid = self.reel_publicado(horas=30)
