@@ -1260,9 +1260,28 @@ class TestMixDiarioStoriesYReservaVentas(BaseAutonoma):
         otra_png.write_bytes(b"png-falso")
         cid2 = content_manager.encolar(tipo="post", gancho="Otra verdad limpia de socio.")["id"]
         database.update_content(cid2, estado="generado", archivo=str(otra_png))
-        ciclo_inmediato = ig_publisher.ciclo_publicacion_autonoma(cfg=dict(cfg_ig))
+        # Fuera de una franja de reel la pausa manda. Se fija a None en vez de confiar en la
+        # hora a la que se corra la prueba: dentro de la franja de la 1pm esto pasaba por suerte.
+        with mock.patch.object(ig_publisher, "_franja_de_reel", return_value=None), \
+             mock.patch.object(ig_publisher, "_en_antesala_de_franja", return_value=None):
+            ciclo_inmediato = ig_publisher.ciclo_publicacion_autonoma(cfg=dict(cfg_ig))
         self.assertFalse(ciclo_inmediato["ejecutado"])
         self.assertEqual(ciclo_inmediato["razon"], "pausa_organica_entre_publicaciones")
+
+        # Pero DENTRO de una franja cuyo reel no ha salido, la franja le gana a la pausa: el
+        # 2026-12-01 una historia de las 12:40 desplazaba el reel de la 1pm a las 13:55.
+        with mock.patch.object(ig_publisher, "_franja_de_reel", return_value=13), \
+             mock.patch.object(ig_publisher, "_reel_ya_salio_en_franja", return_value=False):
+            self.assertEqual(
+                ig_publisher.ciclo_publicacion_autonoma(cfg=dict(cfg_ig), dry_run=True).get("razon"),
+                None, "la pausa no puede desplazar el ancla del día")
+
+        # Y en la antesala no se cuela una pieza menor que se coma el alcance del reel.
+        with mock.patch.object(ig_publisher, "_franja_de_reel", return_value=None), \
+             mock.patch.object(ig_publisher, "_en_antesala_de_franja", return_value=13):
+            antesala = ig_publisher.ciclo_publicacion_autonoma(cfg=dict(cfg_ig))
+        self.assertFalse(antesala["ejecutado"])
+        self.assertEqual(antesala["razon"], "antesala_del_reel_de_las_13")
 
         # Y sincronizar_resultados_ig no inventa silencio sobre historias de 24h
         hace_10_dias = (datetime.now() - timedelta(days=10)).strftime("%Y-%m-%d %H:%M:%S")

@@ -747,6 +747,24 @@ FRANJAS_REEL = (13, 18, 20)   # hora LOCAL: los dos fuertes y el extra
 # justo cuando abre la del extra.
 MINUTOS_FRANJA = 120
 
+# Antesala: cuánto antes de una franja se le deja de dar sitio a las piezas menores.
+#
+# No basta con que la franja gane a la pausa. El 2026-12-01 una historia salió 12:40, y aunque
+# el reel de la 1pm ya no se desplaza, publicar una pieza menor veinte minutos antes del ancla
+# del día gasta el alcance justo donde hacía falta. La antesala es de la pausa orgánica (75
+# min) para que la pieza menor salga ANTES de ella o después del reel, nunca en medio.
+MINUTOS_ANTESALA_FRANJA = 75
+
+
+def _en_antesala_de_franja(ahora: datetime | None = None) -> int | None:
+    """La franja de reel que empieza dentro de la antesala, o None."""
+    ahora = ahora or datetime.now()
+    for hora in sorted(FRANJAS_REEL):
+        inicio = ahora.replace(hour=hora, minute=0, second=0, microsecond=0)
+        if inicio - timedelta(minutes=MINUTOS_ANTESALA_FRANJA) <= ahora < inicio:
+            return hora
+    return None
+
 
 def _franja_de_reel(ahora: datetime | None = None) -> int | None:
     """La franja abierta en este momento, o None si no toca reel."""
@@ -1175,13 +1193,33 @@ def ciclo_publicacion_autonoma(*, cfg: dict[str, str] | None = None, dry_run: bo
     # que el dueño eligió no se negocia con un promedio de seguidores conectados.
     franja = _franja_de_reel()
     if franja is None:
+        # La antesala es regla de HORARIO, así que se decide aquí y no después de la pausa:
+        # puesta más abajo, la pausa la tapaba y el motivo que salía era el equivocado.
+        antesala = _en_antesala_de_franja()
+        if antesala is not None:
+            return {
+                "ejecutado": False,
+                "dry_run": dry_run,
+                "razon": f"antesala_del_reel_de_las_{antesala}",
+                "franjas": list(FRANJAS_REEL),
+                "estado": est,
+            }
         es_buen_momento, razon_horario = _mejor_momento_para_publicar(cfg)
         if not es_buen_momento:
             return {"ejecutado": False, "dry_run": dry_run, "razon": razon_horario, "estado": est}
 
     # Pausa orgánica entre publicaciones del mismo día para no saturar en un solo minuto.
+    #
+    # PERO la franja de reel le gana. Arriba dice "las franjas fijas MANDAN" y aquí se las
+    # pisaba: el 2026-12-01 una historia salió 12:40 y con 75 min de pausa el reel de la 1pm
+    # se iba a las 13:55 — la franja que eligió el dueño, perdida por una pieza menor. La
+    # pausa existe para no saturar, no para desplazar el ancla del día. Solo cede si ese reel
+    # todavía no salió: ya publicado uno en la franja, la pausa vuelve a mandar.
     lims = limites_diarios_ig(cfg)
     min_pausa = int(lims["min_interval_min"])
+    franja_manda = franja is not None and not _reel_ya_salio_en_franja(franja)
+    if franja_manda:
+        min_pausa = 0
     if min_pausa > 0 and int(est["publicados_hoy"]) > 0 and database.DB_PATH.exists():
         ultima_dt = database.last_ig_published_datetime()
         if ultima_dt and (datetime.now() - ultima_dt) < timedelta(minutes=min_pausa):
