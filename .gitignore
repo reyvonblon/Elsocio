@@ -25,7 +25,11 @@ redes/voz/*.wav
 redes/video-logo/out/
 
 # Hojas de contacto de los reels: se regeneran en 25 s con `remotion still ContactoSocio`
-redes/hojas/
+redes/hojas/*
+# Excepcion: las hojas de los lotes de piezas SI se guardan. No son una referencia que se
+# regenera sola — son la prueba de como se ve cada objeto del repertorio, y la unica forma
+# de saber si una pieza nueva se parece a las que ya hay sin volver a renderizarlas todas.
+!redes/hojas/lote*.png
 
 # Estado de ejecucion del scout de casos (no es documentacion)
 data/casos_descartados.json
