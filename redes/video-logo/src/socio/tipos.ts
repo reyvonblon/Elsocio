@@ -112,7 +112,19 @@ export type PiezaId =
    * tiene el diseño en su lista `prohibido`, así que el reel cuenta que la ficha existe,
    * nunca qué dice ni cómo es la prenda.
    */
-  | "libro" | "libroSerie" | "gorra" | "prenda";
+  | "libro" | "libroSerie" | "gorra" | "prenda"
+  /**
+   * El nicho de video (`socio/rodaje.tsx`), que no tenía un solo objeto propio. `montaje` y
+   * `montajeOk` son LA MISMA línea de tiempo —los mismos cinco clips, con los mismos
+   * anchos— tirada y cuadrada: dos líneas distintas dirían "dos proyectos".
+   */
+  | "camara" | "claqueta" | "montaje" | "montajeOk" | "pantallaReel"
+  /**
+   * El nicho de restaurantes y bares (`socio/mesa.tsx`). `plato` y `platoOk` son EL MISMO
+   * plato con LOS MISMOS tres elementos, servido a lo que salga y emplatado: lo que hace
+   * ver por qué una foto se ve cara y la otra no, sin tener que decirlo.
+   */
+  | "plato" | "platoOk" | "mesaPuesta" | "taza" | "barra";
 
 export type MensajeChat = {
   de: "ellos" | "tu" | "socio";

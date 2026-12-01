@@ -35,7 +35,9 @@ ANIMACIONES = ("entra", "golpe", "apila", "cuenta", "barre", "tacha", "empuja", 
 PIEZAS = ("ficha", "agenda", "plano", "cuarto", "cuartoOk", "grid", "gridMal",
           "lista", "regla", "boton", "ventana", "foto", "bandeja",
           "galeria", "galeriaOk", "pedido", "bocetoCocina", "planoCocina",
-          "libro", "libroSerie", "gorra", "prenda")
+          "libro", "libroSerie", "gorra", "prenda",
+          "camara", "claqueta", "montaje", "montajeOk", "pantallaReel",
+          "plato", "platoOk", "mesaPuesta", "taza", "barra")
 
 # Qué vistas pertenecen a cada visual dominante del plan. Al menos la mitad de los bloques
 # tiene que salir de la familia que pidió el plan; el resto puede respirar.
@@ -153,7 +155,18 @@ def esquema_plano() -> dict:
                           "libro = un libro publicado, de pie · libroSerie = ESE MISMO libro cuatro "
                           "veces, que es como se cuenta una edición en varios idiomas · gorra y "
                           "prenda = la ropa de la que habla una ficha técnica, siempre LISAS: nunca "
-                          "el diseño de un cliente.")},
+                          "el diseño de un cliente · camara = una cámara de video sobre trípode · "
+                          "claqueta = una claqueta de rodaje · montaje = una línea de tiempo con el "
+                          "material tirado (clips sueltos, desalineados, el audio por su cuenta) · "
+                          "montajeOk = ESA MISMA línea de tiempo ya montada (clips pegados, "
+                          "transiciones, el audio debajo y el cabezal corriendo). Los dos juntos en "
+                          "un `partido` enseñan la diferencia entre tener material y tener una pieza · "
+                          "pantallaReel = la pieza terminada reproduciéndose en un celular · "
+                          "plato = un plato servido a lo que salga (todo amontonado, la salsa "
+                          "derramada) · platoOk = ESE MISMO plato con LOS MISMOS elementos ya "
+                          "emplatado. Los dos juntos en un `partido` enseñan por qué una foto se ve "
+                          "cara y la otra no · mesaPuesta = un puesto de mesa desde arriba · "
+                          "taza = un café recién servido · barra = la barra de un bar.")},
             "items": {"type": "array", "description": "barras: 2 o 3 barras comparadas.",
                       "items": {"type": "object", "additionalProperties": False, "properties": {
                           "et": {**txt, "description": "Nombre de la barra, corto."},

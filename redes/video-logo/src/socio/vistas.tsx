@@ -8,6 +8,8 @@ import type { Piel } from "./piel";
 import { Croquis } from "./croquis";
 import { Habitacion } from "./habitacion";
 import { Gorra, Libro, LibroSerie, Prenda } from "./producto";
+import { Camara, Claqueta, Montaje, PantallaReel } from "./rodaje";
+import { Barra, MesaPuesta, Plato, Taza } from "./mesa";
 
 /**
  * LO QUE SE VE. Una vista por cada `Ve` del guion.
@@ -409,6 +411,16 @@ const PIEZA: Record<PiezaId, (acento: string, ancho: number) => React.ReactNode>
   libroSerie: (a, w) => <LibroSerie acento={a} ancho={w} />,
   gorra: (a, w) => <Gorra acento={a} ancho={w} />,
   prenda: (a, w) => <Prenda acento={a} ancho={w} />,
+  camara: (a, w) => <Camara acento={a} ancho={w} />,
+  claqueta: (a, w) => <Claqueta acento={a} ancho={w} />,
+  montaje: (a, w) => <Montaje acento={a} ancho={w} />,
+  montajeOk: (a, w) => <Montaje ordenado acento={a} ancho={w} />,
+  pantallaReel: (a, w) => <PantallaReel acento={a} ancho={w} />,
+  plato: (a, w) => <Plato acento={a} ancho={w} />,
+  platoOk: (a, w) => <Plato emplatado acento={a} ancho={w} />,
+  mesaPuesta: (a, w) => <MesaPuesta acento={a} ancho={w} />,
+  taza: (a, w) => <Taza acento={a} ancho={w} />,
+  barra: (a, w) => <Barra acento={a} ancho={w} />,
 };
 
 /**
@@ -429,6 +441,18 @@ const Chica: React.FC<{ esc: number; children: React.ReactNode }> = ({ esc, chil
 
 /** Versión reducida de cada pieza, para que quepa dentro de una columna del partido. */
 const PIEZA_CHICA: Partial<Record<PiezaId, (acento: string, ancho: number) => React.ReactNode>> = {
+  // Como el croquis y la habitacion: no se encogen con `scale`, se les pide el ancho que cabe.
+  // Escalada, la linea de tiempo pierde los huecos —que es lo unico que distingue el par.
+  camara: (a) => <Camara acento={a} ancho={376} />,
+  claqueta: (a) => <Claqueta acento={a} ancho={376} />,
+  montaje: (a) => <Montaje acento={a} ancho={376} />,
+  montajeOk: (a) => <Montaje ordenado acento={a} ancho={376} />,
+  pantallaReel: (a) => <PantallaReel acento={a} ancho={376} />,
+  plato: (a) => <Plato acento={a} ancho={376} />,
+  platoOk: (a) => <Plato emplatado acento={a} ancho={376} />,
+  mesaPuesta: (a) => <MesaPuesta acento={a} ancho={376} />,
+  taza: (a) => <Taza acento={a} ancho={376} />,
+  barra: (a) => <Barra acento={a} ancho={376} />,
   plano: (a) => <Chica esc={0.42}><Plano resaltado={2} acento={a} /></Chica>,
   // Como el croquis: la habitacion no se encoge con `scale`, se le pide el ancho que cabe.
   // Escalada, el rodapie y las patas se vuelven un pelo y el cuarto amoblado deja de
