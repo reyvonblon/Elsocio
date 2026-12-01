@@ -37,7 +37,8 @@ PIEZAS = ("ficha", "agenda", "plano", "cuarto", "cuartoOk", "grid", "gridMal",
           "galeria", "galeriaOk", "pedido", "bocetoCocina", "planoCocina",
           "libro", "libroSerie", "gorra", "prenda",
           "camara", "claqueta", "montaje", "montajeOk", "pantallaReel",
-          "plato", "platoOk", "mesaPuesta", "taza", "barra")
+          "plato", "platoOk", "mesaPuesta", "taza", "barra",
+          "carpetas", "carpetasOk", "archivador", "tablero", "caja")
 
 # Qué vistas pertenecen a cada visual dominante del plan. Al menos la mitad de los bloques
 # tiene que salir de la familia que pidió el plan; el resto puede respirar.
@@ -166,7 +167,13 @@ def esquema_plano() -> dict:
                           "derramada) · platoOk = ESE MISMO plato con LOS MISMOS elementos ya "
                           "emplatado. Los dos juntos en un `partido` enseñan por qué una foto se ve "
                           "cara y la otra no · mesaPuesta = un puesto de mesa desde arriba · "
-                          "taza = un café recién servido · barra = la barra de un bar.")},
+                          "taza = un café recién servido · barra = la barra de un bar · "
+                          "carpetas = las carpetas de la empresa tiradas en un montón, con los "
+                          "papeles saliéndose · carpetasOk = ESAS MISMAS carpetas de pie y con las "
+                          "pestañas escalonadas. Los dos juntos en un `partido` enseñan qué cuesta "
+                          "encontrar una cosa · archivador = un archivador con un cajón abierto · "
+                          "tablero = un tablero de tareas en tres columnas · caja = una caja de "
+                          "cartón abierta (un pedido, un envío, una entrega).")},
             "items": {"type": "array", "description": "barras: 2 o 3 barras comparadas.",
                       "items": {"type": "object", "additionalProperties": False, "properties": {
                           "et": {**txt, "description": "Nombre de la barra, corto."},

@@ -124,7 +124,13 @@ export type PiezaId =
    * plato con LOS MISMOS tres elementos, servido a lo que salga y emplatado: lo que hace
    * ver por qué una foto se ve cara y la otra no, sin tener que decirlo.
    */
-  | "plato" | "platoOk" | "mesaPuesta" | "taza" | "barra";
+  | "plato" | "platoOk" | "mesaPuesta" | "taza" | "barra"
+  /**
+   * Los papeles de una pyme (`socio/oficina.tsx`). `carpetas` y `carpetasOk` son LAS MISMAS
+   * cinco carpetas tiradas en un montón y puestas de pie con las pestañas escalonadas: no
+   * son cinco malas y cinco buenas, son las que la empresa ya tiene.
+   */
+  | "carpetas" | "carpetasOk" | "archivador" | "tablero" | "caja";
 
 export type MensajeChat = {
   de: "ellos" | "tu" | "socio";

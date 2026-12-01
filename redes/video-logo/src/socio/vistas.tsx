@@ -10,6 +10,7 @@ import { Habitacion } from "./habitacion";
 import { Gorra, Libro, LibroSerie, Prenda } from "./producto";
 import { Camara, Claqueta, Montaje, PantallaReel } from "./rodaje";
 import { Barra, MesaPuesta, Plato, Taza } from "./mesa";
+import { Archivador, Caja, Carpetas, Tablero } from "./oficina";
 
 /**
  * LO QUE SE VE. Una vista por cada `Ve` del guion.
@@ -421,6 +422,11 @@ const PIEZA: Record<PiezaId, (acento: string, ancho: number) => React.ReactNode>
   mesaPuesta: (a, w) => <MesaPuesta acento={a} ancho={w} />,
   taza: (a, w) => <Taza acento={a} ancho={w} />,
   barra: (a, w) => <Barra acento={a} ancho={w} />,
+  carpetas: (a, w) => <Carpetas acento={a} ancho={w} />,
+  carpetasOk: (a, w) => <Carpetas ordenadas acento={a} ancho={w} />,
+  archivador: (a, w) => <Archivador acento={a} ancho={w} />,
+  tablero: (a, w) => <Tablero acento={a} ancho={w} />,
+  caja: (a, w) => <Caja acento={a} ancho={w} />,
 };
 
 /**
@@ -453,6 +459,11 @@ const PIEZA_CHICA: Partial<Record<PiezaId, (acento: string, ancho: number) => Re
   mesaPuesta: (a) => <MesaPuesta acento={a} ancho={376} />,
   taza: (a) => <Taza acento={a} ancho={376} />,
   barra: (a) => <Barra acento={a} ancho={376} />,
+  carpetas: (a) => <Carpetas acento={a} ancho={376} />,
+  carpetasOk: (a) => <Carpetas ordenadas acento={a} ancho={376} />,
+  archivador: (a) => <Archivador acento={a} ancho={376} />,
+  tablero: (a) => <Tablero acento={a} ancho={376} />,
+  caja: (a) => <Caja acento={a} ancho={376} />,
   plano: (a) => <Chica esc={0.42}><Plano resaltado={2} acento={a} /></Chica>,
   // Como el croquis: la habitacion no se encoge con `scale`, se le pide el ancho que cabe.
   // Escalada, el rodapie y las patas se vuelven un pelo y el cuarto amoblado deja de
