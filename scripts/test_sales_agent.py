@@ -1747,6 +1747,26 @@ class TestSoloLePidoPersonasReales(unittest.TestCase):
             with self.subTest(correo=correo):
                 self.assertEqual(prospect_hunter.nombre_de_pila_desde_email(correo), "")
 
+    def test_un_diminutivo_no_se_recorta_a_otra_persona(self) -> None:
+        import prospect_hunter  # noqa: PLC0415
+
+        # 2026-11-30: a juanita.villa@sensorial.com.co le llegó "Hola Juan" y contestó
+        # que no. Recortar el diminutivo cambia de persona (y de género): mejor empresa.
+        for correo in (
+            "juanita.villa@sensorial.com.co", "juanita@x.com", "juana.perez@x.com",
+            "marianita.lopez@x.com", "danielita.ruiz@x.com", "carmencita@x.com",
+        ):
+            with self.subTest(correo=correo):
+                self.assertEqual(prospect_hunter.nombre_de_pila_desde_email(correo), "")
+
+        # Y los nombres completos siguen saludándose por su nombre.
+        for correo, espera in (
+            ("juan.perez@x.com", "Juan"), ("mariana@x.com", "Mariana"),
+            ("maria.lopez@x.com", "Maria"), ("yesidcan@gmail.com", "Yesid"),
+        ):
+            with self.subTest(correo=correo):
+                self.assertEqual(prospect_hunter.nombre_de_pila_desde_email(correo), espera)
+
     def test_escapes_json_no_ensucian_el_correo(self) -> None:
         import prospect_hunter  # noqa: PLC0415
 

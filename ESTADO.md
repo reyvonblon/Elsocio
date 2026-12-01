@@ -8,6 +8,18 @@
 - **El motor ya sabe dibujar una habitación (2026-11-30, §20).** `socio/habitacion.tsx`: el mismo cuarto vacío y amoblado, perspectiva de un punto con los muebles puestos en coordenadas de PLANTA. Sustituye a `AntesDespues`, que eran cuatro rectángulos de colores — el mismo fallo de §18 bis en la pieza de al lado. Tres lecciones: un volumen translúcido es una caja de cristal (tapa 0,88 · frente ×0,72 · costado ×0,46, que TAPEN), el cuarto se apaga para que los muebles resalten, y menos cosas que se lean. Y con ello **tres fallos de maquetación** que solo se disparan con `visual: objeto` sobre piel sin soporte propio (5 de 8 formatos): la etiqueta se iba del cuadro con el objeto, el objeto pisaba el subtítulo (que no se puede bajar: a 400 px está la botonera de IG) y una palabra gigante se salía por la izquierda. `PIEZA` recibe ahora el ancho que le queda, como el resto de vistas.
 
 ## En prueba / Pendiente
+- **Tres fallos que destapó la respuesta de Sensorial (01-dic), los tres arreglados y con test.**
+  (1) **El saludo cambiaba de persona**: a `juanita.villa@` le escribió "Hola **Juan**" —el truco de
+  "el nombre va al principio" encontró `juan` dentro de `juanita`— y contestó que no. Ahora un
+  sufijo que cambia de persona (`ita`/`a`/`nita`/`ina`...) tumba el recorte y se saluda a la empresa:
+  de 266 leads solo cambian 2 saludos. (2) **El panel escondía la respuesta**: solo pintaba
+  `interesado_cita`, así que un "no, gracias" bien clasificado no aparecía en ningún lado. Hay
+  tarjeta **Respuestas** (4ª columna) con todo el que contestó de verdad —nunca rebotes ni
+  autorrespuestas— y chip con el intent. (3) **Medio presupuesto en una llamada inservible**:
+  `content_brain` pidió las 6 piezas del día con storyboard en UNA llamada, se cortó en
+  `max_tokens` (0.2255 USD, cero piezas) y el reintento se montó encima de la respuesta truncada
+  (0.0424 más). Ahora va por **tandas** (un reel por llamada, ligeras de a tres), cada una con
+  conversación propia, y una tanda cortada se abandona en vez de repagarse.
 - **El pipeline automatico estaba roto y nadie lo sabia (30-nov).** Probado por primera vez contra la API real: HTTP 400 en cada intento (el storyboard mandaba 40 campos opcionales, el limite son 24). Arreglado — viaja como texto JSON y lo valida `normalizar_plano` — y detras salio `stop=max_tokens` (1600 -> 4000). **Lui ya escribe**: un reel valido de 52 palabras usando la habitacion nueva. Y dos agujeros mas: lo escrito a mano era invisible para el (vive en `guiones.json`, no en la cola) y copiar cambiando las palabras colaba (solo se comparaba la frase literal). Los dos cerrados, con prueba del caso real.
 - **Nichos: 12 de los ~36 que pide la regla de 20 dias a 1,8 reels/dia.** Los cuatro nuevos salen de trabajo ya hecho: `autores-kdp-amazon` (el servicio de la UNICA venta, y no estaba en el motor), `video-reels-marcas`, `contenido-restaurantes-bares`, `herramientas-internas-pymes`. Raymond decide dejar la regla en 20 dias y llenar de nichos: se construye para el trafico que se quiere, no para el que hay.
 - **La cola se vació hoy (30-nov): 25, 27 y 28 publicados, solo queda el 29.** Y la creación automática lleva parada desde el 28 por `content_pausa_creacion_hasta=2026-11-30` (y `ig_mix_excepcion` hasta la misma fecha): fue deliberado —se crearon 6 piezas de golpe— pero **vence hoy**, así que mañana el cerebro escribe su primer guion solo **con el presupuesto de §19, el banco de casos y el plan de 6 ejes a la vez, y eso nunca se ha probado contra la API real**.

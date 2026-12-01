@@ -940,7 +940,36 @@ class TestMixDiarioStoriesYReservaVentas(BaseAutonoma):
         self.assertIn("Vender va primero", res["motivo"])
         self.assertEqual(api.call_count, 0)
 
-    def test_planear_lote_diario_crea_5_piezas_en_una_sola_llamada_y_dosifica_renders(self) -> None:
+    def test_una_respuesta_cortada_no_se_reintenta_encima_de_si_misma(self) -> None:
+        """2026-12-01: el plan del día se cortó en `max_tokens`, el reintento se montó sobre la
+        respuesta truncada y entre los dos se fueron 0.2679 USD de un tope de 0.50 sin crear
+        ni una pieza. Una tanda cortada se abandona: no se paga dos veces el mismo contexto."""
+        cortada = {
+            "stop_reason": "max_tokens",
+            "content": [{"type": "tool_use", "id": "plan_1", "name": "proponer_plan_diario",
+                         "input": {"piezas": [{"tipo": "video", "gancho": "Frase a medio escribir"}]}}],
+            "usage": {"input_tokens": 4500, "output_tokens": 2000},
+        }
+        cfg = {"ANTHROPIC_API_KEY": "clave-falsa", "SALES_AGENT_MAX_DAILY_USD": "0.50"}
+        with mock.patch.object(sales_agent, "llamar_api", return_value=cortada) as api:
+            res = content_brain.CerebroContenido(cfg).planear_y_crear_lote_diario(renderizar=False)
+
+        self.assertFalse(res["ok"])
+        self.assertEqual(res["creadas"], 0)
+        self.assertIn("cortada", res["motivo"])
+        # Una llamada por tanda (2 reels + 3 ligeras + 1 ligera), nunca dos sobre la misma.
+        self.assertEqual(api.call_count, 4, "una tanda cortada no se reintenta encima de sí misma")
+
+    def test_el_mix_del_dia_se_reparte_en_tandas_que_caben(self) -> None:
+        # Un Reel trae storyboard completo (un plano por frase): va solo en su llamada.
+        self.assertEqual(
+            content_brain._tandas_de_piezas(["video", "historia", "post", "carrusel", "video", "historia"]),
+            [["video"], ["video"], ["historia", "post", "carrusel"], ["historia"]],
+        )
+        self.assertEqual(content_brain._tandas_de_piezas(["historia"]), [["historia"]])
+        self.assertEqual(content_brain._tandas_de_piezas([]), [])
+
+    def test_planear_lote_diario_crea_6_piezas_por_tandas_y_dosifica_renders(self) -> None:
         lote_5 = [
             {
                 "tipo": "video",
@@ -1037,7 +1066,10 @@ class TestMixDiarioStoriesYReservaVentas(BaseAutonoma):
             res = content_brain.CerebroContenido(cfg).planear_y_crear_lote_diario(max_renders_video=1)
 
         self.assertTrue(res["ok"], res)
-        self.assertEqual(api.call_count, 1, "debe planear las 6 piezas en una sola llamada")
+        # Un Reel trae storyboard completo y no cabe junto a los demás: una tanda por reel
+        # (2) más las ligeras de a tres (3+1 = 2 tandas). Pedir las 6 de golpe se cortaba en
+        # `max_tokens` y costaba 0.2255 USD sin dejar una sola pieza válida.
+        self.assertEqual(api.call_count, 4, "una tanda por reel y las ligeras de a tres")
         self.assertEqual(res["creadas"], 6)
         self.assertEqual(database.content_created_today_by_tipo(),
                          {"post": 1, "video": 2, "historia": 2, "carrusel": 1})

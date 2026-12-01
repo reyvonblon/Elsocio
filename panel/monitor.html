@@ -13,7 +13,7 @@
 <meta name="theme-color" content="#0a0a0a">
 <link rel="apple-touch-icon" href="assets/icono-180.png">
 <link rel="icon" href="assets/icono-180.png">
-<link rel="manifest" href="data:application/manifest+json,{%22name%22:%22El%20Socio%20Monitor%22,%22short_name%22:%22El%20Socio%22,%22display%22:%22standalone%22,%22background_color%22:%22%230a0a0a%22,%22theme_color%22:%22%230a0a0a%22,%22icons%22:[{%22src%22:%22assets/icono-512.png%22,%22sizes%22:%22512x512%22,%22type%22:%22image/png%22}]}">
+<link rel="manifest" href="/assets/manifest.webmanifest">
 
 <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
 <script src="https://cdn.jsdelivr.net/npm/alpinejs@3.14.1/dist/cdn.min.js" defer></script>
@@ -49,42 +49,92 @@
 
   .skeleton{ background: linear-gradient(90deg, var(--card) 25%, var(--border) 37%, var(--card) 63%); background-size: 400% 100%; animation: shimmer 1.4s ease infinite; }
   @keyframes shimmer{ 0%{background-position:100% 50%} 100%{background-position:0 50%} }
+  [x-cloak]{ display:none !important; }
+  .bar-track{ height:4px; border-radius:999px; background:rgba(255,255,255,.08); overflow:hidden; }
+  .bar-fill{ height:100%; border-radius:999px; transition: width .3s ease; }
 </style>
 </head>
 <body class="min-h-screen" x-data="app()" x-init="init()">
 
 <!-- ============ HEADER ============ -->
 <header class="sticky top-0 z-30 px-4 pt-3 pb-3 border-b" style="background:rgba(10,10,10,.92); backdrop-filter:blur(10px); border-color:var(--border);">
-  <div class="flex items-center justify-between">
-    <div class="flex items-center gap-2">
-      <img src="assets/icono-180.png" class="w-8 h-8 rounded-lg" alt="El Socio">
-      <div>
+  <div class="flex items-center justify-between gap-2">
+    <div class="flex items-center gap-2 min-w-0">
+      <img src="assets/icono-180.png" class="w-8 h-8 rounded-lg shrink-0" alt="El Socio">
+      <div class="min-w-0">
         <div class="text-[15px] font-semibold leading-tight">El Socio</div>
-        <div class="text-[11px] leading-tight" style="color:var(--faint);" x-text="conexion.ok ? 'Conectado' : 'Sin conexión'"></div>
+        <div class="text-[11px] leading-tight truncate" style="color:var(--faint);"
+             x-text="conexion.ok ? (estado.en_vivo ? 'En vivo · c/5s' : 'Conectado · c/15s') : 'Sin conexión'"></div>
       </div>
     </div>
-    <div class="flex items-center gap-2">
-      <button @click="abrirConfig()" class="chip px-2.5 py-1.5" style="background:var(--card);">
-        <i data-lucide="plug-zap" class="w-4 h-4" :style="conexion.ok ? 'color:var(--ok)' : 'color:var(--faint)'"></i>
+    <div class="flex items-center gap-1.5 shrink-0">
+      <button @click="cargar(true)" aria-label="Actualizar ahora" class="chip px-2 py-1.5 flex items-center justify-center" style="background:var(--card);">
+        <span class="inline-flex" :class="cargando ? 'animate-spin' : ''">
+          <i data-lucide="refresh-cw" class="w-3.5 h-3.5" style="color:var(--muted);"></i>
+        </span>
       </button>
-      <div class="chip px-3 py-1.5 flex items-center gap-1.5" style="background:var(--card);">
-        <span class="dot" :class="estado.color==='verde' ? 'pulse' : ''" :style="'background:'+estadoColorHex(estado.color)"></span>
-        <span class="text-[12px] font-medium" x-text="estado.etiqueta"></span>
+      <button @click="abrirConfig()" aria-label="Configurar conexión" class="chip px-2 py-1.5 flex items-center justify-center" style="background:var(--card);">
+        <i data-lucide="plug-zap" class="w-3.5 h-3.5" :style="conexion.ok ? 'color:var(--ok)' : 'color:var(--faint)'"></i>
+      </button>
+      <div class="chip px-2.5 py-1.5 flex items-center gap-1.5" style="background:var(--card);">
+        <span class="dot" :class="estado.en_vivo ? 'pulse' : ''" :style="'background:'+estadoColorHex(estado.color)"></span>
+        <span class="text-[12px] font-medium whitespace-nowrap" x-text="estado.etiqueta"></span>
       </div>
     </div>
   </div>
 
   <!-- Pensamiento / acción actual -->
-  <div class="mt-3 rounded-xl px-3 py-2.5 flex items-start gap-2.5" :style="'background:'+estadoSoftHex(estado.color)+'; border:1px solid '+estadoColorHex(estado.color)+'33'">
+  <div class="mt-2.5 rounded-xl px-3 py-2.5 flex items-start gap-2.5" :style="'background:'+estadoSoftHex(estado.color)+'; border:1px solid '+estadoColorHex(estado.color)+'33'">
     <i data-lucide="activity" class="w-4 h-4 mt-0.5 shrink-0" :style="'color:'+estadoColorHex(estado.color)"></i>
-    <div class="min-w-0">
+    <div class="min-w-0 flex-1">
       <div class="text-[13px] font-medium leading-snug" x-text="estado.accion_actual"></div>
-      <div class="text-[11px] mt-0.5" style="color:var(--faint);" x-text="'Actualizado hace ' + hace(estado.actualizado)"></div>
+      <div class="text-[11px] mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5" style="color:var(--faint);">
+        <span x-text="etiquetaTiempoEstado()"></span>
+        <template x-if="estado.ultima_accion && estado.fuente !== 'agent_log'">
+          <span x-text="'· Últ. acción: ' + estado.ultima_accion.mensaje + ' (hace ' + hace(estado.ultima_accion.hora, ahoraTick) + ')'"></span>
+        </template>
+      </div>
     </div>
   </div>
 </header>
 
-<main class="px-4 pb-28 pt-4 space-y-5 max-w-md mx-auto">
+<main class="px-4 pb-28 pt-4 space-y-4 max-w-md mx-auto">
+
+  <!-- ============ CUOTAS Y LATIDO HOY ============ -->
+  <section class="card p-3">
+    <div class="grid grid-cols-3 gap-2.5">
+      <div>
+        <div class="flex items-center justify-between text-[10.5px]" style="color:var(--faint);">
+          <span>Correos</span>
+          <span class="font-semibold" :style="cuotas.correos_tope && cuotas.correos_hoy >= cuotas.correos_tope ? 'color:var(--ok)' : 'color:var(--text)'"
+                x-text="(cuotas.correos_hoy ?? '—') + '/' + (cuotas.correos_tope ?? '—')"></span>
+        </div>
+        <div class="bar-track mt-1.5">
+          <div class="bar-fill" :style="'width:' + pctCuota(cuotas.correos_hoy, cuotas.correos_tope) + '%; background:' + (cuotas.correos_tope && cuotas.correos_hoy >= cuotas.correos_tope ? 'var(--ok)' : 'var(--wine)')"></div>
+        </div>
+      </div>
+      <div>
+        <div class="flex items-center justify-between text-[10.5px]" style="color:var(--faint);">
+          <span>Instagram</span>
+          <span class="font-semibold" :style="cuotas.ig_tope && cuotas.ig_hoy >= cuotas.ig_tope ? 'color:var(--ok)' : 'color:var(--text)'"
+                x-text="(cuotas.ig_hoy ?? '—') + '/' + (cuotas.ig_tope ?? '—')"></span>
+        </div>
+        <div class="bar-track mt-1.5">
+          <div class="bar-fill" :style="'width:' + pctCuota(cuotas.ig_hoy, cuotas.ig_tope) + '%; background:' + (cuotas.ig_tope && cuotas.ig_hoy >= cuotas.ig_tope ? 'var(--ok)' : 'var(--wine)')"></div>
+        </div>
+      </div>
+      <div>
+        <div class="flex items-center justify-between text-[10.5px]" style="color:var(--faint);">
+          <span>Latido</span>
+          <span class="font-semibold truncate" :style="latido.en_curso ? 'color:var(--ok)' : 'color:var(--muted)'"
+                x-text="latido.en_curso ? 'ahora' : (latido.actualizado ? hace(latido.actualizado, ahoraTick) : '—')"></span>
+        </div>
+        <div class="bar-track mt-1.5">
+          <div class="bar-fill" :style="'width:' + (latido.existe ? '100' : '0') + '%; background:' + (latido.en_curso ? 'var(--ok)' : (estado.color==='amarillo' && estado.fuente==='latido' ? 'var(--warn)' : 'rgba(63,174,106,.55)'))"></div>
+        </div>
+      </div>
+    </div>
+  </section>
 
   <!-- ============ MÉTRICAS: TAREAS ============ -->
   <section class="grid grid-cols-3 gap-2.5">
@@ -185,17 +235,21 @@
         <i data-lucide="clock" class="w-3.5 h-3.5" :style="diaConversion==='ayer' ? 'color:#f0cf6a' : 'color:var(--faint)'"></i>
       </button>
     </div>
-    <div class="grid grid-cols-3 gap-2 text-center">
-      <button @click="verListaConversion='correos_enviados'" class="text-center">
-        <div class="text-[10px]" style="color:var(--faint);">Correos enviados</div>
+    <div class="grid grid-cols-4 gap-2 text-center">
+      <button @click="abrirConversion('correos_enviados')" class="text-center">
+        <div class="text-[10px]" style="color:var(--faint);">Enviados</div>
         <div class="text-xl font-bold mt-0.5" x-text="conversionActual().correos_enviados">—</div>
       </button>
-      <button @click="verListaConversion='interesados'" class="text-center">
+      <button @click="abrirConversion('respuestas')" class="text-center">
+        <div class="text-[10px]" style="color:var(--faint);">Respuestas</div>
+        <div class="text-xl font-bold mt-0.5" x-text="conversionActual().respuestas">—</div>
+      </button>
+      <button @click="abrirConversion('interesados')" class="text-center">
         <div class="text-[10px]" style="color:var(--faint);">Interesados</div>
         <div class="text-xl font-bold mt-0.5" style="color:var(--ok);" x-text="conversionActual().interesados">—</div>
       </button>
-      <button @click="verListaConversion='comentarios_ig'" class="text-center">
-        <div class="text-[10px]" style="color:var(--faint);">Comentarios IG</div>
+      <button @click="abrirConversion('comentarios_ig')" class="text-center">
+        <div class="text-[10px]" style="color:var(--faint);">Com. IG</div>
         <div class="text-xl font-bold mt-0.5" x-text="conversionActual().comentarios_ig">—</div>
       </button>
     </div>
@@ -271,7 +325,7 @@
               class="text-[11px] font-normal" style="color:var(--faint);"
               x-text="'(' + logsFiltrados().length + ')'"></span>
       </button>
-      <button x-show="logsAbierto" x-cloak @click="cargar()" class="text-[11px] flex items-center gap-1" style="color:var(--faint);">
+      <button x-show="logsAbierto" x-cloak @click="cargar(true)" class="text-[11px] flex items-center gap-1" style="color:var(--faint);">
         <span class="inline-flex" :class="cargando ? 'animate-spin' : ''"><i data-lucide="refresh-cw" class="w-3 h-3"></i></span> ahora
       </button>
     </div>
@@ -291,7 +345,7 @@
             </div>
             <div class="min-w-0 flex-1">
               <div class="text-[13px] leading-snug font-medium" x-text="log.mensaje"></div>
-              <div class="text-[11px] mt-1" style="color:var(--faint);" x-text="hace(log.hora) + (log.contacto ? ' · ' + log.contacto : '')"></div>
+              <div class="text-[11px] mt-1" style="color:var(--faint);" x-text="hace(log.hora, ahoraTick) + (log.contacto ? ' · ' + log.contacto : '')"></div>
               <div class="flex gap-2 mt-2 flex-wrap" x-show="log.tipo !== 'exito' || log.detalle">
                 <button x-show="log.tipo === 'fallo' && log.content_id" @click="reintentar(log)" :disabled="reintentando===log.id" class="chip px-2.5 py-1 text-[11px] font-medium" style="background:var(--err-soft); color:#ff8a7a; border-color:transparent;" x-text="reintentando===log.id ? 'Reintentando…' : 'Reintentar'"></button>
                 <button x-show="log.tipo === 'alerta'" @click="tomarControl(log)" class="chip px-2.5 py-1 text-[11px] font-medium" style="background:var(--warn-soft); color:#f0cf6a; border-color:transparent;">Tomar control</button>
@@ -312,7 +366,7 @@
     </div>
   </section>
 
-  <div class="text-center text-[10px] pt-2" style="color:var(--faint);" x-text="'última sincronización: ' + hace(ultimaSync)"></div>
+  <div class="text-center text-[10px] pt-2" style="color:var(--faint);" x-text="'última sincronización: ' + hace(ultimaSync, ahoraTick)"></div>
 </main>
 
 <!-- ============ BOTÓN FLOTANTE: PREGUNTAR ============ -->
@@ -407,15 +461,19 @@
       </button>
     </div>
     <div class="px-4 py-4 space-y-2">
+      <div x-show="cargandoConversion" x-cloak class="space-y-2 py-2">
+        <div class="skeleton h-16 rounded-xl"></div>
+        <div class="skeleton h-16 rounded-xl"></div>
+      </div>
       <!-- Correos enviados -->
-      <template x-if="verListaConversion==='correos_enviados'">
+      <template x-if="!cargandoConversion && verListaConversion==='correos_enviados'">
         <template x-for="e in conversionDetalleActual().correos_enviados" :key="e.id">
           <button @click="abrirCorreoEnviado(e)" class="card p-3 w-full text-left flex items-center gap-3">
             <div class="w-10 h-10 rounded-full flex items-center justify-center font-semibold text-sm shrink-0" style="background:var(--wine-soft); color:#e3a3ab;" x-text="iniciales(e.destinatario)"></div>
             <div class="min-w-0 flex-1">
               <div class="flex items-center justify-between">
                 <div class="text-[13px] font-medium truncate" x-text="e.destinatario"></div>
-                <div class="text-[10px] shrink-0 ml-2" style="color:var(--faint);" x-text="hace(e.hora)"></div>
+                <div class="text-[10px] shrink-0 ml-2" style="color:var(--faint);" x-text="hace(e.hora, ahoraTick)"></div>
               </div>
               <div class="text-[11px] truncate mt-0.5 font-medium" style="color:var(--muted);" x-text="e.asunto"></div>
               <div class="text-[12px] truncate mt-0.5" style="color:var(--faint);" x-text="e.vista_previa"></div>
@@ -423,29 +481,31 @@
           </button>
         </template>
       </template>
-      <!-- Interesados -->
-      <template x-if="verListaConversion==='interesados'">
-        <template x-for="c in conversionDetalleActual().interesados" :key="c.id">
+      <!-- Respuestas de personas (interesados, y los que dijeron que no) -->
+      <template x-if="!cargandoConversion && (verListaConversion==='interesados' || verListaConversion==='respuestas')">
+        <template x-for="c in (conversionDetalleActual()[verListaConversion] || [])" :key="c.id">
           <button @click="abrirCorreo(c)" class="card p-3 w-full text-left flex items-center gap-3">
             <div class="w-10 h-10 rounded-full flex items-center justify-center font-semibold text-sm shrink-0" style="background:var(--wine-soft); color:#e3a3ab;" x-text="iniciales(c.nombre)"></div>
             <div class="min-w-0 flex-1">
               <div class="flex items-center justify-between">
                 <div class="text-[13px] font-medium truncate" x-text="c.nombre"></div>
-                <div class="text-[10px] shrink-0 ml-2" style="color:var(--faint);" x-text="hace(c.ultima_hora)"></div>
+                <div class="text-[10px] shrink-0 ml-2" style="color:var(--faint);" x-text="hace(c.ultima_hora, ahoraTick)"></div>
               </div>
               <div class="text-[11px] truncate mt-0.5 font-medium" style="color:var(--muted);" x-text="c.asunto"></div>
               <div class="text-[12px] truncate mt-0.5" style="color:var(--faint);" x-text="c.ultimo_mensaje"></div>
             </div>
+            <span x-show="c.intent && c.intent!=='interesado'" class="chip px-1.5 py-0.5 text-[9px] shrink-0"
+                  style="background:var(--card); color:var(--faint);" x-text="c.intent"></span>
             <span x-show="c.pausado" class="chip px-1.5 py-0.5 text-[9px] shrink-0" style="background:var(--warn-soft); color:#f0cf6a; border-color:transparent;">pausado</span>
           </button>
         </template>
       </template>
       <!-- Comentarios IG -->
-      <template x-if="verListaConversion==='comentarios_ig'">
+      <template x-if="!cargandoConversion && verListaConversion==='comentarios_ig'">
         <template x-for="p in conversionDetalleActual().comentarios_ig" :key="p.id">
           <button @click="togglePiezaIg(p.id)" class="card p-3 w-full text-left">
             <div class="flex items-center justify-between">
-              <div class="text-[11px] font-medium" style="color:var(--faint);" x-text="p.tipo + ' · ' + hace(p.hora)"></div>
+              <div class="text-[11px] font-medium" style="color:var(--faint);" x-text="p.tipo + ' · ' + hace(p.hora, ahoraTick)"></div>
               <div class="flex items-center gap-2 text-[11px]" style="color:var(--muted);">
                 <span x-text="'💬 ' + p.comentarios"></span>
                 <span x-text="'❤️ ' + p.likes"></span>
@@ -455,7 +515,7 @@
           </button>
         </template>
       </template>
-      <div x-show="conversionListaActualVacia()" class="text-center text-[12px] py-6" style="color:var(--faint);">Nada por aquí todavía.</div>
+      <div x-show="!cargandoConversion && conversionListaActualVacia()" class="text-center text-[12px] py-6" style="color:var(--faint);">Nada por aquí todavía.</div>
     </div>
   </div>
 </div>
@@ -712,16 +772,53 @@
    cambia el cuerpo de fetchAgentData() por un listener de socket.
    ============================================================================ */
 
-async function fetchAgentData(){
+function _redirigirSiNoAuth(res){
+  if (res && res.status === 401 && !localStorage.getItem('elsocio_endpoint')) {
+    window.location.replace('/login?next=' + encodeURIComponent(window.location.pathname || '/monitor.html'));
+    return true;
+  }
+  return false;
+}
+
+async function _fetchConTimeout(url, opciones = {}, timeoutMs = 10000){
+  const ctrl = new AbortController();
+  const id = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...opciones, signal: ctrl.signal });
+  } finally {
+    clearTimeout(id);
+  }
+}
+
+async function fetchAgentData(etagActual = '', forzar = false){
   const override = localStorage.getItem('elsocio_endpoint');
   const url = override || '/api/estado';
+  const headers = { 'Accept': 'application/json' };
+  if (etagActual && !forzar) headers['If-None-Match'] = etagActual;
   try {
-    const res = await fetch(url, { headers: { 'Accept': 'application/json' } });
+    const res = await _fetchConTimeout(url, { headers, credentials: 'same-origin' }, 10000);
+    if (_redirigirSiNoAuth(res)) return null;
+    if (res.status === 304) return { sinCambios: true, etag: res.headers.get('ETag') || etagActual };
     if (!res.ok) throw new Error('HTTP ' + res.status);
-    return await res.json();
+    return { sinCambios: false, datos: await res.json(), etag: res.headers.get('ETag') || '' };
   } catch (e) {
     console.warn('fetchAgentData falló:', e);
     return null; // sin conexión: nunca se inventan datos, la UI queda en "Sin conexión"
+  }
+}
+
+async function fetchConversionDia(dia){
+  const override = localStorage.getItem('elsocio_endpoint');
+  const base = override ? override.replace(/\/api\/estado$/, '').replace(/\/$/, '') : '';
+  const url = base + '/api/conversion?dia=' + encodeURIComponent(dia === 'ayer' ? 'ayer' : 'hoy');
+  try {
+    const res = await _fetchConTimeout(url, { headers: { 'Accept': 'application/json' }, credentials: 'same-origin' }, 10000);
+    if (_redirigirSiNoAuth(res)) return null;
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    return await res.json();
+  } catch (e) {
+    console.warn('fetchConversionDia falló:', e);
+    return null;
   }
 }
 
@@ -729,11 +826,13 @@ async function preguntarAgente(pregunta){
   const override = localStorage.getItem('elsocio_chat_endpoint');
   const url = override || '/api/preguntar';
   try {
-    const res = await fetch(url, {
+    const res = await _fetchConTimeout(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
       body: JSON.stringify({ pregunta })
-    });
+    }, 30000);
+    if (_redirigirSiNoAuth(res)) return 'Sesión vencida, volviendo al acceso…';
     if (!res.ok) throw new Error('HTTP ' + res.status);
     const data = await res.json();
     return data.respuesta || '(sin respuesta)';
@@ -747,11 +846,13 @@ async function enviarAccion(accion, extra){
   const override = localStorage.getItem('elsocio_accion_endpoint');
   const url = override || '/api/accion';
   try {
-    const res = await fetch(url, {
+    const res = await _fetchConTimeout(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
       body: JSON.stringify({ accion, ...extra })
-    });
+    }, 15000);
+    if (_redirigirSiNoAuth(res)) return false;
     return res.ok;
   } catch (e) {
     console.warn('enviarAccion falló (sin conexión al servidor real):', e);
@@ -765,11 +866,13 @@ async function enviarAccionConResultado(accion, extra){
   const override = localStorage.getItem('elsocio_accion_endpoint');
   const url = override || '/api/accion';
   try {
-    const res = await fetch(url, {
+    const res = await _fetchConTimeout(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
       body: JSON.stringify({ accion, ...extra })
-    });
+    }, 25000);
+    if (_redirigirSiNoAuth(res)) return null;
     return await res.json();
   } catch (e) {
     console.warn('enviarAccionConResultado falló (sin conexión al servidor real):', e);
@@ -787,15 +890,21 @@ function app(){
     preguntaInput: '',
     enviando: false,
     conexion: { ok:false },
-    estado: { color:'amarillo', etiqueta:'—', accion_actual:'Cargando…', actualizado: new Date().toISOString() },
+    estado: { color:'amarillo', etiqueta:'—', accion_actual:'Cargando…', actualizado: new Date().toISOString(), fuente:'sistema', en_vivo:false, ultimo_latido:'', ultima_accion:null },
+    cuotas: { correos_hoy:0, correos_tope:15, ig_hoy:0, ig_tope:0, en_ventana:true, cuotas_llenas:false },
+    latido: { existe:false, en_curso:false, paso:'', actualizado:'', duracion_s:null, errores:[] },
+    claude: { en_vivo:false, reciente:false, esperando_usuario:false, accion:'', herramienta:'', actualizado:'', historial:[] },
+    claudeDetalleAbierto: false,
     metricas: { tareas_ok:0, tareas_fail:0, chats_activos:0, leads_hoy:0, seguimientos_pendientes:0 },
     ventas: { mes_actual: { mes:'', etiqueta:'', cantidad:0, total_cop:0, total_usd:0 }, por_mes: [], resumen: { cantidad:0, total_cop:0, total_usd:0, ultima_fecha:'' }, lista: [] },
     ventasAbierto: false,
     historialMesesAbierto: false,
     mesVentasSel: null,
     diaConversion: 'hoy',
-    conversion: { hoy: { correos_enviados:0, interesados:0, comentarios_ig:0 }, ayer: { correos_enviados:0, interesados:0, comentarios_ig:0 } },
-    conversionDetalle: { hoy: { correos_enviados:[], interesados:[], comentarios_ig:[] }, ayer: { correos_enviados:[], interesados:[], comentarios_ig:[] } },
+    conversion: { hoy: { correos_enviados:0, respuestas:0, interesados:0, comentarios_ig:0 }, ayer: { correos_enviados:0, respuestas:0, interesados:0, comentarios_ig:0 } },
+    conversionDetalle: { hoy: { correos_enviados:[], respuestas:[], interesados:[], comentarios_ig:[] }, ayer: { correos_enviados:[], respuestas:[], interesados:[], comentarios_ig:[] } },
+    _conversionCargadaEn: { hoy: 0, ayer: 0 },
+    cargandoConversion: false,
     verListaConversion: null,
     piezaIgAbierta: null,
     logs: [],
@@ -808,53 +917,132 @@ function app(){
     previa: null,
     lamina: 0,
     cargando: false, ultimaSync: new Date().toISOString(),
+    ahoraTick: Date.now(),
     correoAbierto: false, correoSel: null,
     configAbierto: false,
+    _etag: '',
+    _enVuelo: false,
     _timer: null,
+    _relojTimer: null,
+    _iconRaf: 0,
 
     init(){
       this.logsAbierto = localStorage.getItem('elsocio_logs_abierto') === '1';
       this.colaAbierta = localStorage.getItem('elsocio_cola_abierta') !== '0';
       this.historialMesesAbierto = localStorage.getItem('elsocio_historial_meses') === '1';
+      this.claudeDetalleAbierto = localStorage.getItem('elsocio_claude_detalle') === '1';
       this.endpointInput = localStorage.getItem('elsocio_endpoint') || '';
       this.chatEndpointInput = localStorage.getItem('elsocio_chat_endpoint') || '';
       this.chatConectado = !!this.chatEndpointInput;
-      this.cargar();
-      this._timer = setInterval(() => this.cargar(), 15000);
-      this.$nextTick(() => lucide.createIcons());
-      this.$watch('logs', () => this.$nextTick(() => lucide.createIcons()));
-      this.$watch('conversionDetalle', () => this.$nextTick(() => lucide.createIcons()));
-      this.$watch('verListaConversion', () => this.$nextTick(() => lucide.createIcons()));
-      this.$watch('pendientes', () => this.$nextTick(() => lucide.createIcons()));
-      this.$watch('previa', () => this.$nextTick(() => lucide.createIcons()));
-      this.$watch('diaConversion', () => this.$nextTick(() => lucide.createIcons()));
-      this.$watch('correoAbierto', () => this.$nextTick(() => lucide.createIcons()));
-      this.$watch('correoEnviadoAbierto', () => this.$nextTick(() => lucide.createIcons()));
-      this.$watch('ventasAbierto', () => this.$nextTick(() => lucide.createIcons()));
-      this.$watch('historialMesesAbierto', () => this.$nextTick(() => lucide.createIcons()));
-      this.$watch('configAbierto', () => this.$nextTick(() => lucide.createIcons()));
-      this.$watch('chatAbierto', () => this.$nextTick(() => lucide.createIcons()));
-      this.$watch('mensajesChat', () => this.$nextTick(() => lucide.createIcons()));
+      this.cargar(true);
+
+      document.addEventListener('visibilitychange', () => {
+        if (document.hidden) {
+          this._cancelarTimer();
+        } else {
+          this.ahoraTick = Date.now();
+          this.cargar(false);
+        }
+      });
+      window.addEventListener('focus', () => {
+        if (!document.hidden) this.cargar(false);
+      });
+      this._relojTimer = setInterval(() => {
+        if (!document.hidden) this.ahoraTick = Date.now();
+      }, 15000);
+
+      this.refrescarIconos();
+      ['verListaConversion', 'previa', 'correoAbierto', 'correoEnviadoAbierto',
+       'ventasAbierto', 'configAbierto', 'chatAbierto'].forEach(prop => {
+        this.$watch(prop, () => this.refrescarIconos());
+      });
     },
 
-    async cargar(){
+    refrescarIconos(){
+      if (this._iconRaf) return;
+      this._iconRaf = requestAnimationFrame(() => {
+        this._iconRaf = 0;
+        this.$nextTick(() => {
+          if (window.lucide && typeof lucide.createIcons === 'function') lucide.createIcons();
+        });
+      });
+    },
+
+    _cancelarTimer(){
+      if (this._timer) { clearTimeout(this._timer); this._timer = null; }
+    },
+
+    _programarSiguiente(){
+      this._cancelarTimer();
+      if (document.hidden) return;
+      const ms = (this.estado && this.estado.en_vivo) ? 5000 : 15000;
+      this._timer = setTimeout(() => this.cargar(false), ms);
+    },
+
+    async cargar(forzar = false){
+      if (this._enVuelo) return;
+      this._enVuelo = true;
       this.cargando = true;
-      const datos = await fetchAgentData();
-      if (datos){
-        this.estado = datos.estado || this.estado;
-        this.metricas = datos.metricas || this.metricas;
-        this.ventas = datos.ventas || this.ventas;
-        this.logs = datos.logs || this.logs;
-        this.conversion = datos.conversion || this.conversion;
-        this.conversionDetalle = datos.conversion_detalle || this.conversionDetalle;
-        this.pendientes = datos.pendientes || this.pendientes;
+      const res = await fetchAgentData(this._etag, forzar);
+      if (res){
+        if (!res.sinCambios && res.datos){
+          const datos = res.datos;
+          this.estado = datos.estado || this.estado;
+          this.cuotas = datos.cuotas || this.cuotas;
+          this.latido = datos.latido || this.latido;
+          this.claude = datos.claude || this.claude;
+          this.metricas = datos.metricas || this.metricas;
+          this.ventas = datos.ventas || this.ventas;
+          this.logs = datos.logs || this.logs;
+          this.conversion = datos.conversion || this.conversion;
+          if (datos.conversion_detalle) {
+            this.conversionDetalle = datos.conversion_detalle;
+            const ahora = Date.now();
+            this._conversionCargadaEn = { hoy: ahora, ayer: ahora };
+          } else {
+            // Invalida caché del día actual para que si el usuario abre la lista traiga datos frescos
+            this._conversionCargadaEn.hoy = 0;
+          }
+          this.pendientes = datos.pendientes || this.pendientes;
+          this.refrescarIconos();
+        }
+        if (res.etag) this._etag = res.etag;
         this.conexion.ok = true;
       } else {
         this.conexion.ok = false;
-        this.estado = { color:'rojo', etiqueta:'Sin conexión', accion_actual:'No se pudo conectar al servidor real de El Socio (panel_server.py).', actualizado: this.estado.actualizado };
+        this.estado = {
+          ...this.estado,
+          color:'rojo',
+          etiqueta:'Sin conexión',
+          en_vivo: false,
+          accion_actual:'No se pudo conectar al servidor real de El Socio (panel_server.py).'
+        };
       }
+      this.ahoraTick = Date.now();
       this.ultimaSync = new Date().toISOString();
       this.cargando = false;
+      this._enVuelo = false;
+      this._programarSiguiente();
+    },
+
+    async abrirConversion(tipo){
+      this.verListaConversion = tipo;
+      const dia = this.diaConversion;
+      const edadMs = Date.now() - (this._conversionCargadaEn[dia] || 0);
+      if (edadMs < 30000 && this._conversionCargadaEn[dia] > 0) return;
+      this.cargandoConversion = true;
+      const datos = await fetchConversionDia(dia);
+      if (datos) {
+        this.conversionDetalle[dia] = {
+          correos_enviados: datos.correos_enviados || [],
+          respuestas: datos.respuestas || [],
+          interesados: datos.interesados || [],
+          comentarios_ig: datos.comentarios_ig || [],
+        };
+        this._conversionCargadaEn[dia] = Date.now();
+      }
+      this.cargandoConversion = false;
+      this.refrescarIconos();
     },
 
     abrirConfig(){ this.configAbierto = true; },
@@ -864,8 +1052,9 @@ function app(){
       this.endpointInput = '';
       this.chatEndpointInput = '';
       this.chatConectado = false;
+      this._etag = '';
       this.configAbierto = false;
-      this.cargar();
+      this.cargar(true);
     },
     guardarEndpoint(){
       const v = this.endpointInput.trim();
@@ -874,8 +1063,9 @@ function app(){
       else { localStorage.setItem('elsocio_endpoint', v); }
       if (!vc) { localStorage.removeItem('elsocio_chat_endpoint'); this.chatConectado = false; }
       else { localStorage.setItem('elsocio_chat_endpoint', vc); this.chatConectado = true; }
+      this._etag = '';
       this.configAbierto = false;
-      this.cargar();
+      this.cargar(true);
     },
 
     abrirChat(){ this.chatAbierto = true; },
@@ -898,6 +1088,17 @@ function app(){
       });
     },
 
+    etiquetaTiempoEstado(){
+      const t = this.hace(this.estado.actualizado, this.ahoraTick);
+      if (this.estado.fuente === 'latido') return 'Latido · hace ' + t;
+      return 'Actualizado hace ' + t;
+    },
+    pctCuota(hecho, tope){
+      const h = Number(hecho || 0), t = Number(tope || 0);
+      if (t <= 0) return 0;
+      return Math.min(100, Math.round((h / t) * 100));
+    },
+
     tasaExito(){
       const t = this.metricas.tareas_ok + this.metricas.tareas_fail;
       return t === 0 ? '100' : ((this.metricas.tareas_ok / t) * 100).toFixed(1);
@@ -916,7 +1117,7 @@ function app(){
     alternarHistorialMeses(){
       this.historialMesesAbierto = !this.historialMesesAbierto;
       try { localStorage.setItem('elsocio_historial_meses', this.historialMesesAbierto ? '1' : '0'); } catch (e) {}
-      this.$nextTick(() => lucide.createIcons());
+      this.refrescarIconos();
     },
     abrirVentasMes(m){
       this.mesVentasSel = m || this.ventas.mes_actual || null;
@@ -933,9 +1134,12 @@ function app(){
       if (g === undefined || g === null) return '—';
       return '$' + g.toFixed(3) + (t ? ' / $' + t.toFixed(2) : '');
     },
-    hace(iso){
+    hace(iso, ahoraRef){
       if (!iso) return '—';
-      const s = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime())/1000));
+      const ref = ahoraRef || Date.now();
+      const ts = new Date(iso).getTime();
+      if (Number.isNaN(ts)) return '—';
+      const s = Math.max(0, Math.floor((ref - ts)/1000));
       if (s < 60) return 'segundos';
       const m = Math.floor(s/60);
       if (m < 60) return m + ' min';
@@ -969,7 +1173,7 @@ function app(){
       if (!res) { alert('No se pudo conectar al servidor real. Revisa la conexión.'); return; }
       if (res.ok) {
         alert('Reintentado con éxito: se publicó en Instagram (ig_media_id ' + res.ig_media_id + ').');
-        this.cargar();
+        this.cargar(true);
       } else {
         alert('Instagram volvió a rechazarlo:\n\n' + (res.error || 'error desconocido') +
               '\n\nSi dice algo como "cuenta restringida", el código no lo puede arreglar solo: hay que resolverlo en Meta Business Suite.');
@@ -978,14 +1182,9 @@ function app(){
     tomarControl(log){ alert('Tomando control de la conversación con ' + (log.contacto || 'el contacto') + '\n\n(conecta a tu endpoint real para pausar el bot)'); },
     toggleDetalle(id){
       this.expandidos[id] = !this.expandidos[id];
-      this.$nextTick(() => lucide.createIcons());
+      this.refrescarIconos();
     },
 
-    // El registro arranca cerrado para no comerse la pantalla del celular; la eleccion se
-    // recuerda en ESTE telefono. Lucide reemplaza los <i data-lucide> por SVG al pintar, asi
-    // que al desplegar hay que volver a pintarlos o los iconos salen en blanco.
-    // Las miniaturas cuelgan del MISMO servidor que /api/estado, no del origen de la pagina:
-    // el monitor se abre desde el celular apuntando al Mac, asi que la ruta tiene que ser absoluta.
     urlMedia(ruta){
       if (!ruta) return '';
       const override = localStorage.getItem('elsocio_endpoint');
@@ -998,18 +1197,18 @@ function app(){
       const n = this.laminasDe(this.previa).length;
       if (n < 2) return;
       this.lamina = (this.lamina + d + n) % n;
-      this.$nextTick(() => lucide.createIcons());
+      this.refrescarIconos();
     },
     alternarCola(){
       this.colaAbierta = !this.colaAbierta;
       try { localStorage.setItem('elsocio_cola_abierta', this.colaAbierta ? '1' : '0'); } catch (e) {}
-      this.$nextTick(() => lucide.createIcons());
+      this.refrescarIconos();
     },
 
     alternarLogs(){
       this.logsAbierto = !this.logsAbierto;
       try { localStorage.setItem('elsocio_logs_abierto', this.logsAbierto ? '1' : '0'); } catch (e) {}
-      this.$nextTick(() => lucide.createIcons());
+      this.refrescarIconos();
     },
 
     abrirCorreo(c){ this.correoSel = c; this.correoAbierto = true; },
@@ -1018,20 +1217,23 @@ function app(){
       if (!this.correoSel || !this.correoSel.lead_id) return;
       const nuevoPausado = !this.correoSel.pausado;
       this.correoSel.pausado = nuevoPausado; // optimista
-      const ref = this.conversionDetalleActual().interesados.find(c => c.id === this.correoSel.id);
-      if (ref) ref.pausado = nuevoPausado;
+      // El mismo correo vive en las dos listas (Respuestas e Interesados) como objetos
+      // distintos: si solo se marca uno, la otra pestaña muestra el estado viejo.
+      const listas = this.conversionDetalleActual();
+      const refs = [...(listas.respuestas || []), ...(listas.interesados || [])]
+        .filter(c => c.id === this.correoSel.id);
+      refs.forEach(r => { r.pausado = nuevoPausado; });
       const ok = await enviarAccion(nuevoPausado ? 'pausar_lead' : 'reactivar_lead', { lead_id: this.correoSel.lead_id });
       if (!ok) {
-        // Falló contra el servidor real: revertimos el cambio visual, nunca se finge éxito.
         this.correoSel.pausado = !nuevoPausado;
-        if (ref) ref.pausado = !nuevoPausado;
+        refs.forEach(r => { r.pausado = !nuevoPausado; });
       }
     },
 
-    conversionActual(){ return this.conversion[this.diaConversion] || { correos_enviados:0, interesados:0, comentarios_ig:0 }; },
-    conversionDetalleActual(){ return this.conversionDetalle[this.diaConversion] || { correos_enviados:[], interesados:[], comentarios_ig:[] }; },
+    conversionActual(){ return this.conversion[this.diaConversion] || { correos_enviados:0, respuestas:0, interesados:0, comentarios_ig:0 }; },
+    conversionDetalleActual(){ return this.conversionDetalle[this.diaConversion] || { correos_enviados:[], respuestas:[], interesados:[], comentarios_ig:[] }; },
     tituloListaConversion(){
-      const etiquetas = { correos_enviados:'Correos enviados', interesados:'Interesados', comentarios_ig:'Comentarios en Instagram' };
+      const etiquetas = { correos_enviados:'Correos enviados', respuestas:'Respuestas recibidas', interesados:'Interesados', comentarios_ig:'Comentarios en Instagram' };
       const sufijo = this.diaConversion === 'hoy' ? 'hoy' : 'ayer';
       return (etiquetas[this.verListaConversion] || '') + ' · ' + sufijo;
     },

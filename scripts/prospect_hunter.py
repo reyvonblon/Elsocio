@@ -508,6 +508,26 @@ _NOMBRES_PILA = {
 
 _PARTICULAS_NOMBRE = {"de", "del", "la", "las", "los", "van", "da", "di"}
 
+# Sufijos que CAMBIAN de persona si se recortan. El 2026-11-30 el motor le escribió
+# "Hola Juan" a `juanita.villa@sensorial.com.co`: el truco de "el nombre va al principio"
+# encontró "juan" dentro de "juanita" y la trató de hombre. Pasaba igual con juana->Juan,
+# marianita->Maria y danielita->Daniel. Si lo que sobra después del nombre reconocido es
+# uno de estos, el recorte es un nombre DISTINTO: mejor saludar a la empresa.
+_SUFIJOS_QUE_CAMBIAN_NOMBRE = (
+    "a", "as", "ita", "itas", "ito", "itos", "ina", "inas", "ela", "elas",
+    "eta", "etas", "ota", "otas", "illa", "illas", "illo", "illos",
+    "cita", "citas", "esa", "isa", "ia", "iana", "iano", "ana", "ano",
+    # El diminutivo mete una consonante de apoyo: maria->marianita, carmen->carmencita.
+    "nita", "nitas", "nito", "nitos", "zita", "zitas", "cito", "citos",
+)
+
+
+def _recorte_cambia_de_persona(palabra: str, nombre: str) -> bool:
+    """True si quitarle el sufijo a `palabra` deja otro nombre (juanita -> juan)."""
+    sobra = palabra[len(nombre):]
+    return bool(sobra) and sobra in _SUFIJOS_QUE_CAMBIAN_NOMBRE
+
+
 # Trozos que no son nombre aunque viajen en el correo: "etc.erikatarazona@".
 _RUIDO_EN_SALUDO = {"etc", "sas", "ltda", "co", "col", "acc", "arq", "ing", "dr", "dra"}
 
@@ -602,7 +622,9 @@ def nombre_de_pila_desde_email(email_addr: str) -> str:
             return _APODOS_SALUDO[parte]
     # "yesidcan" / "cindypao": el nombre va al principio, el resto es relleno.
     candidatos = [
-        n for n in _NOMBRES_PILA if len(n) >= 4 and partes[0].startswith(n)
+        n for n in _NOMBRES_PILA
+        if len(n) >= 4 and partes[0].startswith(n)
+        and not _recorte_cambia_de_persona(partes[0], n)
     ]
     if candidatos:
         largo = max(candidatos, key=len)

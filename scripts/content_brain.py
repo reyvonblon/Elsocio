@@ -62,6 +62,25 @@ MAX_TOKENS_CONTENIDO = 4000
 # en `stop=max_tokens` y se pagaron 0.1111 USD por un plan inservible (más el reintento). Un tope
 # alto no cuesta más —solo se paga lo que el modelo escribe— y evita pagar por respuestas a medias.
 MAX_TOKENS_PLAN_DIARIO = 8000
+
+# El 2026-12-01 pedir las 6 piezas del día en UNA llamada se cortó en `stop=max_tokens`,
+# no dejó ni una pieza válida y costó 0.2255 USD — la mitad del tope diario del motor, por
+# nada; el reintento se montó encima de la respuesta truncada y pagó otros 0.0424. Subir el
+# tope de tokens solo agranda el desperdicio: lo que no cabe es la tanda. Un Reel trae
+# storyboard completo (un plano por frase), así que se pide solo; las piezas ligeras van de
+# a tres. Cada tanda arranca con su propia conversación.
+PIEZAS_LIGERAS_POR_TANDA = 3
+MAX_LLAMADAS_LOTE_DIARIO = 6
+
+
+def _tandas_de_piezas(faltantes: list[str]) -> list[list[str]]:
+    """Reparte el mix del día en tandas que sí caben en una respuesta del modelo."""
+    videos = [t for t in faltantes if t == "video"]
+    ligeras = [t for t in faltantes if t != "video"]
+    tandas: list[list[str]] = [[v] for v in videos]
+    for i in range(0, len(ligeras), PIEZAS_LIGERAS_POR_TANDA):
+        tandas.append(ligeras[i:i + PIEZAS_LIGERAS_POR_TANDA])
+    return tandas
 DIAS_SIN_REPETIR_TEMA_VIDEO = 20
 
 DEFAULT_DAILY_VIDEOS = 2
@@ -972,9 +991,7 @@ class CerebroContenido:
         system_prompt = construir_system_prompt_contenido()
         # Los reels del día se encadenan entre sí: sin esto los dos saldrían con el mismo plan.
         planes = asignar_casos(reel_plan.proponer_varios(sum(1 for t in faltantes if t == "video")))
-        contexto = construir_contexto_creativo(formatos_lote=faltantes, planes=planes)
         api_key = (self.cfg.get("ANTHROPIC_API_KEY") or "").strip()
-        mensajes: list[dict] = [{"role": "user", "content": contexto}]
         ganchos_previos = {g.lower().strip() for g in _ganchos_a_evitar()}
         # Crece también dentro de este mismo lote: 2 reels del mismo día no pueden compartir nicho,
         # pero un post/historia/carrusel sí puede reforzar el nicho de un reel del día (no se le suma aquí).
@@ -982,98 +999,123 @@ class CerebroContenido:
         escenas_usadas_hoy = content_manager.escenas_usadas_hoy()
 
         aceptadas: list[dict] = []
-        pendientes_pedir = list(faltantes)
         ultimo_error = "sin_propuestas"
+        llamadas = 0
+        corte_presupuesto = False
 
-        while self.turno < MAX_TURNOS_CONTENIDO and pendientes_pedir:
-            if self._presupuesto_agotado_en_loop():
-                ultimo_error = "tope_gasto"
+        for tanda in _tandas_de_piezas(faltantes):
+            if corte_presupuesto or llamadas >= MAX_LLAMADAS_LOTE_DIARIO:
                 break
-            self.turno += 1
-            cuerpo = {
-                "model": self.modelo,
-                "max_tokens": MAX_TOKENS_PLAN_DIARIO,
-                "system": [{"type": "text", "text": system_prompt,
-                            "cache_control": {"type": "ephemeral"}}],
-                "tools": HERRAMIENTA_PLAN_DIARIO,
-                "messages": mensajes,
-                "output_config": {"effort": "low"},
-            }
-            try:
-                respuesta = sales_agent.llamar_api(api_key, cuerpo)
-            except sales_agent.ErrorAPI as err:
-                self._log("content_brain_error", resultado=str(err)[:400])
-                ultimo_error = f"API: {err}"
-                break
+            pendientes_pedir = list(tanda)
+            # Conversación nueva por tanda: una respuesta cortada no se arrastra al
+            # reintento ni se vuelve a pagar como tokens de entrada.
+            videos_hechos = sum(1 for a in aceptadas if a.get("tipo") == "video")
+            mensajes: list[dict] = [{"role": "user", "content": construir_contexto_creativo(
+                formatos_lote=pendientes_pedir, planes=planes[videos_hechos:])}]
 
-            uso = respuesta.get("usage", {}) or {}
-            costo = sales_agent.calcular_costo_usd(self.modelo, uso)
-            self.costo_corrida += costo
-            self._log("content_brain_plan_api", resultado=f"stop={respuesta.get('stop_reason')}",
-                      uso=uso, costo_usd=costo)
-
-            contenido = respuesta.get("content", []) or []
-            mensajes.append({"role": "assistant", "content": contenido})
-            tools = [b for b in contenido if b.get("type") == "tool_use" and b.get("name") == "proponer_plan_diario"]
-            if not tools:
-                ultimo_error = "modelo_no_llamo_proponer_plan_diario"
-                break
-
-            bloque = tools[0]
-            crudas = (bloque.get("input") or {}).get("piezas") or []
-            errores_lote: list[str] = []
-            restantes_por_tipo: dict[str, int] = {}
-            for t in pendientes_pedir:
-                restantes_por_tipo[t] = restantes_por_tipo.get(t, 0) + 1
-
-            for idx_p, item in enumerate(crudas):
-                if len(aceptadas) >= len(faltantes):
+            while pendientes_pedir and llamadas < MAX_LLAMADAS_LOTE_DIARIO:
+                if self._presupuesto_agotado_en_loop():
+                    ultimo_error = "tope_gasto"
+                    corte_presupuesto = True
                     break
-                # A cada reel aceptado le toca el siguiente plan de la tanda, en orden.
-                usados = sum(1 for a in aceptadas if a.get("tipo") == "video")
-                ok_p, det = self._validar_propuesta(
-                    item or {}, ganchos_previos, nichos_video_bloqueados=nichos_video_bloqueados,
-                    escenas_usadas_hoy=escenas_usadas_hoy,
-                    plan_reel=planes[usados] if usados < len(planes) else None,
-                )
-                if not ok_p or not isinstance(det, dict):
-                    errores_lote.append(f"pieza {idx_p + 1}: {det}")
-                    continue
-                t_pieza = det["tipo"]
-                if restantes_por_tipo.get(t_pieza, 0) <= 0:
-                    continue
-                restantes_por_tipo[t_pieza] -= 1
-                ganchos_previos.add(det["gancho"].lower().strip())
-                escenas_usadas_hoy.add(det["escena"])
-                if t_pieza == "video":
-                    nichos_video_bloqueados.add(det["nicho"].lower().strip())
-                aceptadas.append(det)
+                self.turno += 1
+                llamadas += 1
+                cuerpo = {
+                    "model": self.modelo,
+                    "max_tokens": MAX_TOKENS_PLAN_DIARIO,
+                    "system": [{"type": "text", "text": system_prompt,
+                                "cache_control": {"type": "ephemeral"}}],
+                    "tools": HERRAMIENTA_PLAN_DIARIO,
+                    "messages": mensajes,
+                    "output_config": {"effort": "low"},
+                }
+                try:
+                    respuesta = sales_agent.llamar_api(api_key, cuerpo)
+                except sales_agent.ErrorAPI as err:
+                    self._log("content_brain_error", resultado=str(err)[:400])
+                    ultimo_error = f"API: {err}"
+                    break
 
-            nuevos_pendientes: list[str] = []
-            for t in ("video", "historia", "post", "carrusel"):
-                nuevos_pendientes.extend([t] * max(0, restantes_por_tipo.get(t, 0)))
-            pendientes_pedir = nuevos_pendientes
+                uso = respuesta.get("usage", {}) or {}
+                costo = sales_agent.calcular_costo_usd(self.modelo, uso)
+                corte = str(respuesta.get("stop_reason") or "")
+                self.costo_corrida += costo
+                self._log("content_brain_plan_api", resultado=f"stop={corte}",
+                          uso=uso, costo_usd=costo)
 
-            if not pendientes_pedir:
-                break
+                contenido = respuesta.get("content", []) or []
+                tools = [b for b in contenido if b.get("type") == "tool_use" and b.get("name") == "proponer_plan_diario"]
+                if not tools:
+                    ultimo_error = (
+                        f"respuesta cortada en max_tokens pidiendo {pendientes_pedir}: la tanda no cabe"
+                        if corte == "max_tokens" else "modelo_no_llamo_proponer_plan_diario"
+                    )
+                    break
 
-            ultimo_error = "; ".join(errores_lote[:4]) or "faltaron piezas válidas en el plan"
-            self._log("content_brain_bloqueado",
-                      argumentos=json.dumps({"pendientes": pendientes_pedir}, ensure_ascii=False),
-                      resultado="reintento parcial de lote", bloqueado=ultimo_error[:300])
-            mensajes.append({
-                "role": "user",
-                "content": [{
-                    "type": "tool_result",
-                    "tool_use_id": bloque.get("id"),
-                    "content": (
-                        f"Algunas piezas fueron rechazadas ({ultimo_error}). "
-                        f"Entrega ÚNICAMENTE las {len(pendientes_pedir)} piezas faltantes de tipos "
-                        f"{pendientes_pedir}, cero números/precios/porcentajes/links y sin repetir ganchos."
-                    ),
-                    "is_error": True,
-                }],
-            })
+                bloque = tools[0]
+                crudas = (bloque.get("input") or {}).get("piezas") or []
+                errores_lote: list[str] = []
+                restantes_por_tipo: dict[str, int] = {}
+                for t in pendientes_pedir:
+                    restantes_por_tipo[t] = restantes_por_tipo.get(t, 0) + 1
+
+                for idx_p, item in enumerate(crudas):
+                    if len(aceptadas) >= len(faltantes):
+                        break
+                    # A cada reel aceptado le toca el siguiente plan de la tanda, en orden.
+                    usados = sum(1 for a in aceptadas if a.get("tipo") == "video")
+                    ok_p, det = self._validar_propuesta(
+                        item or {}, ganchos_previos, nichos_video_bloqueados=nichos_video_bloqueados,
+                        escenas_usadas_hoy=escenas_usadas_hoy,
+                        plan_reel=planes[usados] if usados < len(planes) else None,
+                    )
+                    if not ok_p or not isinstance(det, dict):
+                        errores_lote.append(f"pieza {idx_p + 1}: {det}")
+                        continue
+                    t_pieza = det["tipo"]
+                    if restantes_por_tipo.get(t_pieza, 0) <= 0:
+                        continue
+                    restantes_por_tipo[t_pieza] -= 1
+                    ganchos_previos.add(det["gancho"].lower().strip())
+                    escenas_usadas_hoy.add(det["escena"])
+                    if t_pieza == "video":
+                        nichos_video_bloqueados.add(det["nicho"].lower().strip())
+                    aceptadas.append(det)
+
+                nuevos_pendientes: list[str] = []
+                for t in ("video", "historia", "post", "carrusel"):
+                    nuevos_pendientes.extend([t] * max(0, restantes_por_tipo.get(t, 0)))
+                pendientes_pedir = nuevos_pendientes
+
+                if not pendientes_pedir:
+                    break
+
+                ultimo_error = "; ".join(errores_lote[:4]) or "faltaron piezas válidas en el plan"
+                if corte == "max_tokens":
+                    # El bloque de herramienta llegó incompleto: seguir la conversación encima
+                    # paga otra vez un contexto inservible. La tanda se corta aquí.
+                    ultimo_error = f"{ultimo_error} (respuesta cortada: la tanda no cabe)"
+                    self._log("content_brain_bloqueado",
+                              argumentos=json.dumps({"pendientes": pendientes_pedir}, ensure_ascii=False),
+                              resultado="tanda cortada en max_tokens", bloqueado=ultimo_error[:300])
+                    break
+                self._log("content_brain_bloqueado",
+                          argumentos=json.dumps({"pendientes": pendientes_pedir}, ensure_ascii=False),
+                          resultado="reintento parcial de lote", bloqueado=ultimo_error[:300])
+                mensajes.append({"role": "assistant", "content": contenido})
+                mensajes.append({
+                    "role": "user",
+                    "content": [{
+                        "type": "tool_result",
+                        "tool_use_id": bloque.get("id"),
+                        "content": (
+                            f"Algunas piezas fueron rechazadas ({ultimo_error}). "
+                            f"Entrega ÚNICAMENTE las {len(pendientes_pedir)} piezas faltantes de tipos "
+                            f"{pendientes_pedir}, cero números/precios/porcentajes/links y sin repetir ganchos."
+                        ),
+                        "is_error": True,
+                    }],
+                })
 
         if not aceptadas:
             return {"ok": False, "creadas": 0, "motivo": ultimo_error,
