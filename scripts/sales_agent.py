@@ -1379,6 +1379,23 @@ class AgenteVentas:
                     f"{modelo_elegido['guia']}\n"
                     "Mantén siempre la voz sobria y humana de El Socio (cero exageraciones ni trucos grotescos).\n"
                 )
+            mercado_lead = (self.lead.get("mercado") or "CO").strip().upper()
+            guia_mercado = ""
+            if mercado_lead == "USA":
+                guia_mercado = (
+                    "\nMERCADO USA HISPANO: este prospecto opera en Estados Unidos en español. "
+                    "Escríbele en español natural, directo y neutro (sin modismos exclusivos de Colombia ni "
+                    "asumir que está en Medellín/Bogotá). Respeta su tiempo y enfócate en el resultado concreto.\n"
+                )
+            guia_kdp = ""
+            if (nicho_efectivo or "").strip() == "autores-kdp-amazon":
+                guia_kdp = (
+                    "\nÁNGULO RÁPIDO PARA AUTORES KDP: si ya tiene su libro en español en Amazon, "
+                    "en El Socio se lo traducimos, humanizamos (sin huella de IA) y maquetamos listo para "
+                    "publicar en inglés, portugués, francés, alemán o italiano (Kindle y tapa blanda), "
+                    "además de optimizarle la ficha. Ofrécele mandarle las primeras páginas traducidas "
+                    "de muestra sin compromiso para que juzgue la calidad.\n"
+                )
             contexto_lead += (
                 "Es primer contacto en frío. Primero analiza el dossier:\n"
                 "1) Si el negocio claramente NO encaja con El Socio ni con este nicho (banco, seguro, medio de "
@@ -1387,6 +1404,8 @@ class AgenteVentas:
                 "2) Si SÍ encaja, redacta el correo siguiendo el modelo asignado abajo, usando al menos un detalle "
                 "real del dossier. Asunto humano de 2-5 palabras, sin firma y sin línea de baja manual. "
                 "Luego programa UN solo seguimiento en 4-5 días (máximo 2 correos en total por lead)."
+                + guia_mercado
+                + guia_kdp
                 + bloque_modelo
             )
         else:

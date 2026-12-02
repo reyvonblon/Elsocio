@@ -21,6 +21,7 @@ CREATE TABLE IF NOT EXISTS leads (
     bounced INTEGER DEFAULT 0,
     website TEXT DEFAULT '',
     dossier TEXT DEFAULT '',
+    mercado TEXT DEFAULT 'CO',
     created_at TEXT, updated_at TEXT
 );
 CREATE TABLE IF NOT EXISTS outbox (
@@ -155,6 +156,7 @@ _MIGRACIONES = {
     "leads": [
         ("website", "TEXT DEFAULT ''"),
         ("dossier", "TEXT DEFAULT ''"),
+        ("mercado", "TEXT DEFAULT 'CO'"),
     ],
     "outbox": [
         ("estilo", "TEXT DEFAULT ''"),
@@ -257,23 +259,31 @@ def count_leads_en_cola() -> int:
         return int(row[0] if row else 0)
 
 
+def _normalizar_mercado(valor: str | None) -> str:
+    limpio = (valor or "").strip().upper()
+    return "USA" if limpio in ("USA", "US", "EEUU", "EE.UU.") else "CO"
+
+
 def upsert_lead(
     *, name: str, company: str, email: str, whatsapp: str = "", nicho: str = "",
     service_interest: str = "", source: str = "", stage: str = "nuevo_lead",
-    notes: str = "", website: str = "", dossier: str = "",
+    notes: str = "", website: str = "", dossier: str = "", mercado: str = "",
 ) -> int:
     email = email.lower().strip()
     now = _now()
+    mercado_ok = _normalizar_mercado(mercado) if mercado else "CO"
     with _conn() as conn:
-        existing = conn.execute("SELECT id FROM leads WHERE email=?", (email,)).fetchone()
+        existing = conn.execute("SELECT id, mercado FROM leads WHERE email=?", (email,)).fetchone()
         if existing:
+            if mercado and (not existing["mercado"] or existing["mercado"] == "CO") and mercado_ok == "USA":
+                conn.execute("UPDATE leads SET mercado=?, updated_at=? WHERE id=?", (mercado_ok, now, existing["id"]))
             return int(existing["id"])
         cur = conn.execute(
             "INSERT INTO leads (name, company, email, whatsapp, nicho, service_interest, "
-            "source, stage, notes, website, dossier, created_at, updated_at) "
-            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "source, stage, notes, website, dossier, mercado, created_at, updated_at) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (name, company, email, whatsapp, nicho, service_interest, source, stage,
-             notes, website, dossier, now, now),
+             notes, website, dossier, mercado_ok, now, now),
         )
         return int(cur.lastrowid)
 
@@ -330,15 +340,41 @@ def get_lead_by_id(lead_id: int | None) -> dict | None:
         return dict(row) if row else None
 
 
+def _ordenar_por_nicho(items: list[dict], enviados_por_nicho: dict[str, int]) -> list[dict]:
+    """Rota en round-robin por nicho priorizando los nichos con menos envíos."""
+    if not items:
+        return []
+    por_nicho: dict[str, list[dict]] = {}
+    for item in items:
+        clave = str(item.get("nicho") or "").strip()
+        por_nicho.setdefault(clave, []).append(item)
+    nichos_ordenados = sorted(
+        por_nicho.keys(),
+        key=lambda n: (enviados_por_nicho.get(n, 0), str(por_nicho[n][0].get("created_at") or ""), n),
+    )
+    salida: list[dict] = []
+    while True:
+        progreso = False
+        for n in nichos_ordenados:
+            cola = por_nicho[n]
+            if cola:
+                salida.append(cola.pop(0))
+                progreso = True
+        if not progreso:
+            break
+    return salida
+
+
 def list_cold_leads_for_agent(limit: int = 5) -> list[dict]:
     """Leads que el agente puede contactar en frío: nuevos, sin rebote y a los que NUNCA
     se les ha escrito.
 
-    Rota en round-robin por nicho priorizando los nichos con MENOS envíos históricos
-    (sent/pending) para no atascar la cuota diaria en 1-2 nichos viejos mientras el resto
-    queda en cero. Dentro de cada nicho salen los más viejos primero.
+    Equilibra 50/50 entre mercados activos (CO y USA) empezando por el mercado con menos
+    envíos hoy, y dentro de cada mercado rota en round-robin por nicho priorizando los nichos
+    con menos envíos históricos. Si un mercado tiene menos leads disponibles, rellena con el otro.
     """
     limite = max(1, int(limit))
+    hoy = datetime.now().strftime("%Y-%m-%d")
     with _conn() as conn:
         rows = conn.execute(
             "SELECT * FROM leads WHERE stage='nuevo_lead' AND COALESCE(bounced, 0)=0 "
@@ -357,31 +393,70 @@ def list_cold_leads_for_agent(limit: int = 5) -> list[dict]:
                 "FROM outbox WHERE status IN ('sent', 'pending') GROUP BY COALESCE(nicho, '')"
             ).fetchall()
         }
+        enviados_hoy_mercado = {"CO": 0, "USA": 0}
+        for r in conn.execute(
+            "SELECT COALESCE(l.mercado, 'CO') AS mercado, COUNT(*) AS n "
+            "FROM outbox o LEFT JOIN leads l ON LOWER(TRIM(o.recipient)) = LOWER(TRIM(l.email)) "
+            "WHERE o.status IN ('sent', 'pending') AND o.created_at LIKE ? "
+            "GROUP BY COALESCE(l.mercado, 'CO')",
+            (hoy + "%",),
+        ).fetchall():
+            mk = _normalizar_mercado(r["mercado"])
+            enviados_hoy_mercado[mk] = enviados_hoy_mercado.get(mk, 0) + int(r["n"])
 
-    por_nicho: dict[str, list[dict]] = {}
+    por_mercado: dict[str, list[dict]] = {"CO": [], "USA": []}
     for r in rows:
         item = dict(r)
-        clave = str(item.get("nicho") or "").strip()
-        por_nicho.setdefault(clave, []).append(item)
+        mk = _normalizar_mercado(item.get("mercado"))
+        por_mercado.setdefault(mk, []).append(item)
 
-    nichos_ordenados = sorted(
-        por_nicho.keys(),
-        key=lambda n: (enviados_por_nicho.get(n, 0), str(por_nicho[n][0].get("created_at") or ""), n),
-    )
+    colas = {mk: _ordenar_por_nicho(lista, enviados_por_nicho) for mk, lista in por_mercado.items() if lista}
+    orden_mercados = sorted(colas.keys(), key=lambda m: (enviados_hoy_mercado.get(m, 0), m))
 
     salida: list[dict] = []
     while len(salida) < limite:
         progreso = False
-        for n in nichos_ordenados:
-            cola = por_nicho[n]
-            if cola:
-                salida.append(cola.pop(0))
+        for mk in orden_mercados:
+            if colas[mk]:
+                salida.append(colas[mk].pop(0))
                 progreso = True
                 if len(salida) >= limite:
                     break
         if not progreso:
             break
     return salida
+
+
+def resumen_mercados() -> dict[str, dict[str, int]]:
+    """Métricas lado a lado por mercado (CO vs USA) para decidir qué mercado convierte mejor."""
+    res: dict[str, dict[str, int]] = {
+        "CO": {"nuevos": 0, "enviados": 0, "pendientes": 0, "respondieron": 0, "rebotes": 0},
+        "USA": {"nuevos": 0, "enviados": 0, "pendientes": 0, "respondieron": 0, "rebotes": 0},
+    }
+    with _conn() as conn:
+        for r in conn.execute(
+            "SELECT COALESCE(mercado, 'CO') AS m, stage, COALESCE(bounced, 0) AS b, COUNT(*) AS n "
+            "FROM leads GROUP BY COALESCE(mercado, 'CO'), stage, COALESCE(bounced, 0)"
+        ).fetchall():
+            mk = _normalizar_mercado(r["m"])
+            n = int(r["n"])
+            if r["b"]:
+                res[mk]["rebotes"] += n
+            elif r["stage"] == "nuevo_lead":
+                res[mk]["nuevos"] += n
+            elif r["stage"] in ("respondio", "interesado", "propuesta_enviada", "cerrado"):
+                res[mk]["respondieron"] += n
+        for r in conn.execute(
+            "SELECT COALESCE(l.mercado, 'CO') AS m, o.status AS st, COUNT(*) AS n "
+            "FROM outbox o LEFT JOIN leads l ON LOWER(TRIM(o.recipient)) = LOWER(TRIM(l.email)) "
+            "WHERE o.status IN ('sent', 'pending') GROUP BY COALESCE(l.mercado, 'CO'), o.status"
+        ).fetchall():
+            mk = _normalizar_mercado(r["m"])
+            if r["st"] == "sent":
+                res[mk]["enviados"] += int(r["n"])
+            elif r["st"] == "pending":
+                res[mk]["pendientes"] += int(r["n"])
+    return res
 
 
 def update_lead_stage(lead_id: int, stage: str, *, notes: str | None = None) -> dict | None:

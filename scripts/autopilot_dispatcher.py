@@ -503,7 +503,7 @@ def ensure_daily_pipeline(*, force: bool = False) -> dict[str, object]:
     try:
         import prospect_hunter  # noqa: E402
 
-        discovered = prospect_hunter.discover_new_prospects(needed=a_buscar, queries_to_run=3)
+        discovered = prospect_hunter.discover_new_prospects(needed=a_buscar, queries_to_run=6)
         for row in discovered:
             if a_buscar <= 0:
                 break
@@ -513,6 +513,7 @@ def ensure_daily_pipeline(*, force: bool = False) -> dict[str, object]:
                 service_interest=row.get("servicio", ""), source="prospeccion_auto",
                 stage="nuevo_lead", notes="Descubierto, analizado y verificado (MX OK) por El Socio",
                 website=row.get("website", ""), dossier=row.get("dossier", ""),
+                mercado=row.get("mercado", "CO"),
             )
             added_discovered += 1
             a_buscar -= 1

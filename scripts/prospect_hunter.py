@@ -111,6 +111,19 @@ COLOMBIA_SIGNAL_RE = re.compile(
     r"antioquia|cundinamarca|valle\s+del\s+cauca|atl[aá]ntico|\+57)\b",
     flags=re.IGNORECASE,
 )
+USA_SIGNAL_RE = re.compile(
+    r"\b(estados\s+unidos|united\s+states|miami|doral|hialeah|fort\s+lauderdale|"
+    r"orlando|tampa|houston|dallas|san\s+antonio|austin|los\s+[aá]ngeles|"
+    r"nueva\s+york|new\s+york|queens|bronx|chicago|atlanta|phoenix|las\s+vegas|"
+    r"florida|texas|california|new\s+jersey|\bFL\b|\bTX\b|\bCA\b|\bNY\b)\b|\+1[\s(-]?\d{3}",
+    flags=re.IGNORECASE,
+)
+USA_QUERY_RE = re.compile(
+    r"\b(miami|houston|dallas|orlando|tampa|doral|hialeah|los\s+angeles|nueva\s+york|"
+    r"new\s+york|chicago|atlanta|san\s+antonio|austin|florida|texas|california|"
+    r"estados\s+unidos|usa|eeuu)\b",
+    flags=re.IGNORECASE,
+)
 SPANISH_SIGNAL_RE = re.compile(
     r"\b(contacto|cont[aá]ctenos|nosotros|servicios|tienda|env[ií]os|carrito|portafolio|proyectos)\b",
     flags=re.IGNORECASE,
@@ -125,9 +138,18 @@ IG_LINK_RE = re.compile(r"instagram\.com/([a-zA-Z0-9._]{2,30})/?", flags=re.IGNO
 PRICE_SCRUB_RE = re.compile(r"(?:[$€£]\s*\d[\d.,]*|\b\d{1,3}(?:[.,]\d{3})+\b|\b\d+\s*(?:cop|usd|pesos|mil|millones?)\b)", flags=re.IGNORECASE)
 
 
+def _es_query_usa(query: str) -> bool:
+    return bool(USA_QUERY_RE.search(query or ""))
+
+
 def load_nicho_queries() -> list[tuple[str, str, str]]:
-    """Return interleaved (query_text, industry_label, nicho_filename) tuples from nichos/*.md."""
-    per_nicho: list[list[tuple[str, str, str]]] = []
+    """Return interleaved (query_text, industry_label, nicho_filename) tuples from nichos/*.md.
+
+    Alterna consultas de Colombia/LATAM y EE. UU. hispano manteniendo nichos distintos
+    en cada bloque para que toda corrida alimente ambos mercados y varios nichos.
+    """
+    per_nicho_co: list[list[tuple[str, str, str]]] = []
+    per_nicho_usa: list[list[tuple[str, str, str]]] = []
     if not NICHOS_DIR.is_dir():
         return []
     for md_path in sorted(NICHOS_DIR.glob("*.md")):
@@ -137,23 +159,50 @@ def load_nicho_queries() -> list[tuple[str, str, str]]:
         m = QUERIES_BLOCK_RE.search(text)
         if not m:
             continue
-        bucket: list[tuple[str, str, str]] = []
+        b_co: list[tuple[str, str, str]] = []
+        b_usa: list[tuple[str, str, str]] = []
         for line in m.group(1).splitlines():
             line = line.strip()
             if not line or "|" not in line:
                 continue
             q, _, label = line.partition("|")
             if q.strip() and label.strip():
-                bucket.append((q.strip(), label.strip(), md_path.stem))
-        if bucket:
-            per_nicho.append(bucket)
+                tupla = (q.strip(), label.strip(), md_path.stem)
+                if _es_query_usa(tupla[0]):
+                    b_usa.append(tupla)
+                else:
+                    b_co.append(tupla)
+        if b_co:
+            per_nicho_co.append(b_co)
+        if b_usa:
+            per_nicho_usa.append(b_usa)
 
+    def _intercalar(grupos: list[list[tuple[str, str, str]]]) -> list[tuple[str, str, str]]:
+        res: list[tuple[str, str, str]] = []
+        mlen = max((len(g) for g in grupos), default=0)
+        for idx in range(mlen):
+            for g in grupos:
+                if idx < len(g):
+                    res.append(g[idx])
+        return res
+
+    lista_co = _intercalar(per_nicho_co)
+    lista_usa = _intercalar(per_nicho_usa)
+    if not lista_usa:
+        return lista_co
+
+    # Intercala 1 CO + 1 USA evitando repetir nicho dentro de una ventana de 4 consultas.
     out: list[tuple[str, str, str]] = []
-    max_len = max((len(b) for b in per_nicho), default=0)
-    for idx in range(max_len):
-        for bucket in per_nicho:
-            if idx < len(bucket):
-                out.append(bucket[idx])
+    i_co = 0
+    pend_usa = list(lista_usa)
+    while i_co < len(lista_co) or pend_usa:
+        if i_co < len(lista_co):
+            out.append(lista_co[i_co])
+            i_co += 1
+        if pend_usa:
+            recientes = {x[2] for x in out[-3:]}
+            idx_ok = next((k for k, item in enumerate(pend_usa) if item[2] not in recientes), 0)
+            out.append(pend_usa.pop(idx_ok))
     return out
 
 
@@ -708,6 +757,13 @@ def _texto_visible_limpio(raw_html: str, max_chars: int = 420) -> str:
     return limpio[:max_chars]
 
 
+_CIUDADES_USA = frozenset({
+    "Miami", "Doral", "Hialeah", "Fort Lauderdale", "Orlando", "Tampa",
+    "Houston", "Dallas", "San Antonio", "Austin", "Los Ángeles",
+    "Nueva York", "Chicago", "Atlanta", "Phoenix", "Las Vegas",
+})
+
+
 def _detectar_ciudad(texto: str) -> str:
     patrones = (
         ("Medellín", r"\bmedell[ií]n\b"),
@@ -719,11 +775,39 @@ def _detectar_ciudad(texto: str) -> str:
         ("Cartagena", r"\bcartagena\b"),
         ("Bucaramanga", r"\bbucaramanga\b"),
         ("Pereira", r"\bpereira\b"),
+        ("Miami", r"\bmiami\b"),
+        ("Doral", r"\bdoral\b"),
+        ("Hialeah", r"\bhialeah\b"),
+        ("Fort Lauderdale", r"\bfort\s+lauderdale\b"),
+        ("Orlando", r"\borlando\b"),
+        ("Tampa", r"\btampa\b"),
+        ("Houston", r"\bhouston\b"),
+        ("Dallas", r"\bdallas\b"),
+        ("San Antonio", r"\bsan\s+antonio\b"),
+        ("Austin", r"\baustin\b"),
+        ("Los Ángeles", r"\blos\s+[aá]ngeles\b"),
+        ("Nueva York", r"\b(?:nueva|new)\s+york\b"),
+        ("Chicago", r"\bchicago\b"),
+        ("Atlanta", r"\batlanta\b"),
     )
     for nombre, pat in patrones:
         if re.search(pat, texto, flags=re.IGNORECASE):
             return nombre
     return ""
+
+
+def detectar_mercado(texto: str, url: str = "", query: str = "", ciudad: str = "") -> str:
+    """Clasifica un prospecto como 'USA' (mercado hispano en EE. UU.) o 'CO'."""
+    dom = _domain_of(url)
+    if dom.endswith(".co"):
+        return "CO"
+    if ciudad in _CIUDADES_USA:
+        return "USA"
+    if COLOMBIA_SIGNAL_RE.search(texto or ""):
+        return "CO"
+    if USA_SIGNAL_RE.search(texto or "") or _es_query_usa(query):
+        return "USA"
+    return "CO"
 
 
 def _detectar_plataforma(raw_html: str) -> str:
@@ -1226,6 +1310,11 @@ def scrape_site_contact(url: str, industry: str, nicho: str) -> dict[str, str] |
     dossier = str(perfil.get("dossier") or "")
     # El nicho lo decide el negocio, no la consulta que lo encontró.
     nicho_real = clasificar_nicho_por_texto(f"{dossier} {title}", nicho_actual=nicho)
+    mercado = detectar_mercado(
+        f"{dossier} {title} {home_html[:6000]}",
+        url=str(perfil.get("website") or url),
+        ciudad=str(perfil.get("ciudad") or ""),
+    )
     return {
         "nombre": company,
         "empresa": company,
@@ -1236,6 +1325,7 @@ def scrape_site_contact(url: str, industry: str, nicho: str) -> dict[str, str] |
         "nicho": nicho_real,
         "industria": industry if nicho_real == nicho else "",
         "servicio": industry if nicho_real == nicho else "",
+        "mercado": mercado,
     }
 
 
@@ -1269,9 +1359,10 @@ def _decode_bing_u(param_u: str) -> str:
 def search_duckduckgo_urls(query: str, max_results: int = 12) -> list[str]:
     seen_doms: set[str] = set()
     collected: list[str] = []
+    es_usa = _es_query_usa(query)
 
     # 1) DuckDuckGo HTML (POST)
-    form_data = urllib.parse.urlencode({"q": query, "kl": "co-es"}).encode("utf-8")
+    form_data = urllib.parse.urlencode({"q": query, "kl": "us-es" if es_usa else "co-es"}).encode("utf-8")
     try:
         status, body = _fetch_url(
             "https://html.duckduckgo.com/html/",
@@ -1300,11 +1391,13 @@ def search_duckduckgo_urls(query: str, max_results: int = 12) -> list[str]:
     if len(collected) >= max_results:
         return collected[:max_results]
 
-    # 2) Respaldo: Yahoo Search Colombia
+    # 2) Respaldo: Yahoo Search (US si la consulta es de EE. UU., Colombia si no)
     try:
-        yq = urllib.parse.urlencode({"p": f"{query} Colombia", "ei": "UTF-8"})
+        q_yahoo = query if es_usa else f"{query} Colombia"
+        host_yahoo = "https://search.yahoo.com/search" if es_usa else "https://co.search.yahoo.com/search"
+        yq = urllib.parse.urlencode({"p": q_yahoo, "ei": "UTF-8"})
         status, ybody = _fetch_url(
-            f"https://co.search.yahoo.com/search?{yq}",
+            f"{host_yahoo}?{yq}",
             timeout=9,
             max_bytes=420_000,
         )
@@ -1329,7 +1422,8 @@ def search_duckduckgo_urls(query: str, max_results: int = 12) -> list[str]:
 
     # 3) Tercer respaldo: Bing HTML
     try:
-        bq = urllib.parse.urlencode({"q": f"{query} Colombia", "setlang": "es"})
+        q_bing = query if es_usa else f"{query} Colombia"
+        bq = urllib.parse.urlencode({"q": q_bing, "setlang": "es"})
         status, bbody = _fetch_url(
             f"https://www.bing.com/search?{bq}",
             timeout=9,
@@ -1434,6 +1528,8 @@ def discover_new_prospects(
             lead = scrape_site_contact(site_url, industry, nicho)
             if not lead:
                 continue
+            if lead.get("mercado") != "USA" and _es_query_usa(q_text) and not _domain_of(lead.get("website") or site_url).endswith(".co"):
+                lead["mercado"] = "USA"
             em = lead["correo"].lower()
             if em in known_emails:
                 continue
@@ -1658,8 +1754,8 @@ OSM_TAGS_POR_NICHO: dict[str, tuple[str, ...]] = {
 }
 
 OSM_CIUDADES: tuple[str, ...] = (
-    "Medellín", "Bogotá", "Cali", "Barranquilla", "Bucaramanga", "Pereira",
-    "Cartagena", "Manizales", "Envigado", "Itagüí", "Sabaneta", "Bello",
+    "Medellín", "Miami", "Bogotá", "Houston", "Cali", "Orlando", "Barranquilla", "Dallas",
+    "Bucaramanga", "Pereira", "Cartagena", "Manizales", "Envigado", "Itagüí", "Sabaneta", "Bello",
 )
 
 _OSM_ENDPOINTS = (
@@ -1753,8 +1849,12 @@ def descubrir_por_openstreetmap(
         perfil = enriquecer_lead_por_dominio(correo, nicho=nicho, website=f"https://{dom}/")
         marca = _marca_confiable(str((perfil or {}).get("marca") or ""), dom, nombre)
         dossier = str((perfil or {}).get("dossier") or "")
+        # En ciudades de EE. UU. solo nos interesan negocios hispanos (sitio con señales en español).
+        if ciudad in _CIUDADES_USA and not SPANISH_SIGNAL_RE.search(f"{dossier} {marca} {nombre}"):
+            continue
         # La categoría de OSM orienta, pero manda lo que dice su propio sitio.
         nicho_real = clasificar_nicho_por_texto(f"{dossier} {nombre}", nicho_actual=nicho)
+        mercado = detectar_mercado(f"{dossier} {nombre}", url=f"https://{dom}/", ciudad=ciudad)
         encontrados.append({
             "nombre": marca or nombre or dom,
             "empresa": marca or nombre or dom,
@@ -1765,6 +1865,7 @@ def descubrir_por_openstreetmap(
             "nicho": nicho_real,
             "servicio": "",
             "ciudad": ciudad,
+            "mercado": mercado,
         })
 
     guardados = 0 if dry_run else guardar_prospectos(encontrados)
@@ -1865,6 +1966,7 @@ def guardar_prospectos(items: list[dict[str, str]]) -> int:
                 stage="nuevo_lead",
                 notes="Descubierto, analizado y verificado (MX OK) por El Socio",
                 website=row.get("website", ""), dossier=row.get("dossier", ""),
+                mercado=row.get("mercado", "CO"),
             )
             guardados += 1
         except Exception:

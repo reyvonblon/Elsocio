@@ -37,4 +37,9 @@ bar musica en vivo Medellin contacto | Bares
 restaurante hamburguesas Bucaramanga contacto | Restaurantes
 cafe coworking Medellin contacto | Cafeterias
 restaurante Pereira centro contacto | Restaurantes
+restaurante colombiano latino Miami contacto | Restaurantes USA Hispano
+panaderia reposteria latina Houston contacto | Panaderías USA Hispano
+restaurante comida latina Orlando contacto | Restaurantes USA Hispano
+restaurante mexicano colombiano Dallas contacto | Restaurantes USA Hispano
+restaurante latino Nueva York Queens contacto | Restaurantes USA Hispano
 ```

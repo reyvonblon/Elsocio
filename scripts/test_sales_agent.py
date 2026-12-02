@@ -1970,6 +1970,37 @@ class TestSegmentacionYRotacionNichos(BaseConBDTemporal):
         self.assertEqual(set(nichos[:2]), {"cocinas-closets-render", "home-staging-inmobiliario"})
         self.assertEqual(nichos[2], "automatizacion-agencias-estudios")
 
+    def test_rotacion_50_50_colombia_y_usa(self) -> None:
+        for i in range(4):
+            database.upsert_lead(
+                name=f"CO{i}", company=f"EmpCO{i}", email=f"co{i}@emp.co",
+                nicho="cocinas-closets-render", stage="nuevo_lead", mercado="CO",
+            )
+            database.upsert_lead(
+                name=f"US{i}", company=f"EmpUS{i}", email=f"us{i}@empusa.com",
+                nicho="autores-kdp-amazon", stage="nuevo_lead", mercado="USA",
+            )
+        elegidos = database.list_cold_leads_for_agent(limit=6)
+        mercados = [l["mercado"] for l in elegidos]
+        self.assertEqual(mercados.count("CO"), 3)
+        self.assertEqual(mercados.count("USA"), 3)
+
+    def test_detectar_mercado_y_queries_usa_intercaladas(self) -> None:
+        import prospect_hunter
+        self.assertEqual(
+            prospect_hunter.detectar_mercado("Remodelacion cocinas en Miami, FL", url="https://cocinasmiami.com/"),
+            "USA",
+        )
+        self.assertEqual(
+            prospect_hunter.detectar_mercado("Cocinas integrales en Medellin", url="https://cocinasmed.com.co/"),
+            "CO",
+        )
+        qs = prospect_hunter.load_nicho_queries()
+        primeras_8_usa = [q for q, _, _ in qs[:8] if prospect_hunter._es_query_usa(q)]
+        primeras_8_co = [q for q, _, _ in qs[:8] if not prospect_hunter._es_query_usa(q)]
+        self.assertGreaterEqual(len(primeras_8_usa), 3, qs[:8])
+        self.assertGreaterEqual(len(primeras_8_co), 3, qs[:8])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

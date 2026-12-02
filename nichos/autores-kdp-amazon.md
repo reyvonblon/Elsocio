@@ -10,7 +10,7 @@
 - Estimación de referencia (Raymond fija el valor final caso a caso): ficha completa reconstruida con portadas: $600.000–$1.500.000 COP. Paquete con varios idiomas, campañas y material para el embudo: desde $3.000.000 COP.
 
 ## Ángulo de venta
-- "Tu libro no está mal escrito. Está mal encontrado." Separar siempre el libro de la ficha: el autor defiende su libro, no su descripción. Enseñar la diferencia entre lo que ve él y lo que ve el buscador de Amazon. Nunca insinuar que el texto necesita cambios.
+- "Tu libro ya está escrito y publicado en español — te lo llevamos a inglés, portugués, francés, alemán o italiano (humanizado, sin huella de IA y maquetado listo para Amazon KDP) para que venda en mercados que pagan en dólares, además de dejarte la ficha optimizada." Ofrecer enviar las primeras páginas traducidas de muestra sin compromiso. Nunca insinuar que el texto original está mal escrito.
 
 ## Dónde están (canales)
 - Web personal del autor, Instagram donde anuncian el lanzamiento, grupos y comunidades de autores autopublicados, escuelas de escritura, podcasts de autopublicación, y las propias fichas de Amazon (el autor suele enlazar su web desde la biografía).
@@ -37,4 +37,11 @@ psicologo autor libro publicado contacto | Autores Autopublicados
 autor libro liderazgo empresas Amazon contacto | Autores Autopublicados
 escritor novela independiente Amazon contacto | Autores Autopublicados
 autor libro recetas cocina Kindle contacto | Autores Autopublicados
+autor hispano libro publicado Amazon Miami contacto | Autores USA Hispano
+escritor libro espanol Amazon Estados Unidos contacto | Autores USA Hispano
+autor coach libro Amazon Houston contacto | Autores USA Hispano
+escritora libro superacion Amazon Orlando contacto | Autores USA Hispano
+autor independiente libro espanol Los Angeles contacto | Autores USA Hispano
+autor libro negocios Amazon Nueva York espanol contacto | Autores USA Hispano
+autor libro finanzas Amazon Dallas espanol contacto | Autores USA Hispano
 ```

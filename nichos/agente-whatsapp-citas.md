@@ -38,4 +38,10 @@ taller mecanica servicio automotriz Bogota contacto | Taller Automotriz
 centro medico especialistas Pereira contacto | Centro Médico
 clinica estetica Medellin "nuestro equipo" | Clínica Estética
 odontologia Bogota "nuestro equipo" doctores | Odontología
+clinica dental hispana Miami citas contacto | Clínica Dental USA Hispano
+taller mecanico hispano Houston citas contacto | Taller Automotriz USA Hispano
+medspa estetica en espanol Orlando contacto | Clínica Estética USA Hispano
+aire acondicionado plomeria Miami espanol contacto | Servicios Hogar USA Hispano
+clinica quiropractica hispana Dallas citas contacto | Clínica USA Hispano
+taller mecanica automotriz Los Angeles espanol contacto | Taller Automotriz USA Hispano
 ```
