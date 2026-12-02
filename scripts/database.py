@@ -796,9 +796,12 @@ def list_recent_subjects_today(limit: int = 30) -> list[str]:
         return [str(r["subject"] or "").strip() for r in rows if r["subject"]]
 
 
+MAX_FOLLOWUPS_POR_LEAD = 1
+
+
 def schedule_followup(lead_id: int, dias: int, motivo: str) -> int | None:
-    """Programa un seguimiento. Máximo 2 por lead — devuelve None si ya llegó al tope."""
-    if count_followups_for_lead(lead_id) >= 2:
+    """Programa un seguimiento. Máximo 1 por lead (2 correos totales) — devuelve None si ya llegó al tope."""
+    if count_followups_for_lead(lead_id) >= MAX_FOLLOWUPS_POR_LEAD:
         return None
     cuando = (datetime.now() + timedelta(days=max(1, dias))).strftime("%Y-%m-%d %H:%M:%S")
     with _conn() as conn:

@@ -923,15 +923,15 @@ def clasificar_nicho_por_texto(texto: str, *, nicho_actual: str = "") -> str:
 
 
 # Dominios y rubros que NUNCA son clientes PyME de correo frío (bancos, medios, cadenas
-# gigantes, gremios, gobierno, firmas contables/legales). Detectados sobre casos reales
-# que el buscador coló en la cola entre nov 24 y dic 01 (BBVA, DAVIbank, Datacrédito,
-# EPA, El Comercio, Mayorca, La Lonja, AyG Contadores, Finesa Seguros, Toxement).
+# gigantes de retail, gremios, gobierno, mega-hospitales, aduanas). Detectados sobre casos
+# reales colados entre nov 24 y dic 01. Contadores y centros comerciales SÍ pueden ser
+# clientes si caen en nichos compatibles (automatización interna, WhatsApp, contenido/reels).
 _DOMINIOS_EXCLUIDOS_GLOBAL = (
     "bbva.com", "davibank.com", "davivienda.com", "bancolombia.com", "scotiabank",
     "datacredito.com", "experian.com", "epa.com.co", "homecenter.com", "sodimac.com",
     "falabella.com", "alkosto.com", "exito.com", "century21", "remax.", "elcomercio.com",
     "eltiempo.com", "elespectador.com", "economiafinanzas.com", "lonja.org.co",
-    "toxement.com", "mayorca.com.co", "finesaseguros.com", "aduagran.com",
+    "toxement.com", "finesaseguros.com", "aduagran.com",
     "clinicalacolina.com", "clinicadelamujer.com", "bienestarips.com", "medilaser.com",
     "clinicamedical.com", "cllapaz.com",
 )
@@ -951,14 +951,19 @@ _REGLAS_DESCARTE_GLOBAL: tuple[tuple[str, tuple[str, ...]], ...] = (
         "somos el gremio", "cámara de comercio", "camara de comercio",
         "entidad sin ánimo de lucro", "alcaldía de", "ministerio de",
     )),
-    ("centro_comercial_o_cadena", (
-        "centro comercial", "ferretería más grande", "cadena de tiendas",
+    ("cadena_retail_gigante", (
+        "ferretería más grande", "cadena de tiendas",
     )),
-    ("servicios_contables_legales_aduanas", (
-        "contadores públicos", "contadores publicos", "revisoría fiscal", "revisoria fiscal",
+    ("aduanas_o_bufete", (
         "firma de abogados", "bufete de abogados", "agencia de aduanas", "aduanera grancolombiana",
     )),
 )
+
+_SENALES_CONTADORES = (
+    "contadores públicos", "contadores publicos", "revisoría fiscal", "revisoria fiscal",
+    "contadores", "estudio contable", "firma contable",
+)
+_SENALES_CENTRO_COMERCIAL = ("centro comercial", "ccmayorca.com", "mayorca.com.co")
 
 _SENALES_COMPETIDOR_IA = (
     "agencia de ia", "agencia de inteligencia artificial", "automatización con ia",
@@ -994,10 +999,20 @@ def _encaja_con_nicho(raw_html: str, texto_total: str, nicho: str, url: str = ""
     if _RE_MUCHAS_SEDES.search(ventana_global):
         return False, "cadena_multiples_sedes"
 
+    # Contadores: sí encajan en automatización interna / WhatsApp citas, no en ropa/cocinas/agencias.
+    if nicho not in ("herramientas-internas-pymes", "agente-whatsapp-citas"):
+        if any(s in ventana_global for s in _SENALES_CONTADORES):
+            return False, "contadores_en_nicho_ajeno"
+
+    # Centros comerciales: sí encajan en contenido/reels/automatización, no en confección/cocinas/inmobiliaria.
+    if nicho not in ("video-reels-marcas", "herramientas-internas-pymes", "agente-whatsapp-citas", "contenido-restaurantes-bares"):
+        if any(s in ventana_global or s in url_bajo for s in _SENALES_CENTRO_COMERCIAL):
+            return False, "centro_comercial_en_nicho_ajeno"
+
     if nicho == "automatizacion-agencias-estudios":
         if any(s in ventana_global for s in _SENALES_COMPETIDOR_IA):
             return False, "competidor_ia_automatizacion"
-        if any(s in ventana_global for s in ("inmobiliaria", "finca raíz", "finca raiz", "contadores")):
+        if any(s in ventana_global for s in ("inmobiliaria", "finca raíz", "finca raiz")):
             return False, "rubro_ajeno_en_agencias"
 
     if nicho in ("agente-whatsapp-citas", "herramientas-internas-pymes"):

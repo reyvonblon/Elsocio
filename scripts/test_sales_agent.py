@@ -646,15 +646,15 @@ class TestCorteDeTurnos(BaseConBDTemporal):
         self.assertEqual(api.call_count, 1)
         self.assertEqual(resultado["turnos"], 1)
 
-    def test_maximo_2_seguimientos_por_lead(self) -> None:
+    def test_maximo_1_seguimiento_por_lead(self) -> None:
         lead = self.crear_lead()
         agente = self.agente()
         agente.lead = dict(lead)
         resultados = [agente.ejecutar_herramienta(
-            "programar_seguimiento", {"dias": 3, "motivo": "insistir"}, es_frio=False)[0]
+            "programar_seguimiento", {"dias": 4, "motivo": "seguimiento unico"}, es_frio=False)[0]
             for _ in range(3)]
-        self.assertEqual(resultados, [True, True, False])
-        self.assertEqual(len(self.estados_followups(lead["id"])), 2)
+        self.assertEqual(resultados, [True, False, False])
+        self.assertEqual(len(self.estados_followups(lead["id"])), 1)
 
 
 # --------------------------------------------------------------- 7. reintentos
@@ -1934,6 +1934,8 @@ class TestSegmentacionYRotacionNichos(BaseConBDTemporal):
             ("Nova Inmobiliaria", "https://novainmobiliaria.co/", "Inmobiliaria boutique en Bogotá", "home-staging-inmobiliario"),
             ("Clínica Dra Luz Marina", "https://draluzmarinadiaz.com/", "Dermatología y estética privada", "agente-whatsapp-citas"),
             ("Gari Sushi", "https://garisushi.com/", "Restaurante japonés en Medellín", "contenido-restaurantes-bares"),
+            ("AyG Contadores", "https://aygcontadores.com.co/", "Contadores públicos y revisoría fiscal", "herramientas-internas-pymes"),
+            ("Centro Comercial La Central", "https://lacentral.com.co/", "Centro comercial en Medellín", "video-reels-marcas"),
         ]
         for empresa, web, dossier, nicho in buenos:
             ok, motivo = prospect_hunter.evaluar_encaje_lead(empresa, web, dossier, nicho)

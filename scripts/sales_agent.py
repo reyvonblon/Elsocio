@@ -1056,8 +1056,8 @@ class AgenteVentas:
         fid = database.schedule_followup(self.lead["id"], dias, motivo)
         if fid is None:
             self._log("programar_seguimiento", argumentos=json.dumps(args, ensure_ascii=False),
-                      resultado="rechazado: ya tiene 2 seguimientos")
-            return False, "Este lead ya tiene los 2 seguimientos permitidos. No se programa otro."
+                      resultado="rechazado: ya tiene 1 seguimiento (tope 2 correos)")
+            return False, "Este lead ya tiene el único seguimiento permitido (máximo 2 correos totales). No se programa otro."
         self._log("programar_seguimiento", argumentos=json.dumps(args, ensure_ascii=False),
                   resultado=f"seguimiento {fid} en {dias} dias")
         self.acciones.append(f"seguimiento programado en {dias} días")
@@ -1365,11 +1365,11 @@ class AgenteVentas:
             )
         if es_seguimiento:
             contexto_lead += (
-                "Esto NO es un primer contacto en frío: es un SEGUIMIENTO programado de un correo "
-                "que ya le escribiste y que todavía no te ha contestado.\n"
+                "Esto NO es un primer contacto en frío: es el ÚNICO SEGUIMIENTO programado (correo 2 de 2) "
+                "de un mensaje que ya le escribiste y no ha contestado.\n"
                 f"Motivo del seguimiento: {motivo_seguimiento[:300]}\n"
                 "Escríbele un correo muy corto (35-55 palabras) que retome lo anterior de forma relajada, "
-                "sin repetir el correo pasado, sin reclamar el silencio y sin firma.")
+                "sin repetir el correo pasado, sin reclamar el silencio y sin firma. NO programes otro seguimiento.")
         elif es_frio:
             bloque_modelo = ""
             if modelo_elegido:
@@ -1381,12 +1381,12 @@ class AgenteVentas:
                 )
             contexto_lead += (
                 "Es primer contacto en frío. Primero analiza el dossier:\n"
-                "1) Si el negocio claramente NO encaja con El Socio (banco, seguro, medio de noticias, "
-                "hospital/IPS grande, gremio, cadena gigante, contadores/abogados o competidor que ya vende IA), "
+                "1) Si el negocio claramente NO encaja con El Socio ni con este nicho (banco, seguro, medio de "
+                "noticias, hospital/IPS grande, gremio, cadena gigante o competidor que ya vende IA), "
                 "NO le escribas: llama `cambiar_etapa` con `no_interesado` y explica el motivo.\n"
                 "2) Si SÍ encaja, redacta el correo siguiendo el modelo asignado abajo, usando al menos un detalle "
                 "real del dossier. Asunto humano de 2-5 palabras, sin firma y sin línea de baja manual. "
-                "Luego programa el seguimiento."
+                "Luego programa UN solo seguimiento en 4-5 días (máximo 2 correos en total por lead)."
                 + bloque_modelo
             )
         else:
