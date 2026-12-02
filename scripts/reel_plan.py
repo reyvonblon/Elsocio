@@ -38,6 +38,21 @@ GUIONES = RAIZ / "redes" / "video-logo" / "src" / "socio" / "guiones.json"
 
 # Los ocho formatos del Paso 1 de la skill. El nicho NO es un formato.
 FORMATOS = ("comparativo", "primera", "b2b", "caso", "mito", "demo", "errores", "pregunta")
+# Espejo exacto de `src/socio/piel.tsx`: dos formatos del mismo material (`primera` y `errores`
+# son ambos papel; `b2b` y `mito` ambos técnico; `caso` y `pregunta` ambos foto) o dos hojas
+# claras flotando (`primera`, `errores`, `comparativo`) seguidas se ven en el feed como el
+# mismo reel cambiando solo el nicho.
+MATERIAL_DE_FORMATO: dict[str, str] = {
+    "primera": "papel",
+    "errores": "papel",
+    "caso": "foto",
+    "pregunta": "foto",
+    "b2b": "tecnico",
+    "mito": "tecnico",
+    "comparativo": "imprenta",
+    "demo": "pantalla",
+}
+SOPORTE_CLARO = frozenset({"primera", "errores", "comparativo"})
 PUBLICOS = ("local", "empresa", "independiente")
 
 # Los SEIS EJES. Solo estos cuentan para la regla de "mínimo 3 cambian".
@@ -297,8 +312,16 @@ def previas_para_plan() -> list[dict]:
 
 
 def escribir_entrada(plan: dict, nicho: str, texto_gancho: str, content_id: int | None = None) -> int:
-    """Anota el reel al final del log y devuelve su número."""
+    """Anota el reel al final del log y devuelve su número. No duplica si esa pieza ya figura."""
     previas = leer_log()
+    if content_id is not None:
+        pieza_str = str(content_id)
+        for previa in previas:
+            if str(previa.get("pieza", "")) == pieza_str:
+                try:
+                    return int(previa.get("n") or len(previas))
+                except ValueError:
+                    return len(previas)
     numero = len(previas) + 1
     if not LOG.exists():
         LOG.write_text(CABECERA, encoding="utf-8")
@@ -324,11 +347,16 @@ def ejes_que_cambian(a: dict, b: dict) -> list[str]:
     return [e for e in EJES if str(a.get(e, "")) != str(b.get(e, ""))]
 
 
+def material_de(formato: str | None) -> str:
+    """Material físico que verá el espectador (`papel`, `foto`, `tecnico`, `imprenta`, `pantalla`)."""
+    return MATERIAL_DE_FORMATO.get(str(formato or "").strip(), "")
+
+
 def validar(plan: dict, previas: list[dict], *, con_cuota: bool = True) -> list[str]:
     """Motivos por los que este plan NO puede salir. Vacío = puede salir.
 
-    `con_cuota=False` deja solo las dos reglas de la skill. Se usa como último recurso cuando
-    el espacio se cierra: más vale un reel que repite un poco de look que un día sin reel.
+    `con_cuota=False` deja solo las reglas duras (mínimo 3 ejes distintos, no repetir
+    combinación, y nunca dos reels seguidos con el mismo material o la misma hoja clara).
     """
     motivos: list[str] = []
     for campo in CAMPOS:
@@ -338,18 +366,31 @@ def validar(plan: dict, previas: list[dict], *, con_cuota: bool = True) -> list[
             motivos.append(f"{campo} inválido: {valor!r}")
     if motivos:
         return motivos
+    fmt = str(plan["formato"])
+    mat = material_de(fmt)
     if previas:
         cambian = ejes_que_cambian(plan, previas[0])
         if len(cambian) < MIN_EJES_QUE_CAMBIAN:
             motivos.append(
                 f"solo cambian {len(cambian)} ejes contra el reel anterior "
                 f"({', '.join(cambian) or 'ninguno'}); hacen falta {MIN_EJES_QUE_CAMBIAN}")
+        fmt_prev = str(previas[0].get("formato", ""))
+        mat_prev = material_de(fmt_prev)
+        if fmt == fmt_prev:
+            motivos.append(f"repite el mismo formato seguido ({fmt})")
+        elif mat and mat == mat_prev:
+            motivos.append(f"repite el mismo material seguido ({mat}: {fmt_prev} -> {fmt})")
+        elif fmt in SOPORTE_CLARO and fmt_prev in SOPORTE_CLARO:
+            motivos.append(f"dos hojas claras seguidas ({fmt_prev} -> {fmt}); alternar con piel oscura")
     for previa in previas[:VENTANA]:
         n = coincidencias(plan, previa)
         if n > MAX_COINCIDENCIAS:
             motivos.append(f"coincide en {n} campos con el reel #{previa.get('n', '?')}")
     if not con_cuota:
         return motivos
+    # En cuota: además no repetir el mismo material en los últimos 2 reels (deja respirar el feed).
+    if mat and len(previas) >= 2 and material_de(previas[1].get("formato")) == mat:
+        motivos.append(f"material={mat!r} ya salió hace 2 reels ({previas[1].get('formato')})")
     # cuota por eje: que no se acumule el mismo valor aunque la combinación sea nueva
     for campo in CAMPOS:
         ventana, tope = _cuota(campo)

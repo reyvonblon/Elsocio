@@ -19,3 +19,5 @@ Reglas que se comprueban antes de crear un reel:
 | 4 | 2026-11-28 | comparativo | independiente | comparacion | tercera | pregunta | partido | pausado | pregunta-flotando | cocinas-closets-render | 27 | ¿Por qué dos carpinteros con la misma madera y el mismo taller termina |
 | 5 | 2026-11-28 | caso | empresa | problema-solucion | primera | polemica | zoom | rapido | marca | ecommerce-catalogo-visual | 28 | Tu catálogo no necesita más fotos. |
 | 6 | 2026-11-28 | errores | local | problema-solucion | segunda | numero | objeto | medio | marca | catalogo-mayorista-digital | 29 | Tres cosas hacen que pierdas el pedido en el mensaje, no en la visita. |
+| 7 | 2026-12-01 | primera | empresa | cronologica | tercera | en-accion | zoom | pausado | contraste | autores-autopublicados-amazon | 34 | Publica su libro a medianoche y nadie lo encuentra. |
+| 8 | 2026-12-01 | b2b | local | comparacion | primera | polemica | objeto | rapido | resumen | video-reels-marcas | 35 | Grabar más no te va a salvar el feed. |

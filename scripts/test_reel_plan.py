@@ -527,5 +527,67 @@ class ElAltoDeCadaComposicion(unittest.TestCase):
         self.assertIn("lugar.alto", src)
 
 
+class MaterialYSoporteNoSeRepiten(unittest.TestCase):
+    """El 01-dic salieron seguidos `errores` y `primera` (ambos papel claro sobre negro).
+
+    Aunque el `formato` era distinto, en el feed se veían como la misma hoja flotando con
+    otro nicho. El planificador debe bloquear el mismo material seguido Y dos hojas claras
+    seguidas (`primera`, `errores`, `comparativo`), incluso con `con_cuota=False`.
+    """
+
+    def test_mapa_material_sincronizado_con_piel_tsx(self):
+        self.assertEqual(set(rp.MATERIAL_DE_FORMATO), set(rp.FORMATOS))
+        entradas = PielPorFormato()._entradas()
+        for fmt, campos in entradas.items():
+            mat_tsx = campos.get("material", "").strip('"')
+            self.assertEqual(
+                rp.MATERIAL_DE_FORMATO[fmt], mat_tsx,
+                f"{fmt}: reel_plan dice {rp.MATERIAL_DE_FORMATO[fmt]!r} y piel.tsx dice {mat_tsx!r}",
+            )
+
+    def test_rechaza_errores_y_primera_seguidos_aunque_cambien_todos_los_ejes(self):
+        previo = {
+            "formato": "errores", "publico": "local", "estructura": "problema-solucion",
+            "narrador": "segunda", "gancho": "numero", "visual": "objeto",
+            "ritmo": "medio", "cierre": "marca",
+        }
+        nuevo = {
+            "formato": "primera", "publico": "empresa", "estructura": "cronologica",
+            "narrador": "tercera", "gancho": "en-accion", "visual": "zoom",
+            "ritmo": "pausado", "cierre": "contraste",
+        }
+        motivos = rp.validar(nuevo, [previo], con_cuota=False)
+        self.assertTrue(any("mismo material" in m for m in motivos), motivos)
+
+    def test_rechaza_dos_hojas_claras_seguidas(self):
+        previo = {
+            "formato": "comparativo", "publico": "independiente", "estructura": "comparacion",
+            "narrador": "tercera", "gancho": "pregunta", "visual": "partido",
+            "ritmo": "pausado", "cierre": "pregunta-flotando",
+        }
+        nuevo = {
+            "formato": "primera", "publico": "empresa", "estructura": "cronologica",
+            "narrador": "primera", "gancho": "confesion", "visual": "zoom",
+            "ritmo": "rapido", "cierre": "contraste",
+        }
+        motivos = rp.validar(nuevo, [previo], con_cuota=False)
+        self.assertTrue(any("hojas claras" in m for m in motivos), motivos)
+
+    def test_tanda_de_30_nunca_repite_material_ni_hoja_clara_seguida(self):
+        serie, relajados = _simular(30, semilla=3000)
+        self.assertEqual(relajados, 0)
+        for i in range(1, len(serie)):
+            f_act, f_prev = serie[i]["formato"], serie[i - 1]["formato"]
+            self.assertNotEqual(f_act, f_prev, f"reel {i + 1} repite formato {f_act}")
+            self.assertNotEqual(
+                rp.material_de(f_act), rp.material_de(f_prev),
+                f"reel {i + 1} repite material {rp.material_de(f_act)} ({f_prev} -> {f_act})",
+            )
+            self.assertFalse(
+                f_act in rp.SOPORTE_CLARO and f_prev in rp.SOPORTE_CLARO,
+                f"reel {i + 1} pone dos hojas claras seguidas ({f_prev} -> {f_act})",
+            )
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
