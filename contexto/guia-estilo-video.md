@@ -43,11 +43,10 @@ ASÍ LO HACE AHORA", "NOVATO vs PRO", "TU MOTION 2D / PASADO A 3D".
 
 | Tiempo | Qué pasa |
 |---|---|
-| 0.0–2.0 s | **Gancho sin calentamiento.** Texto grande ya presente en el frame 1. Es una afirmación de contraste o una negación provocadora ("AI can't edit real estate videos"), nunca el logo solo. |
-| 2–6 s | Se plantan los dos lados del contraste, idénticos salvo una diferencia. |
-| 6–18 s | Desarrollo numerado y explícito: "TRES:", "1 CONECTAR · 2 ANALIZAR · 3 NAVEGAR", "01…10". Un paso por plano. |
-| 18–25 s | El estado cambia a la vista: etiqueta flotante, contador, sello, marca de verificación. |
-| cierre | Cierre de venta en golpes: "No seas el Taller A. Sé el Taller B." + tarjeta de marca "Con tu Socio, te lo solucionamos." (ver §8). Nada de CTA de comentario ni "link en bio" dentro del video. |
+| 0.0–2.5 s | **Gancho sin calentamiento.** Frase directa ya visible en el frame 1 que nombra el problema real o la verdad incómoda del oficio, nunca el logo solo. |
+| 2.5–7 s | **Contexto claro con un solo sujeto.** Se explica qué pasa hoy en ese negocio concreto (nunca mezclar dos historias ni inventar "Marca A / Marca B" a mitad del video; la comparación solo existe si el plan es `comparacion`/`partido` desde el segundo 1). |
+| 7–15 s | **Qué construye o resuelve El Socio.** Paso concreto y entendible para cualquiera (en palabras normales, cero metáforas abstractas): qué entregamos y cómo cambia la operación diaria. |
+| 15–20 s | **Resultado visible y cierre del plan.** El cambio práctico que gana el dueño, cerrado con el tipo de cierre que pide el plan (`marca`, `resumen`, `contraste`, `giro` o `pregunta-flotando`) + tarjeta de marca. Nada de pedir comentarios ni "link en bio". |
 
 ## 3. Reglas visuales y tipográficas
 

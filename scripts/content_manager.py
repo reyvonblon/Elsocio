@@ -664,7 +664,17 @@ def generar(
     nombre = f"content_{content_id:04d}"
     entorno_render: dict[str, str] = {}
     if pieza["tipo"] == "post":
-        cmd = [str(GENERAR_POST), pieza["gancho"], nombre]
+        cap_crudo = (pieza.get("caption") or "").strip()
+        primera_linea = cap_crudo.splitlines()[0].strip() if cap_crudo else ""
+        sub_post = primera_linea[:115] if primera_linea and primera_linea.lower() != (pieza["gancho"] or "").strip().lower() else ""
+        badge_post = _badge_de_nicho(pieza.get("nicho"))
+        tema_post = "crema" if (int(content_id) % 2 == 0) else "oscuro"
+        nicho_post = (pieza.get("nicho") or "").strip()
+        variante_post = str(int(content_id) // 2)
+        cmd = [
+            str(GENERAR_POST), pieza["gancho"], nombre,
+            sub_post, badge_post, tema_post, nicho_post, variante_post,
+        ]
         salida = REDES_DIR / "posts" / f"{nombre}.png"
     elif pieza["tipo"] == "historia":
         subtexto = " ".join(_bloques_de(pieza["guion"])[:2])
