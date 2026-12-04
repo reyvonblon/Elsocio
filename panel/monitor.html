@@ -136,6 +136,34 @@
     </div>
   </section>
 
+  <!-- ============ SALUD DEL GALAXY S5 (respaldo 24/7) ============ -->
+  <section class="card p-3" x-show="saludS5" x-cloak>
+    <div class="flex items-center justify-between text-[10.5px]" style="color:var(--faint);">
+      <span>Respaldo S5</span>
+      <span x-text="saludS5 && saludS5.actualizado ? 'hace ' + hace(saludS5.actualizado, ahoraTick) : '—'"></span>
+    </div>
+    <div class="grid grid-cols-3 gap-2.5 mt-1.5">
+      <div>
+        <div class="text-[10.5px]" style="color:var(--faint);">Batería</div>
+        <div class="font-semibold text-sm"
+             :style="(saludS5 && saludS5.bateria_pct != null && saludS5.bateria_pct <= 20 && !saludS5.cargando) ? 'color:var(--err)' : 'color:var(--text)'"
+             x-text="saludS5 && saludS5.bateria_pct != null ? saludS5.bateria_pct + '%' + (saludS5.cargando ? ' ⚡' : '') : '—'"></div>
+      </div>
+      <div>
+        <div class="text-[10.5px]" style="color:var(--faint);">Temp.</div>
+        <div class="font-semibold text-sm"
+             :style="(saludS5 && saludS5.temperatura_c != null && saludS5.temperatura_c >= 42) ? 'color:var(--err)' : 'color:var(--text)'"
+             x-text="saludS5 && saludS5.temperatura_c != null ? saludS5.temperatura_c.toFixed(1) + '°C' : '—'"></div>
+      </div>
+      <div>
+        <div class="text-[10.5px]" style="color:var(--faint);">Disco libre</div>
+        <div class="font-semibold text-sm"
+             :style="(saludS5 && saludS5.mb_libres != null && saludS5.mb_libres < 400) ? 'color:var(--err)' : 'color:var(--text)'"
+             x-text="saludS5 && saludS5.mb_libres != null ? (saludS5.mb_libres >= 1024 ? (saludS5.mb_libres/1024).toFixed(1)+' GB' : saludS5.mb_libres+' MB') : '—'"></div>
+      </div>
+    </div>
+  </section>
+
   <!-- ============ MÉTRICAS: TAREAS ============ -->
   <section class="grid grid-cols-3 gap-2.5">
     <div class="card p-3">
@@ -893,6 +921,7 @@ function app(){
     estado: { color:'amarillo', etiqueta:'—', accion_actual:'Cargando…', actualizado: new Date().toISOString(), fuente:'sistema', en_vivo:false, ultimo_latido:'', ultima_accion:null },
     cuotas: { correos_hoy:0, correos_tope:15, ig_hoy:0, ig_tope:0, en_ventana:true, cuotas_llenas:false },
     latido: { existe:false, en_curso:false, paso:'', actualizado:'', duracion_s:null, errores:[] },
+    saludS5: null,
     claude: { en_vivo:false, reciente:false, esperando_usuario:false, accion:'', herramienta:'', actualizado:'', historial:[] },
     claudeDetalleAbierto: false,
     metricas: { tareas_ok:0, tareas_fail:0, chats_activos:0, leads_hoy:0, seguimientos_pendientes:0 },
@@ -990,6 +1019,7 @@ function app(){
           this.estado = datos.estado || this.estado;
           this.cuotas = datos.cuotas || this.cuotas;
           this.latido = datos.latido || this.latido;
+          this.saludS5 = datos.salud_s5 || null;
           this.claude = datos.claude || this.claude;
           this.metricas = datos.metricas || this.metricas;
           this.ventas = datos.ventas || this.ventas;

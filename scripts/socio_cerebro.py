@@ -57,7 +57,9 @@ import ig_publisher  # noqa: E402
 import insights_collector  # noqa: E402
 import notificar  # noqa: E402
 import panel_mensajes  # noqa: E402
+import presencia_mac  # noqa: E402
 import renovar_token_ig  # noqa: E402
+import sync_s5  # noqa: E402
 import voice_engine  # noqa: E402
 
 
@@ -180,6 +182,9 @@ def correr_latido_autonomo(*, dry_run: bool = False, sin_contenido: bool = False
     if dry_run:
         return diagnostico_en_seco()
 
+    if presencia_mac.corriendo_en_s5() and presencia_mac.mac_esta_activa():
+        return {"ok": True, "omitido": "mac_activa_en_espera"}
+
     LOCK_PATH.parent.mkdir(parents=True, exist_ok=True)
     with LOCK_PATH.open("w", encoding="utf-8") as lock_fh:
         try:
@@ -199,12 +204,19 @@ def correr_latido_autonomo(*, dry_run: bool = False, sin_contenido: bool = False
                 "actualizado": datetime.now().replace(microsecond=0).isoformat(),
             })
 
+        if not presencia_mac.corriendo_en_s5():
+            # Si el S5 estuvo solo (viaje, Mac apagada) y avanzó más, traer su base ANTES
+            # de tocar nada: si no, la Mac repetiría correos/posts que el S5 ya hizo.
+            reporte_adopcion = _ejecutar_seguro(sync_s5.adoptar_lo_mas_reciente, database.DB_PATH)
+        else:
+            reporte_adopcion = {"ran": False, "reason": "en_s5"}
+
         database.init_db()
         cfg = autopilot_dispatcher.load_env_file()
         ajustes = database.get_settings()
         en_ventana = autopilot_dispatcher._is_within_sending_window(ajustes)
 
-        reporte: dict[str, object] = {"ok": True, "en_ventana_horaria": en_ventana}
+        reporte: dict[str, object] = {"ok": True, "en_ventana_horaria": en_ventana, "sync_s5": reporte_adopcion}
         _marcar_paso("Revisando respuestas IMAP y landing")
 
         try:
@@ -266,6 +278,10 @@ def correr_latido_autonomo(*, dry_run: bool = False, sin_contenido: bool = False
             reporte["insights"] = _ejecutar_seguro(insights_collector.capturar)
             _ejecutar_seguro(panel_mensajes.regenerate)
             reporte["paquete_manual"] = _ejecutar_seguro(content_manager.armar_paquete_pendiente)
+            if not presencia_mac.corriendo_en_s5():
+                # Deja al S5 con copia fresca (<=15 min vieja): si la Mac se apaga de
+                # repente, el S5 toma el control sin perder lo que pasó en este latido.
+                reporte["sync_s5_push"] = _ejecutar_seguro(sync_s5.empujar_a_s5, database.DB_PATH)
             return reporte
         finally:
             resumen = _resumir_latido(reporte)

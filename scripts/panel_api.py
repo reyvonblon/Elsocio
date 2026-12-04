@@ -791,6 +791,18 @@ def _firma_cache_monitor(incluir_detalle: bool) -> tuple:
     )
 
 
+def _leer_salud_s5(ajustes: dict) -> dict | None:
+    """Última lectura de batería/temperatura/disco del S5, la haya escrito él mismo o
+    haya llegado por `sync_s5.py`. None si todavía no hay ninguna."""
+    crudo = (ajustes or {}).get("salud_s5_json")
+    if not crudo:
+        return None
+    try:
+        return json.loads(crudo)
+    except (TypeError, ValueError):
+        return None
+
+
 def construir_estado_monitor_con_etag(*, incluir_detalle: bool = False) -> tuple[dict, str]:
     """Devuelve `(payload, etag)` cacheado por mtime + minuto para respuestas 304 instantáneas."""
     _asegurar_db()
@@ -824,6 +836,7 @@ def construir_estado_monitor_con_etag(*, incluir_detalle: bool = False) -> tuple
         "ventas": construir_ventas(),
         "logs": construir_logs(),
         "pendientes": construir_pendientes(ig_cfg=ig_cfg),
+        "salud_s5": _leer_salud_s5(ajustes),
     }
 
     if incluir_detalle:

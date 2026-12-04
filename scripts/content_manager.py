@@ -48,6 +48,13 @@ REDES_DIR = PROJECT_ROOT / "redes"
 GENERAR_POST = REDES_DIR / "generar_post.sh"
 GENERAR_VIDEO = REDES_DIR / "generar_video.sh"
 GENERAR_HISTORIA = REDES_DIR / "generar_historia.sh"
+RENDER_LIGERO_S5 = PROJECT_ROOT / "scripts" / "render_ligero_s5.py"
+
+
+def _corriendo_en_s5() -> bool:
+    """El S5 (Termux/Android) no puede correr Chrome/Node/Remotion: usa su propio
+    renderizador nativo (Pillow+FFmpeg). En el Mac esto es siempre False."""
+    return Path("/data/data/com.termux").exists()
 GENERAR_CARRUSEL = REDES_DIR / "generar_carrusel.sh"
 CARRUSELES_DIR = REDES_DIR / "carruseles"
 
@@ -671,10 +678,18 @@ def generar(
         tema_post = "crema" if (int(content_id) % 2 == 0) else "oscuro"
         nicho_post = (pieza.get("nicho") or "").strip()
         variante_post = str(int(content_id) // 2)
-        cmd = [
-            str(GENERAR_POST), pieza["gancho"], nombre,
-            sub_post, badge_post, tema_post, nicho_post, variante_post,
-        ]
+        if _corriendo_en_s5():
+            cmd = [
+                "python3", str(RENDER_LIGERO_S5), "post",
+                "--frase", pieza["gancho"], "--nombre", nombre,
+                "--subtexto", sub_post, "--badge", badge_post,
+                "--tema", tema_post, "--nicho", nicho_post, "--variante", variante_post,
+            ]
+        else:
+            cmd = [
+                str(GENERAR_POST), pieza["gancho"], nombre,
+                sub_post, badge_post, tema_post, nicho_post, variante_post,
+            ]
         salida = REDES_DIR / "posts" / f"{nombre}.png"
     elif pieza["tipo"] == "historia":
         subtexto = " ".join(_bloques_de(pieza["guion"])[:2])
@@ -687,10 +702,19 @@ def generar(
         tema_hist = "crema" if (int(content_id) % 2 == 0) else "oscuro"
         nicho_hist = (pieza.get("nicho") or "").strip()
         variante_hist = str(int(content_id) // 2)
-        cmd = [
-            str(GENERAR_HISTORIA), pieza["gancho"], nombre, subtexto, cierre_hist,
-            badge_hist, tema_hist, nicho_hist, variante_hist,
-        ]
+        if _corriendo_en_s5():
+            cmd = [
+                "python3", str(RENDER_LIGERO_S5), "historia",
+                "--gancho", pieza["gancho"], "--nombre", nombre,
+                "--subtexto", subtexto, "--cierre", cierre_hist,
+                "--badge", badge_hist, "--tema", tema_hist,
+                "--nicho", nicho_hist, "--variante", variante_hist,
+            ]
+        else:
+            cmd = [
+                str(GENERAR_HISTORIA), pieza["gancho"], nombre, subtexto, cierre_hist,
+                badge_hist, tema_hist, nicho_hist, variante_hist,
+            ]
         salida = REDES_DIR / "historias" / f"{nombre}.png"
     elif pieza["tipo"] == "carrusel":
         props_carrusel = {
@@ -700,7 +724,13 @@ def generar(
             "nicho": (pieza.get("nicho") or "").strip(),
             "variante": int(content_id) // 2,
         }
-        cmd = [str(GENERAR_CARRUSEL), json.dumps(props_carrusel, ensure_ascii=False), nombre]
+        if _corriendo_en_s5():
+            cmd = [
+                "python3", str(RENDER_LIGERO_S5), "carrusel",
+                "--props", json.dumps(props_carrusel, ensure_ascii=False), "--nombre", nombre,
+            ]
+        else:
+            cmd = [str(GENERAR_CARRUSEL), json.dumps(props_carrusel, ensure_ascii=False), nombre]
         salida = CARRUSELES_DIR / f"{nombre}_01.png"
     elif formato_ok == "socio":
         # En `socio` el guion YA trae el cierre como última línea, escrito por el cerebro con el
@@ -727,8 +757,11 @@ def generar(
             **armado,
         }
         props = json.dumps(props_reel, ensure_ascii=False)
-        cmd = [str(GENERAR_VIDEO), "--reel", props, nombre]
-        entorno_render["REEL_MOTOR"] = "ReelSocio"
+        if _corriendo_en_s5():
+            cmd = ["python3", str(RENDER_LIGERO_S5), "reel", "--props", props, "--nombre", nombre]
+        else:
+            cmd = [str(GENERAR_VIDEO), "--reel", props, nombre]
+            entorno_render["REEL_MOTOR"] = "ReelSocio"
         salida = REDES_DIR / "video-logo" / "out" / f"{nombre}.mp4"
     else:
         bloques_reel = _bloques_de(pieza["guion"])
@@ -745,11 +778,14 @@ def generar(
         if planos_ok:
             props_reel["planos"] = planos_ok
         props = json.dumps(props_reel, ensure_ascii=False)
-        cmd = [str(GENERAR_VIDEO), "--reel", props, nombre]
-        # `objetos` es una composición propia, no un formato dentro de `Reel`: el elector arma
-        # las escenas desde el mismo guion (gancho + bloques + cierre) que ya va en las props.
-        if formato_ok == "objetos":
-            entorno_render["REEL_MOTOR"] = "ReelObjetos"
+        if _corriendo_en_s5():
+            cmd = ["python3", str(RENDER_LIGERO_S5), "reel", "--props", props, "--nombre", nombre]
+        else:
+            cmd = [str(GENERAR_VIDEO), "--reel", props, nombre]
+            # `objetos` es una composición propia, no un formato dentro de `Reel`: el elector arma
+            # las escenas desde el mismo guion (gancho + bloques + cierre) que ya va en las props.
+            if formato_ok == "objetos":
+                entorno_render["REEL_MOTOR"] = "ReelObjetos"
         salida = REDES_DIR / "video-logo" / "out" / f"{nombre}.mp4"
 
     if dry_run:

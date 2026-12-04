@@ -1,5 +1,19 @@
 # ESTADO
 ## Base aprobada
+- **Respaldo 24/7 en el Galaxy S5 (2026-12-04), probado en vivo:** `presencia_mac.py` decide quién
+  manda (Mac si está prendida y visible en `192.168.1.44:8787`; si no, el S5 solo). `sync_s5.py`
+  sincroniza `el_socio.db` en los dos bordes del relevo (Mac empuja copia fresca al S5 al terminar
+  cada latido; al volver, la Mac adopta la base del S5 si él avanzó más) usando la llave fija en
+  `tools/s5/` (gitignored) — ya NO depende de la carpeta scratch de Antigravity. El S5 renderiza con
+  `render_ligero_s5.py` (Pillow+FFmpeg, sin Chrome/Node) cuando le toca generar. El túnel público
+  (`tunel_panel.py`) también respeta el mismo guard: solo uno de los dos empuja al Worker fijo, así
+  no salta entre paneles. Batería/temp/disco del S5 viajan en `settings.salud_s5_json` y se ven en
+  `panel/monitor.html`. **Encontrado y corregido el mismo día:** el S5 ya llevaba corriendo el
+  pipeline completo en paralelo desde el 1-2 dic (copia de otra sesión Antigravity) con el MISMO
+  SMTP/IG_ACCESS_TOKEN que la Mac — mandó correos duplicados reales a leads el 4-dic antes de
+  detectarlo; reconciliado a mano (314 leads / 174 outbox, iguales en ambos lados). **Pendiente:**
+  2-3 días de prueba con la Mac apagada antes del viaje (ver abajo) y limpiar el GitHub Pages del
+  sitio público del IG (no toca ninguna de las dos máquinas, no tiene este riesgo).
 - Orquestador `socio_cerebro.py` (launchd c/15 min): IMAP+landing → `prospect_hunter` → `sales_agent` → SMTP → `content_brain` → `ig_publisher` → panel `8787`. Todo en `data/el_socio.db`. Pruebas en verde (`python3 scripts/test_X.py`). El media de IG se sirve desde GitHub Pages con un commit construido sobre `origin/main` (`commit-tree` + `push <sha>:main`): no toca la rama en la que esté el repo.
 - **12 nichos**, 281 consultas. Precio y link de pago: solo Raymond. Correo 15/día, c/15-16 min, ventana 8-21. **Token IG de usuario del sistema (SUAT)**: no vence **ni se invalida**. Panel PWA `panel/monitor.html` con `PANEL_PIN` + enlace fijo `https://elsocio-panel.l--ocio.workers.dev/monitor.html` + push ntfy.
 - Voz: `voice_engine.py`, Giuseppe multilingüe, gratis, máster a -14 LUFS con diseño sonoro. **El eje `ritmo` ya se oye** (2026-11-29): `DELTAS_RATE_RITMO` (+9/0/−8) y `FACTOR_PAUSA_RITMO` (×0,72/×1/×1,34) — tasa de palabra Y respiración. **Y ya no decide el largo (2026-11-30, §19):** `ritmo` = DENSIDAD, no duración (`reel_plan.PRESUPUESTO_RITMO`: rapido 60-72 pal · medio 52-64 · pausado 44-56, todos 14-20 s) con una pared de 22 s que **rechaza** la pieza (no la recorta: el último bloque es el cierre hablado). Antes el único tope era `MAX_BLOQUES=8` y el modelo lo saturaba: los 6 primeros guiones salieron con 8 bloques y 59-113 palabras, o sea hasta 38,6 s, justo donde la retención muere. Los guiones ya en `reels_log.md` se saltan la guarda a propósito.
@@ -101,6 +115,7 @@
 - **Pipeline conectado**: el cerebro escribe el storyboard y el plan se lo da `reel_plan.proponer_varios()`. **Falta probarlo contra la API real.** `ig_auto_publish` en **1** (historia #26 el 29-nov 16:10). **Insights reales**: alcance 117-143 por pieza, 7 seguidores. No archivar un reel antes de 7 días. **Contestar DMs y comentarios ya es posible** (`instagram_manage_comments`/`_messages`) — sin construir, esperando que Raymond lo pida.
 - **Aprendizaje: cableado y apagado a propósito.** `reel_aprendizaje.py` cruza plan ↔ métricas; la guarda pide 5 reels medidos a 7 días y solo desempata (25 % de exploración fija, no se quita). Primer patrón medido: **el reel más corto retiene mucho más** — 16 s → 53 %, 23,5 s → 27 %. Ya actuado: el presupuesto de palabras por `ritmo` (arriba).
 - **1ª venta cerrada (2026-11-28):** *Pago Auto Sanación* (Francis Jaramillo), $1,000 USD en $3.300.000 COP (tabla `ventas`). Cola fría: 244 leads, cero interesados por correo frío. Cuello de botella: la PyME colombiana no publica a su gente en la web.
+- **Incidente 2026-12-03: `com.elsocio.cerebro` estaba descargado de launchd** (solo corrían `puente_lui` y `backup_s5`) — por eso nada nuevo desde el 2-dic y las últimas 3 historias/2 posts quedaron idénticos en piel/color (mismo lote, nunca se generó el siguiente). Recargados `cerebro`, `landing`, `panelserver`, `tunel` con `launchctl load -w`. **Mismo día, 2ª falla: el ciclo de las 17:08 quedó colgado 73 min (0% CPU, sin avanzar) y se perdió la ventana de publicar el reel de las 6pm** — matado a mano y relanzado a las 18:21. **Causa confirmada el 4-dic**: el Mac se reinició completo (boot 13:28:16 del 4-dic) — se perdieron también los reels de 6pm y 8pm del 3-dic y todo quedó muerto hasta que `launchd` relanzó `cerebro` solo al prender (`RunAtLoad`). Ya corriendo de nuevo; `caffeinate` activo para evitar que vuelva a dormirse.
 
 ## Descartado
 - **Todos los formatos con personajes dibujados** (`ReelMundo`, `ReelCollage`, `ReelDuelo`, `ReelEscenaReal`, `ReelPixel`, `ReelLateral`): con código no se llega a una animación dibujada a mano. Siguen en el repo.
