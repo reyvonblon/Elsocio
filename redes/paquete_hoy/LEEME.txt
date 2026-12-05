@@ -1,4 +1,4 @@
-Paquete de El Socio listo para subir a mano — 4 pieza(s).
+Paquete de El Socio listo para subir a mano — 3 pieza(s).
 Súbelas en Instagram tal cual (Reel / Post / Historia / Carrusel según el nombre).
 El pie de publicación (caption) de cada una está debajo de su nombre de archivo.
 
@@ -11,6 +11,3 @@ El pie de publicación (caption) de cada una está debajo de su nombre de archiv
 # 47 post_3.png
       Caption: Un negocio que resuelve todo solo, tarde o temprano deja algo sin resolver.
 Un socio no reemplaza lo que haces bien. Se encarga de lo que no te alcanza a hacer.
-
-# 48 historia_1.png
-      Caption: Responde esta historia con tu caso

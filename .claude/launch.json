@@ -1,2 +1,28 @@
-{ "version":"0.0.1","configurations":[{"name":"vista-uso","runtimeExecutable":"python3",
-  "runtimeArgs":["-m","http.server","8805","--directory","/private/tmp/claude-502/-Users-raymondvonblon-Desktop-Proyectos-IA-El-Socio/81cb8166-928f-4df9-987c-990b62b6619f/scratchpad/vista"],"port":8805}]}
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "vista-uso",
+      "runtimeExecutable": "python3",
+      "runtimeArgs": [
+        "-m",
+        "http.server",
+        "8805",
+        "--directory",
+        "/private/tmp/claude-502/-Users-raymondvonblon-Desktop-Proyectos-IA-El-Socio/81cb8166-928f-4df9-987c-990b62b6619f/scratchpad/vista"
+      ],
+      "port": 8805
+    },
+    {
+      "name": "platea",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "--prefix",
+        "clientes/platea",
+        "run",
+        "dev"
+      ],
+      "port": 3000
+    }
+  ]
+}
