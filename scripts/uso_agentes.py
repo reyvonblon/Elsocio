@@ -12,7 +12,7 @@ Tres bolsillos distintos, y confundirlos es lo que hace perder plata:
      Sale de la tabla `agente_uso` que llena `socio_router.py`.
 
 Cero datos inventados: si un bolsillo no tiene registros, se reporta en cero y se
-dice que está vacío. Los precios viven en `data/precios_modelos.json` y están
+dice que está vacío. Los precios viven en `contexto/precios_modelos.json` y están
 marcados como estimación.
 """
 
@@ -26,7 +26,7 @@ from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 DB_PATH = PROJECT_ROOT / "data" / "el_socio.db"
-PRECIOS_PATH = PROJECT_ROOT / "data" / "precios_modelos.json"
+PRECIOS_PATH = PROJECT_ROOT / "contexto" / "precios_modelos.json"
 # Claude Code guarda un JSONL por sesión, con el `usage` real de cada respuesta.
 SESIONES_DIR = (Path.home() / ".claude" / "projects"
                 / "-Users-raymondvonblon-Desktop-Proyectos-IA-El-Socio")
