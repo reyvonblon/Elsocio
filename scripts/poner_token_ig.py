@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import getpass
 import json
+import re
 import shutil
 import sys
 import urllib.error
@@ -39,6 +40,40 @@ def _leer_env() -> dict[str, str]:
                 clave, valor = linea.split("=", 1)
                 cfg[clave.strip()] = valor.strip()
     return cfg
+
+
+def _tapar_token(texto: str, token: str) -> str:
+    """Quita el token de cualquier texto antes de imprimirlo.
+
+    El script promete "no se va a ver mientras lo pegas" y luego imprimía el mensaje de
+    error de Meta tal cual — y Meta devuelve el token COMPLETO dentro de "Malformed access
+    token <token>". El 04-dic-2026 eso dejó un token de Instagram vivo escrito en pantalla
+    y en el scrollback del terminal. Un secreto que se imprime hay que rotarlo, así que la
+    fuga no es cosmética: cuesta volver a la consola de Meta.
+    """
+    limpio = texto or ""
+    tk = (token or "").strip()
+    if len(tk) >= 12:
+        limpio = limpio.replace(tk, f"<token {tk[:6]}…{len(tk)} caracteres>")
+        # Meta a veces devuelve el token recortado o re-escapado: tapa trozos largos sueltos.
+        limpio = re.sub(r"\b(?:EAA|EAG|IGA)[A-Za-z0-9_\-]{20,}", "<token oculto>", limpio)
+    return limpio
+
+
+def _despegar_repetido(token: str) -> tuple[str, int]:
+    """Si el token viene pegado N veces seguidas, devuelve uno solo y cuántas veces venía.
+
+    `getpass` no muestra nada mientras se pega, así que no hay forma de ver que ya estaba
+    pegado: Raymond lo pegó tres veces y Meta respondió "Malformed access token". El error
+    no dice "lo pegaste tres veces", así que el script lo detecta y lo arregla él.
+    """
+    tk = (token or "").strip()
+    for veces in range(4, 1, -1):
+        if len(tk) % veces == 0:
+            trozo = len(tk) // veces
+            if trozo >= 20 and tk == tk[:trozo] * veces:
+                return tk[:trozo], veces
+    return tk, 1
 
 
 def _graph(path: str, params: dict[str, str], token: str) -> dict:
@@ -135,6 +170,10 @@ def main() -> int:
         print("\nNo pegaste nada. No toqué el .env.")
         return 1
 
+    token, veces = _despegar_repetido(token)
+    if veces > 1:
+        print(f"(Venía pegado {veces} veces seguidas; uso una sola copia.)")
+
     print("\nPreguntándole a Meta si este token sirve...\n")
 
     # Dos tipos de token, dos validaciones. `IGA...` viene de "API de Instagram (inicio de
@@ -144,7 +183,7 @@ def main() -> int:
     if token.startswith("IGA"):
         sirve, uid, detalle = _validar_token_instagram_login(token, esperado)
         if not sirve:
-            print("Meta rechazó el token:", detalle)
+            print("Meta rechazó el token:", _tapar_token(detalle, token))
             print("\nNo toqué el .env.")
             return 1
         _escribir_token(token, uid)
@@ -154,7 +193,7 @@ def main() -> int:
 
     datos = _graph("debug_token", {"input_token": token}, token)
     if "_error" in datos:
-        msg = datos["_error"].get("message", "")
+        msg = _tapar_token(datos["_error"].get("message", ""), token)
         print("Meta rechazó el token:", msg)
         if "on behalf of user" in msg:
             print("\n  -> Esa cuenta de Facebook todavía no tiene rol ACEPTADO en la app 'El Socio'.")

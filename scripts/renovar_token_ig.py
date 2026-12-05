@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -330,6 +331,22 @@ def vigilar_token(cfg: dict[str, str] | None = None, *, avisar: bool = True) -> 
     return {"ok": True, "accion": "cambiado_a_token_de_pagina", "pagina": info.get("pagina")}
 
 
+def _despegar_repetido(token: str) -> tuple[str, int]:
+    """Un token pegado N veces seguidas se recorta a uno solo.
+
+    `getpass` no muestra nada mientras se pega, así que no hay forma de notar que ya
+    estaba pegado. El 04-dic-2026 pasó: tres copias seguidas y Meta respondió "Malformed
+    access token", un error que no dice en absoluto lo que de verdad ocurrió.
+    """
+    tk = (token or "").strip()
+    for veces in range(4, 1, -1):
+        if len(tk) % veces == 0:
+            trozo = len(tk) // veces
+            if trozo >= 20 and tk == tk[:trozo] * veces:
+                return tk[:trozo], veces
+    return tk, 1
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(
         description="Cambia el token corto de Meta por un token de página que no vence.")
@@ -342,8 +359,29 @@ def main(argv: list[str] | None = None) -> int:
     if args.estado:
         print(json.dumps(estado_token(), ensure_ascii=False, indent=2))
         return 0
-    res = renovar(args.token.strip(), dry_run=args.dry_run)
-    print(json.dumps(res, ensure_ascii=False, indent=2))
+    token = args.token.strip()
+    if not token:
+        # Sin --token se pide oculto: pasarlo por la línea de comandos lo deja escrito en
+        # el historial del shell, y un token de Instagram es una llave viva.
+        import getpass  # noqa: PLC0415
+
+        print("Pega el token CORTO recién generado en la consola de Meta.")
+        print("(No se va a ver mientras lo pegas. Enter cuando termines.)\n")
+        token = getpass.getpass("Token: ").strip()
+        if not token:
+            print("\nNo pegaste nada. No toqué nada.")
+            return 1
+
+    token, veces = _despegar_repetido(token)
+    if veces > 1:
+        print(f"(Venía pegado {veces} veces seguidas; uso una sola copia.)")
+
+    res = renovar(token, dry_run=args.dry_run)
+    salida = json.dumps(res, ensure_ascii=False, indent=2)
+    # Meta devuelve el token dentro de sus mensajes de error. Nunca se imprime entero:
+    # un secreto que aparece en pantalla hay que rotarlo, y eso cuesta otra vuelta.
+    salida = re.sub(r"\b(?:EAA|EAG|IGA)[A-Za-z0-9_\-]{20,}", "<token oculto>", salida)
+    print(salida)
     if res.get("ok"):
         print("\nListo. El motor ya usa el token nuevo (vive en `settings`, no en `.env`).",
               file=sys.stderr)
