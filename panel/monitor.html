@@ -68,6 +68,11 @@
       </div>
     </div>
     <div class="flex items-center gap-1.5 shrink-0">
+      <!-- Entrada al panel de cupo DESDE DENTRO del monitor: así la sesión del S5
+           sirve igual y no hay que volver a teclear el PIN en el teléfono. -->
+      <a href="/uso.html" aria-label="Uso y cupo" class="chip px-2 py-1.5 flex items-center justify-center" style="background:var(--card);">
+        <i data-lucide="gauge" class="w-3.5 h-3.5" style="color:var(--muted);"></i>
+      </a>
       <button @click="cargar(true)" aria-label="Actualizar ahora" class="chip px-2 py-1.5 flex items-center justify-center" style="background:var(--card);">
         <span class="inline-flex" :class="cargando ? 'animate-spin' : ''">
           <i data-lucide="refresh-cw" class="w-3.5 h-3.5" style="color:var(--muted);"></i>
