@@ -136,6 +136,14 @@ def _max_fecha_local(db_path: Path) -> str:
         conn.close()
 
 
+def _borrar_con_sidecars(ruta: Path) -> None:
+    """Abrir una base para revisarla crea `-wal` y `-shm` a su lado. Borrar solo el
+    archivo principal dejaba esos dos huérfanos en `data/` para siempre (y el primer
+    commit después de activar WAL se los llevó al repo)."""
+    for sufijo in ("", "-wal", "-shm", "-journal"):
+        Path(str(ruta) + sufijo).unlink(missing_ok=True)
+
+
 def integridad_ok(db_path: Path) -> bool:
     """`PRAGMA quick_check` sobre una copia recibida. Portero antes de restaurar:
     pisar la base sana con una copia truncada por un scp a medias es la única forma
@@ -217,7 +225,7 @@ def adoptar_lo_mas_reciente(db_path: Path) -> dict[str, object]:
             # La base local NO se tocó: se sigue trabajando con la sana.
             return {"ok": False, "motivo": motivo}
     finally:
-        tmp_local.unlink(missing_ok=True)
+        _borrar_con_sidecars(tmp_local)
         _limpiar_tmp_remoto()
     return {"ok": True, "motivo": "adoptada_base_del_s5", "fecha_remota": remota, "fecha_local_previa": local}
 
@@ -244,7 +252,7 @@ def empujar_a_s5(db_path: Path) -> dict[str, object]:
         if not _scp(str(tmp_local), f"{_ssh_destino()}:{S5_DB_TMP_REL}", timeout=TIMEOUT_COPIA):
             return {"ok": False, "motivo": "scp_de_subida_falló_o_s5_apagado"}
     finally:
-        tmp_local.unlink(missing_ok=True)
+        _borrar_con_sidecars(tmp_local)
 
     # Antes esto era `mv tmp el_socio.db`. Con WAL eso le dejaba al S5 un `-wal`
     # huérfano de la base anterior: la siguiente apertura mezclaba dos bases. Ahora el
@@ -275,7 +283,7 @@ def respaldar_a_archivo(db_path: Path, destino: Path) -> tuple[bool, str]:
         finally:
             dst.close()
     except sqlite3.Error as e:
-        Path(destino).unlink(missing_ok=True)
+        _borrar_con_sidecars(Path(destino))
         return False, str(e)
     finally:
         src.close()

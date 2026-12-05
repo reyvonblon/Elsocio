@@ -191,6 +191,29 @@ class SyncRestauracionSegura(unittest.TestCase):
         self.assertNotIn("os.rename", codigo)
         self.assertNotIn("os.replace", codigo)
 
+    def test_borrar_temporal_se_lleva_los_sidecars(self):
+        """Abrir una base para revisarla crea `-wal` y `-shm`. Borrar solo el archivo
+        principal dejaba esos dos huérfanos en `data/` para siempre."""
+        with tempfile.TemporaryDirectory() as tmp:
+            raiz = Path(tmp)
+            destino = raiz / "el_socio.db"
+            _base_con_datos(destino, filas=2)
+            origen = raiz / "el_socio.tmp_pull"
+            _base_con_datos(origen, filas=9)
+            # Forzar los sidecars del temporal, como hace integridad_ok().
+            c = sqlite3.connect(str(origen))
+            c.execute("PRAGMA journal_mode=WAL")
+            c.execute("INSERT INTO leads (email) VALUES ('x@x.com')")
+            c.commit()
+            c.close()
+
+            ok, motivo = sync_s5.restaurar_en_caliente(origen, destino)
+            self.assertTrue(ok, motivo)
+            sync_s5._borrar_con_sidecars(origen)
+            sobrantes = [p.name for p in raiz.iterdir()
+                         if p.name.startswith("el_socio.tmp_pull")]
+            self.assertEqual(sobrantes, [], f"quedaron huérfanos: {sobrantes}")
+
     def test_push_no_usa_mv_remoto(self):
         fuente = Path(sync_s5.__file__).read_text(encoding="utf-8")
         self.assertNotIn(f"mv {sync_s5.S5_DB_TMP_REL}", fuente)

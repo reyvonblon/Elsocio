@@ -8,6 +8,12 @@ tools/s5/
 .wrangler/
 **/.wrangler/
 data/*.db
+# WAL: SQLite deja estos dos al lado de la base. Son estado de la maquina, nunca
+# del repo, y committearlos es exactamente como se mezclan dos bases distintas.
+data/*.db-wal
+data/*.db-shm
+data/*.tmp_pull*
+data/*.tmp_push*
 data/*.csv
 data/*.log
 data/*.lock
