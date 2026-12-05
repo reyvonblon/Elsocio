@@ -69,9 +69,14 @@
   (si todo es urgente, se silencia la app y se pierde el canal). **El correo del lead NO viaja
   en el aviso**: un topic de ntfy.sh no tiene contraseña y cualquiera que adivine el nombre lo
   lee — el aviso dice que alguien quiere comprar y quién, y el dato está en el panel tras el PIN.
-  **Falta un solo paso, y es de Raymond:** suscribir el celular al topic. Las notificaciones ya
-  están saliendo y quedan en el servidor (verificado con `/json?poll=1`), esperando a que haya
-  un aparato escuchando.
+  **Probado de punta a punta en el iPhone 15 (04-dic, 10:28 pm):** la notificación aparece en
+  la pantalla bloqueada con la app de ntfy. En iPhone la vía web NO sirve suelta —Safari no
+  entrega notificaciones web a menos que la página esté instalada como app— así que lo que
+  funcionó fue la app. Y el título llegaba partido ("El Socio fall algo") porque
+  `titulo.encode("ascii","ignore")` BORRA lo que no es ASCII en vez de transcribirlo: se comía
+  la `ó` de "falló"; `_titulo_para_cabecera()` ahora transcribe. **Ojo para el futuro:** con el
+  iPhone en silencio (🔕) la notificación llega pero no suena ni vibra, y eso parece un fallo
+  del sistema cuando no lo es.
 - **Giro del correo frío a un solo nicho: autores KDP (04-dic-2026).** El diagnóstico salió de la
   base, no de una intuición: **165 correos en 11 días** (no 30) a **100 personas distintas**, con
   **1 sola respuesta humana** (un "no") y 14 rebotes. Los 161 leads marcados `no_interesado` engañan:

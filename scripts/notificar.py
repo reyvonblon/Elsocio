@@ -13,6 +13,7 @@ Listo — sin esa línea en `.env`, esta función no hace nada (ni un solo inten
 from __future__ import annotations
 
 import sys
+import unicodedata
 import urllib.request
 from pathlib import Path
 
@@ -35,6 +36,22 @@ def _leer_env(clave: str) -> str:
         if limpia.startswith(f"{clave}="):
             return limpia.split("=", 1)[1].strip().strip('"').strip("'")
     return ""
+
+
+def _titulo_para_cabecera(titulo: str) -> str:
+    """Pasa el título a ASCII SIN comerse letras: transcribe, no borra.
+
+    Las cabeceras HTTP no aceptan UTF-8, y `titulo.encode("ascii","ignore")` resolvía eso
+    borrando cada carácter que no cupiera: "El Socio — falló algo" llegaba al celular como
+    "El Socio  fall algo", con la palabra partida a la mitad. Se ve descuidado justo en el
+    aviso que tiene que dar confianza. Transcribiendo, queda "El Socio - fallo algo".
+    """
+    base = unicodedata.normalize("NFKD", titulo or "")
+    sin_tildes = "".join(c for c in base if not unicodedata.combining(c))
+    for raro, llano in (("—", "-"), ("–", "-"), ("’", "'"), ("“", '"'), ("”", '"'), ("…", "...")):
+        sin_tildes = sin_tildes.replace(raro, llano)
+    limpio = sin_tildes.encode("ascii", "ignore").decode("ascii")
+    return " ".join(limpio.split()) or "El Socio"
 
 
 def _leer_topic() -> str:
@@ -87,7 +104,7 @@ def avisar_al_celular(mensaje: str, *, titulo: str = "El Socio", es_fallo: bool 
                 data=datos,
                 method="POST",
                 headers={
-                    "Title": titulo.encode("ascii", "ignore").decode("ascii") or "El Socio",
+                    "Title": _titulo_para_cabecera(titulo),
                     # 4 = high: es la prioridad que hace vibrar el celular y sonar aunque
                     # la pantalla esté bloqueada. 5 (max/urgent) se reserva para nada:
                     # si todo es urgente, se silencia la app y se pierde el canal.
