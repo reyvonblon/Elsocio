@@ -2243,5 +2243,125 @@ class TestSegmentacionYRotacionNichos(BaseConBDTemporal):
         self.assertEqual(len(primeras_8_co), 0, qs[:8])
 
 
+class TestCerebroAutonomoLui(BaseConBDTemporal):
+    """Pruebas del cerebro autónomo de Lui v2 (Tool Use nativo, máx 5 iteraciones, DRY_RUN)."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.memoria_md = Path(self.tmp.name) / "MEMORIA_LUI.md"
+        self.estado_md = Path(self.tmp.name) / "ESTADO_LUI.md"
+        self.memoria_md.write_text("# Memoria\n- Usar tono directo.\n", encoding="utf-8")
+        self.estado_md.write_text("# Estado\n- Último ciclo: prueba.\n", encoding="utf-8")
+
+    def _cerebro(self, **kwargs) -> sales_agent.CerebroAutonomoLui:
+        return sales_agent.CerebroAutonomoLui(
+            dict(CFG_FALSA),
+            memoria_path=self.memoria_md,
+            estado_path=self.estado_md,
+            verbose=False,
+            **kwargs,
+        )
+
+    def test_tope_estricto_de_5_iteraciones(self) -> None:
+        resp_infinita = respuesta_falsa(bloque_tool("leer_estado_y_memoria", {}, "t1"))
+        with mock.patch.object(sales_agent, "llamar_api", return_value=resp_infinita) as m_api:
+            res = self._cerebro(dry_run=False).correr_ciclo()
+        self.assertTrue(res["ok"])
+        self.assertEqual(res["iteraciones"], 5)
+        self.assertEqual(res["motivo"], "max_iteraciones")
+        self.assertEqual(m_api.call_count, 5)
+
+    def test_bloquea_enviar_correo_sin_revisar_borrador_aprobado(self) -> None:
+        self.crear_lead("cliente@estudio.com", stage="nuevo_lead", mercado="ES")
+        cerebro = self._cerebro(dry_run=False)
+        ok, msg = cerebro.ejecutar_herramienta("enviar_correo", {
+            "destinatario": "cliente@estudio.com",
+            "asunto": "estudio arquitectura",
+            "cuerpo": "Buen día, señores Estudio.\n\nPasé por su web y vi sus últimos proyectos residenciales. En El Socio armamos renders limpios para presentar antes de obra.\n\nSi les sirve les muestro un ejemplo. Quedo atento.",
+        })
+        self.assertFalse(ok)
+        self.assertIn("revisar_borrador", msg)
+        self.assertEqual(database.count_pending_email_jobs(), 0)
+
+    def test_flujo_completo_aprobar_enviar_y_actualizar_memoria(self) -> None:
+        self.crear_lead("hola@estudiox.com", stage="nuevo_lead", mercado="ES")
+        cuerpo = (
+            "Buen día, señores Estudio X.\n\n"
+            "Pasé por su web y vi sus últimos proyectos de cocinas a medida. "
+            "En El Socio hacemos renders realistas para mostrar al cliente antes de fabricar.\n\n"
+            "Si les sirve les paso un ejemplo. Quedo atento."
+        )
+        asunto = "renders Estudio X"
+        respuestas = [
+            respuesta_falsa(
+                {"type": "text", "text": "Primero leo memoria y leads pendientes."},
+                bloque_tool("leer_estado_y_memoria", {}, "tu1"),
+                bloque_tool("obtener_leads_pendientes", {"limite": 3}, "tu2"),
+            ),
+            respuesta_falsa(
+                {"type": "text", "text": "Paso el borrador por el editor antes de enviar."},
+                bloque_tool("revisar_borrador", {"texto_correo": f"Asunto: {asunto}\n{cuerpo}", "contexto_lead": "Estudio X"}, "tu3"),
+            ),
+            # Respuesta del editor Sonnet dentro de revisar_borrador:
+            respuesta_falsa({"type": "text", "text": "APROBADO"}, stop="end_turn"),
+            respuesta_falsa(
+                {"type": "text", "text": "Aprobado. Encolo correo y actualizo memoria."},
+                bloque_tool("enviar_correo", {"destinatario": "hola@estudiox.com", "asunto": asunto, "cuerpo": cuerpo}, "tu4"),
+                bloque_tool("actualizar_memoria", {"nuevo_estado": "Enviado a Estudio X.", "aprendizaje": "Renders antes de fabricar encaja bien."}, "tu5"),
+            ),
+            respuesta_falsa({"type": "text", "text": "Ciclo completado."}, stop="end_turn"),
+        ]
+        with mock.patch.object(sales_agent, "llamar_api", side_effect=respuestas):
+            res = self._cerebro(dry_run=False).correr_ciclo()
+
+        self.assertTrue(res["ok"])
+        self.assertEqual(database.count_pending_email_jobs(), 1)
+        self.assertIn("Enviado a Estudio X.", self.estado_md.read_text(encoding="utf-8"))
+        self.assertIn("Renders antes de fabricar", self.memoria_md.read_text(encoding="utf-8"))
+
+    def test_dry_run_env_razona_sin_enviar_ni_llamar_sim(self) -> None:
+        self.crear_lead("hola@taller.com", stage="nuevo_lead", mercado="USA")
+        cuerpo = (
+            "Buen día, señores Taller.\n\n"
+            "Pasé por su web y vi su catálogo reciente. En El Socio armamos fichas técnicas listas para producción.\n\n"
+            "Si les sirve les muestro un ejemplo. Quedo atento."
+        )
+        respuestas = [
+            respuesta_falsa(
+                {"type": "text", "text": "Pruebo revisión, envío y emergencia en modo DRY_RUN."},
+                bloque_tool("revisar_borrador", {"texto_correo": f"Asunto: fichas Taller\n{cuerpo}", "contexto_lead": "Taller"}, "tu1"),
+            ),
+            respuesta_falsa({"type": "text", "text": "APROBADO"}, stop="end_turn"),
+            respuesta_falsa(
+                bloque_tool("enviar_correo", {"destinatario": "hola@taller.com", "asunto": "fichas Taller", "cuerpo": cuerpo}, "tu2"),
+                bloque_tool("llamar_emergencia", {"motivo": "Prueba bloqueo crítico"}, "tu3"),
+                bloque_tool("actualizar_memoria", {"nuevo_estado": "No debe escribirse en disco", "aprendizaje": "No debe escribirse"}, "tu4"),
+            ),
+            respuesta_falsa({"type": "text", "text": "Listo en DRY_RUN."}, stop="end_turn"),
+        ]
+        import alertas_lui
+        with mock.patch.dict(os.environ, {"DRY_RUN": "true"}):
+            with mock.patch.object(sales_agent, "llamar_api", side_effect=respuestas):
+                with mock.patch.object(alertas_lui, "llamar_emergencia_raymond") as m_sim:
+                    res = self._cerebro().correr_ciclo()
+
+        self.assertTrue(res["ok"])
+        self.assertTrue(res["dry_run"])
+        self.assertEqual(database.count_pending_email_jobs(), 0)
+        m_sim.assert_not_called()
+        self.assertNotIn("No debe escribirse", self.estado_md.read_text(encoding="utf-8"))
+
+    def test_llamar_emergencia_en_produccion_invoca_sim(self) -> None:
+        import alertas_lui
+        with mock.patch.object(alertas_lui, "llamar_emergencia_raymond",
+                               return_value={"ok": True, "numero": "+573001112233"}) as m_sim:
+            ok, msg = self._cerebro(dry_run=False).ejecutar_herramienta(
+                "llamar_emergencia", {"motivo": "Bloqueo SMTP repetido 3 veces"},
+            )
+        self.assertTrue(ok)
+        self.assertIn("+573001112233", msg)
+        m_sim.assert_called_once_with("Bloqueo SMTP repetido 3 veces")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
