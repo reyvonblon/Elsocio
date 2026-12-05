@@ -14,6 +14,14 @@
   hace cada tarea: shell, Hydrogen (leer), Carbon (código simple), Neon en modo plan
   (código avanzado: propone, Lui aplica) y **Lui obligatorio para venta, precios,
   nichos y reels**. Corre solo en cada mensaje vía hook `UserPromptSubmit`.
+- **Cascada de 4 niveles (2026-12-05).** Al router se le sumaron los subagentes locales:
+  grep/find (0 tokens) → Antigravity → subagente (`lector` Haiku para leer, `programador`
+  Sonnet para código acotado) → Lui/Opus solo para pensar, repartir y revisar. Si Antigravity
+  no tiene cupo, el plan B es el subagente, nunca Opus. Ya no hace falta escribir `/orquesta`.
+  Los agentes del proyecto viven en `.claude/agents/` con las reglas de la casa escritas.
+- **Barra de uso arriba de la ventana** (`scripts/statusline.py`): semana, 5 h y Antigravity
+  en verde/amarillo/rojo, leída del caché del panel. Ritmo ideal: 10,7M tokens/día de 74,7M
+  semanales. El hook también la imprime en cada mensaje.
 - **Mercados activos: ES y USA** (Colombia pausada). Búsqueda regionalizada de verdad.
 - **Panel** en 8787 con PIN, cookie de sesión, bloqueo por intentos, anti-spoofing de
   IP y CSRF en los POST mutadores. Se abre en el S5 con `proyectar_s5.py`.

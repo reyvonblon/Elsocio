@@ -64,10 +64,26 @@ def main() -> int:
         cache = uso_agentes.leer_cache("resumen_hook", 600) or {}
         anillos = {a["bolsillo"]: a for a in cache.get("anillos") or []}
         cc, agy = anillos.get("claude_code"), anillos.get("antigravity")
+        sem = anillos.get("claude_semana")
+
+        def _h(n: float) -> str:
+            return f"{n/1e6:.1f}M" if n >= 1e6 else f"{n/1e3:.0f}k"
+
+        def _barra(usado_pct: float) -> str:
+            llenos = max(0, min(10, round(usado_pct / 10)))
+            return "#" * llenos + "." * (10 - llenos)
+
         if cc:
-            linea = f"[cupo] Claude: {cc['queda']:.0f}% libre"
+            # La barra se imprime aquí además del statusLine: el statusLine solo se
+            # carga al abrir la ventana, y esto se ve en el mensaje siguiente.
+            if sem:
+                linea = (f"[uso] semana [{_barra(sem['porcentaje'])}] "
+                         f"{_h(sem['usado'])}/{_h(sem['tope'])} ({sem['porcentaje']:.0f}% gastado)"
+                         f" · 5h {_h(cc['usado'])}/{_h(cc['tope'])} ({cc['porcentaje']:.0f}%)")
+            else:
+                linea = f"[uso] Claude: {cc['queda']:.0f}% libre"
             if agy:
-                linea += f" · Antigravity: {agy['queda']:.0f}% libre"
+                linea += f" · Antigravity {agy['queda']:.0f}%"
             proy = cache.get("proyeccion") or {}
             if cc["queda"] <= 25 and proy.get("lleno_a"):
                 linea += (f". Queda poco: si se para, vuelve completo a las {proy['lleno_a']}. "
