@@ -25,6 +25,7 @@ copia llegó rota, se aborta sin tocar la base sana.
 from __future__ import annotations
 
 import base64
+import json
 import os
 import sqlite3
 import subprocess
@@ -80,22 +81,27 @@ def _scp(origen: str, destino: str, *, timeout: int) -> bool:
         return False
 
 
-# `agent_log` solo se escribe cuando hay llamada a la IA: un ciclo de solo-envíos o
-# solo-render no lo toca. Se combina con otras tablas que SÍ se tocan casi siempre,
-# para no confundir "sin llamadas a la IA" con "sin actividad". Incluye también
-# `settings.salud_s5_json` (bateria/disco del S5, escrito cada 15 min por
-# `salud_oficina.py` SIN tocar ninguna otra tabla): sin esta línea, un S5 que solo
-# reporta salud (sin leads/correos/contenido nuevo) nunca se veía "más reciente" y la
-# Mac jamás adoptaba ese dato — el panel mostraba batería de horas atrás.
+# "El más nuevo gana, copia completa" solo es seguro si de verdad una sola máquina
+# escribe a la vez. Y eso NO era cierto: `salud_oficina.py` del S5 escribe
+# `settings.salud_s5_json` cada 15 minutos para siempre, aunque el S5 no haga nada
+# más. Con esa clave dentro de la comparación, el S5 casi siempre se veía "más
+# reciente" y la Mac adoptaba su base entera ENCIMA del trabajo que la Mac acababa de
+# hacer. Medido el 2026-12-05: una fila escrita en `agente_uso` a las 10:39 en la Mac
+# desapareció en el latido de las 11:00 al adoptar la base del S5.
+#
+# Así que la comparación vuelve a mirar SOLO trabajo real (leads, correos, contenido,
+# llamadas a la IA). La telemetría del S5 no justifica reemplazar una base: se trae
+# aparte con `traer_salud_s5()`, que es una clave de `settings`, no 18 MB de base.
 _SQL_ULTIMA_ACTIVIDAD = (
     "SELECT MAX(x) FROM ("
     "SELECT MAX(fecha) AS x FROM agent_log "
     "UNION ALL SELECT MAX(created_at) FROM outbox "
     "UNION ALL SELECT MAX(updated_at) FROM leads "
     "UNION ALL SELECT MAX(updated_at) FROM content_queue "
-    "UNION ALL SELECT json_extract(value, '$.actualizado') FROM settings WHERE key = 'salud_s5_json'"
     ");"
 )
+
+_SQL_SALUD_S5 = "SELECT value FROM settings WHERE key = 'salud_s5_json';"
 
 # Termux (el S5) no trae el binario `sqlite3` (solo la librería que usa Python), así
 # que las operaciones remotas corren vía `python3 -c` en vez del CLI — el CLI directo
@@ -188,6 +194,42 @@ def restaurar_en_caliente(origen: Path, destino: Path) -> tuple[bool, str]:
     finally:
         src.close()
     return True, "restaurada"
+
+
+def traer_salud_s5(db_path: Path) -> dict[str, object]:
+    """Trae SOLO la batería/disco del S5 y la guarda como una clave de `settings`.
+
+    Esto existe para no tener que elegir entre dos males: antes, la única forma de que
+    la Mac viera la batería del S5 era adoptar su base completa, y eso borraba el
+    trabajo de la Mac. Una clave de texto no borra nada."""
+    if not _listo():
+        return {"ok": False, "motivo": "sin_llave_ssh"}
+    codigo = (
+        "import sqlite3\n"
+        f"c = sqlite3.connect('{S5_DB_REL}')\n"
+        f"r = c.execute({_SQL_SALUD_S5!r}).fetchone()\n"
+        "print(r[0] if r else '')\n"
+    )
+    try:
+        r = subprocess.run(_ssh_cmd(_comando_python_remoto(codigo)),
+                           capture_output=True, text=True, timeout=TIMEOUT_CORTO)
+    except (OSError, subprocess.SubprocessError):
+        return {"ok": False, "motivo": "s5_no_responde"}
+    crudo = (r.stdout or "").strip()
+    if r.returncode != 0 or not crudo.startswith("{"):
+        return {"ok": False, "motivo": "s5_sin_salud"}
+    try:
+        datos = json.loads(crudo)
+    except json.JSONDecodeError:
+        return {"ok": False, "motivo": "salud_ilegible"}
+    try:
+        import database
+        database.update_settings({"salud_s5_json": crudo})
+    except Exception as exc:
+        return {"ok": False, "motivo": f"no_se_guardo: {str(exc)[:80]}"}
+    return {"ok": True, "motivo": "salud_s5_al_dia",
+            "bateria_pct": datos.get("bateria_pct"),
+            "actualizado": datos.get("actualizado")}
 
 
 def adoptar_lo_mas_reciente(db_path: Path) -> dict[str, object]:

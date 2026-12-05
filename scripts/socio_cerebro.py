@@ -225,15 +225,21 @@ def correr_latido_autonomo(*, dry_run: bool = False, sin_contenido: bool = False
             # Si el S5 estuvo solo (viaje, Mac apagada) y avanzó más, traer su base ANTES
             # de tocar nada: si no, la Mac repetiría correos/posts que el S5 ya hizo.
             reporte_adopcion = _ejecutar_seguro(sync_s5.adoptar_lo_mas_reciente, database.DB_PATH)
+            # La batería/disco del S5 se trae APARTE, como una clave de `settings`.
+            # Antes venía de regalo al adoptar la base completa del S5, y por eso la
+            # Mac adoptaba casi en cada latido y se borraba su propio trabajo.
+            reporte_salud_s5 = _ejecutar_seguro(sync_s5.traer_salud_s5, database.DB_PATH)
         else:
             reporte_adopcion = {"ran": False, "reason": "en_s5"}
+            reporte_salud_s5 = {"ran": False, "reason": "en_s5"}
 
         database.init_db()
         cfg = autopilot_dispatcher.load_env_file()
         ajustes = database.get_settings()
         en_ventana = autopilot_dispatcher._is_within_sending_window(ajustes)
 
-        reporte: dict[str, object] = {"ok": True, "en_ventana_horaria": en_ventana, "sync_s5": reporte_adopcion}
+        reporte: dict[str, object] = {"ok": True, "en_ventana_horaria": en_ventana, "sync_s5": reporte_adopcion,
+                                   "salud_s5": reporte_salud_s5}
         _marcar_paso("Revisando respuestas IMAP y landing")
 
         try:

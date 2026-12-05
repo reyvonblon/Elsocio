@@ -171,8 +171,8 @@ class SyncRestauracionSegura(unittest.TestCase):
             with mock.patch.object(database, "DB_PATH", db):
                 database.init_db()
             with database.conectar(db) as c:
-                c.execute("INSERT INTO settings (key, value) VALUES (?, ?)",
-                          ("salud_s5_json", json.dumps({"actualizado": "2026-12-05 10:00:00"})))
+                c.execute("INSERT INTO leads (email, updated_at) VALUES (?, ?)",
+                          ("a@x.com", "2026-12-05 10:00:00"))
                 c.commit()
             with mock.patch.object(sync_s5.subprocess, "run",
                                    side_effect=AssertionError("no debe llamar al CLI sqlite3")):
@@ -217,6 +217,99 @@ class SyncRestauracionSegura(unittest.TestCase):
     def test_push_no_usa_mv_remoto(self):
         fuente = Path(sync_s5.__file__).read_text(encoding="utf-8")
         self.assertNotIn(f"mv {sync_s5.S5_DB_TMP_REL}", fuente)
+
+
+class AdopcionNoBorraTrabajoDeLaMac(unittest.TestCase):
+    """El bug medido el 2026-12-05: una fila escrita en la Mac a las 10:39 desapareció
+    en el latido de las 11:00. `salud_oficina.py` del S5 escribe `salud_s5_json` cada
+    15 min para siempre, así que con esa clave dentro de la comparación el S5 se veía
+    "más reciente" casi siempre y la Mac adoptaba su base ENCIMA de su propio trabajo."""
+
+    def test_la_telemetria_del_s5_no_cuenta_como_actividad(self):
+        self.assertNotIn("salud_s5_json", sync_s5._SQL_ULTIMA_ACTIVIDAD)
+        for tabla in ("agent_log", "outbox", "leads", "content_queue"):
+            self.assertIn(tabla, sync_s5._SQL_ULTIMA_ACTIVIDAD, tabla)
+
+    def test_s5_que_solo_reporta_bateria_no_dispara_adopcion(self):
+        """El escenario exacto del bug: el S5 solo escribió salud; la Mac trabajó."""
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Path(tmp) / "el_socio.db"
+            with mock.patch.object(database, "DB_PATH", db):
+                database.init_db()
+            with database.conectar(db) as c:
+                c.execute("INSERT INTO leads (email, updated_at) VALUES (?, ?)",
+                          ("nuevo@x.com", "2026-12-05 10:39:00"))
+                c.execute("INSERT INTO settings (key, value) VALUES (?, ?)",
+                          ("salud_s5_json",
+                           json.dumps({"actualizado": "2026-12-05 10:57:21"})))
+                c.commit()
+            # Lo que la Mac considera "su última actividad real" ignora la salud.
+            self.assertEqual(sync_s5._max_fecha_local(db), "2026-12-05 10:39:00")
+
+            # El S5 reporta su salud (10:57) pero no hizo trabajo: no hay adopción.
+            with mock.patch.object(sync_s5, "_listo", return_value=True), \
+                 mock.patch.object(sync_s5, "_max_fecha_remota",
+                                   return_value="2026-12-05 10:39:00"), \
+                 mock.patch.object(sync_s5, "_scp",
+                                   side_effect=AssertionError("¡no debe copiar nada!")):
+                r = sync_s5.adoptar_lo_mas_reciente(db)
+            self.assertEqual(r["motivo"], "mac_al_dia")
+
+    def test_s5_con_trabajo_real_si_dispara_adopcion(self):
+        """El otro lado: si el S5 de verdad avanzó (viaje, Mac apagada), hay que traerlo."""
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Path(tmp) / "el_socio.db"
+            with mock.patch.object(database, "DB_PATH", db):
+                database.init_db()
+            with database.conectar(db) as c:
+                c.execute("INSERT INTO leads (email, updated_at) VALUES (?, ?)",
+                          ("viejo@x.com", "2026-12-01 08:00:00"))
+                c.commit()
+            llamadas = []
+            with mock.patch.object(sync_s5, "_listo", return_value=True), \
+                 mock.patch.object(sync_s5, "_max_fecha_remota",
+                                   return_value="2026-12-04 20:00:00"), \
+                 mock.patch.object(sync_s5.subprocess, "run",
+                                   return_value=mock.Mock(returncode=0, stdout="", stderr="")), \
+                 mock.patch.object(sync_s5, "_scp",
+                                   side_effect=lambda *a, **k: llamadas.append(a) or False):
+                r = sync_s5.adoptar_lo_mas_reciente(db)
+            self.assertTrue(llamadas, "debería haber intentado traer la base del S5")
+            self.assertFalse(r["ok"])  # el scp falso falla a propósito
+
+    def test_traer_salud_s5_guarda_solo_una_clave(self):
+        salud = {"bateria_pct": 39, "mb_libres": 10400,
+                 "actualizado": "2026-12-05 10:57:21"}
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Path(tmp) / "el_socio.db"
+            with mock.patch.object(database, "DB_PATH", db):
+                database.init_db()
+                with mock.patch.object(sync_s5, "_listo", return_value=True), \
+                     mock.patch.object(sync_s5.subprocess, "run",
+                                       return_value=mock.Mock(
+                                           returncode=0,
+                                           stdout=json.dumps(salud), stderr="")), \
+                     mock.patch.object(sync_s5, "_scp",
+                                       side_effect=AssertionError("no copia bases")):
+                    r = sync_s5.traer_salud_s5(db)
+                self.assertTrue(r["ok"], r)
+                self.assertEqual(r["bateria_pct"], 39)
+                self.assertEqual(
+                    json.loads(database.get_settings()["salud_s5_json"])["mb_libres"],
+                    10400)
+
+    def test_salud_ilegible_no_rompe_el_latido(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Path(tmp) / "el_socio.db"
+            with mock.patch.object(database, "DB_PATH", db):
+                database.init_db()
+            with mock.patch.object(sync_s5, "_listo", return_value=True), \
+                 mock.patch.object(sync_s5.subprocess, "run",
+                                   return_value=mock.Mock(returncode=0,
+                                                          stdout="no soy json", stderr="")):
+                r = sync_s5.traer_salud_s5(db)
+            self.assertFalse(r["ok"])
+            self.assertEqual(r["motivo"], "s5_sin_salud")
 
 
 class PresenciaConReintentos(unittest.TestCase):

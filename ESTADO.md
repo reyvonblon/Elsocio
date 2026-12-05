@@ -20,6 +20,10 @@
 - **Observabilidad.** `log_socio.py`: JSONL con rotación (2 MB x 3) en
   `data/el_socio_eventos.log`. `doctor.py` revisa la máquina en un comando.
 
+- **La adopción de base ya no borra el trabajo de la Mac** (2026-12-05). La
+  telemetría del S5 (`salud_s5_json`) salió de la comparación de "quién es más
+  reciente" y se trae aparte con `sync_s5.traer_salud_s5()`.
+
 ## En prueba
 - **Cupo de Antigravity al 3,2% semanal** (reinicia 2026-12-08). Los modelos Claude
   dentro de Antigravity están en 0%. Delegar esta semana es casi imposible: el router
@@ -33,6 +37,10 @@
 - Creerle a `CF-Connecting-IP`/`X-Forwarded-For` siempre — se falsean y anulan el
   bloqueo por intentos. Solo se les cree si la conexión entra por loopback.
 - `except Exception: pass` en el cerebro y en salud — borraba la causa de los fallos.
+- Meter `salud_s5_json` en la comparación de frescura del sync — el S5 la escribe cada
+  15 min para siempre, así que siempre se veía "más nuevo" y la Mac adoptaba su base
+  entera encima de su propio trabajo. Medido: una fila de `agente_uso` escrita a las
+  10:39 desapareció a las 11:00.
 
 ## Pendiente antes del viaje
 1. Llevar estos cambios al S5 (`git pull` allá, ver `docs/pre_viaje_s5.md`).
