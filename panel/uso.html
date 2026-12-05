@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>El Socio · Uso de agentes</title>
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0a0a0a">
+<link rel="apple-touch-icon" href="assets/icono-180.png">
+<link rel="icon" href="assets/icono-180.png">
+<style>
+  :root{
+    --bg:#0a0a0a; --card:#1c1c1e; --border:#2a2a2d;
+    --text:#f8fafc; --muted:#94a3b8; --faint:#6b6b70;
+    --wine:#9c1c2e; --ok:#3fae6a; --warn:#d4a62a; --err:#c0392b;
+    --lui:#9c1c2e; --agy:#3b82f6; --api:#d4a62a;
+  }
+  *{ box-sizing:border-box; -webkit-tap-highlight-color:transparent; overflow-wrap:anywhere; }
+  html,body{ margin:0; background:var(--bg); color:var(--text);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
+    -webkit-font-smoothing:antialiased; }
+  body{ padding:env(safe-area-inset-top) 14px calc(28px + env(safe-area-inset-bottom)); max-width:720px; margin:0 auto; }
+  ::-webkit-scrollbar{ display:none; }
+  .mono{ font-family:ui-monospace,"SF Mono",Menlo,monospace; font-variant-numeric:tabular-nums; }
+  h1{ font-size:19px; margin:18px 0 2px; letter-spacing:-.02em; }
+  .sub{ color:var(--faint); font-size:12px; margin-bottom:16px; }
+  .card{ background:var(--card); border:1px solid var(--border); border-radius:16px; padding:14px; margin-bottom:12px; }
+  .fila{ display:flex; justify-content:space-between; align-items:baseline; gap:10px; }
+  .etq{ font-size:14px; font-weight:600; }
+  .nota{ color:var(--faint); font-size:11.5px; line-height:1.45; margin-top:6px; }
+  .cifra{ font-size:17px; font-weight:700; white-space:nowrap; overflow-wrap:normal; }
+  .mini{ color:var(--muted); font-size:11.5px; }
+  .mini.mono{ white-space:nowrap; overflow-wrap:normal; }
+  .barra{ height:8px; border-radius:999px; background:rgba(255,255,255,.07); overflow:hidden; display:flex; margin:14px 0 6px; }
+  .barra > span{ height:100%; }
+  .leyenda{ display:flex; gap:14px; flex-wrap:wrap; font-size:11.5px; color:var(--muted); }
+  .punto{ width:9px; height:9px; border-radius:50%; display:inline-block; margin-right:5px; vertical-align:-1px; }
+  table{ width:100%; border-collapse:collapse; margin-top:10px; }
+  td{ padding:5px 0; font-size:12px; border-top:1px solid var(--border); vertical-align:top; }
+  td.num{ text-align:right; color:var(--muted); white-space:nowrap; }
+  .tag{ display:inline-block; border:1px solid var(--border); border-radius:999px; padding:1px 8px; font-size:10.5px; color:var(--muted); }
+  .real{ border-color:rgba(212,166,42,.5); color:var(--api); }
+  .cero{ color:var(--faint); font-size:12px; font-style:italic; }
+  .aviso{ border:1px solid rgba(212,166,42,.35); background:rgba(212,166,42,.07); color:#e8d9a8;
+          border-radius:12px; padding:10px 12px; font-size:11.5px; line-height:1.5; margin-bottom:14px; }
+  .err{ color:var(--err); }
+  a{ color:var(--muted); font-size:12px; }
+</style>
+</head>
+<body>
+  <h1>Uso de agentes</h1>
+  <div class="sub" id="pie">cargando…</div>
+  <div id="cuerpo"></div>
+  <div style="margin-top:18px"><a href="/monitor.html">← Monitor</a></div>
+
+<script>
+const fmt = n => (n||0).toLocaleString('es-CO');
+const usd = n => '$' + (n||0).toFixed(n < 1 ? 4 : 2);
+const COLOR = { claude_code:'var(--lui)', antigravity:'var(--agy)', api_propia:'var(--api)' };
+
+function pintar(d){
+  const c = document.getElementById('cuerpo');
+  const b = d.bolsillos;
+  let h = '';
+
+  h += `<div class="aviso"><b>Lo único que te cuesta plata de verdad</b> es la API propia:
+        <b>${usd(d.gasto_real_usd)}</b> en ${d.dias} días. Lo demás va por suscripción o por el plan de
+        Antigravity — se mide para no desperdiciarlo, no porque se cobre.</div>`;
+
+  h += '<div class="card"><div class="etq">Reparto de tokens</div><div class="barra">';
+  b.forEach(x => { if (x.porcentaje > 0)
+    h += `<span style="width:${x.porcentaje}%;background:${COLOR[x.bolsillo]}"></span>`; });
+  h += '</div><div class="leyenda">';
+  b.forEach(x => h += `<span><i class="punto" style="background:${COLOR[x.bolsillo]}"></i>
+    ${x.etiqueta} ${x.porcentaje}%</span>`);
+  h += '</div></div>';
+
+  b.forEach(x => {
+    h += `<div class="card"><div class="fila">
+            <div><span class="etq">${x.etiqueta}</span>
+              ${x.cobra ? '<span class="tag real">saldo real</span>' : '<span class="tag">sin cobro</span>'}</div>
+            <div style="text-align:right">
+              <div class="cifra mono">${fmt(x.total_tokens)}</div>
+              <div class="mini mono">${usd(x.costo_equiv_usd)}${x.cobra ? '' : ' equiv.'}</div>
+            </div></div>
+          <div class="mini mono">hoy: ${fmt(x.total_hoy)} tok</div>`;
+    if (x.vacio) h += '<div class="cero">Sin registros todavía.</div>';
+    else {
+      h += '<table>';
+      x.modelos.forEach(m => h += `<tr><td>${m.modelo||'-'}</td>
+        <td class="num mono">${fmt(m.llamadas)} ll.</td>
+        <td class="num mono">${fmt(m.total)} tok</td></tr>`);
+      h += '</table>';
+    }
+    if (x.fallos) h += `<div class="nota err">${x.fallos} llamada(s) fallida(s).</div>`;
+    h += `<div class="nota">${x.nota}</div></div>`;
+  });
+
+  const ses = b.find(x => x.bolsillo === 'claude_code').conversacion_actual || {};
+  if (ses.total) h += `<div class="card"><div class="etq">Esta conversación</div>
+      <div class="fila" style="margin-top:8px">
+        <span class="mini">${fmt(ses.llamadas)} respuestas · ${fmt(ses.salida)} tok escritos</span>
+        <span class="cifra mono">${fmt(ses.total)}</span></div>
+      <div class="nota">Equivale a ${usd(ses.costo_equiv_usd)} si se pagara por API.</div></div>`;
+
+  if (d.ultimas_delegaciones.length){
+    h += '<div class="card"><div class="etq">Últimas delegaciones a Antigravity</div><table>';
+    d.ultimas_delegaciones.forEach(r => h += `<tr>
+      <td>${r.tarea||''}<div class="mini">${r.fecha} · ${r.categoria||''} ·
+        ${r.estado !== 'SUCCESS' ? '<span class="err">'+r.estado+'</span>' : (r.modelo||'')}</div></td>
+      <td class="num mono">${fmt(r.tokens_total)}<div class="mini mono">${r.segundos||0}s</div></td>
+    </tr>`);
+    h += '</table></div>';
+  }
+
+  c.innerHTML = h;
+  document.getElementById('pie').textContent =
+    `Últimos ${d.dias} días · ${d.generado} · precios estimados (data/precios_modelos.json)`;
+}
+
+async function cargar(){
+  try{
+    const r = await fetch('/api/uso', {headers:{'Accept':'application/json'}});
+    if(!r.ok) throw new Error('HTTP ' + r.status);
+    pintar(await r.json());
+  }catch(e){
+    document.getElementById('pie').innerHTML =
+      '<span class="err">No se pudo leer /api/uso: ' + e.message + '</span>';
+  }
+}
+cargar();
+setInterval(cargar, 60000);
+</script>
+</body>
+</html>

@@ -52,6 +52,7 @@ import ig_publisher  # noqa: E402
 import panel_api  # noqa: E402
 import panel_mensajes  # noqa: E402
 import socio_chat  # noqa: E402
+import uso_agentes  # noqa: E402
 
 
 def leer_panel_pin() -> str:
@@ -616,7 +617,7 @@ class ManejadorPanel(BaseHTTPRequestHandler):
             return
 
         if not self._esta_autenticado():
-            es_pagina = ruta in ("/", "/mensajes.html", "/monitor.html")
+            es_pagina = ruta in ("/", "/mensajes.html", "/monitor.html", "/uso.html")
             self._rechazar_sin_auth(ruta, es_pagina=es_pagina)
             return
 
@@ -664,13 +665,22 @@ class ManejadorPanel(BaseHTTPRequestHandler):
             self._responder_json(datos, etag=etag)
             return
 
+        if ruta == "/api/uso":
+            qs = urllib.parse.parse_qs(parsed.query)
+            try:
+                dias = max(1, min(60, int((qs.get("dias") or ["7"])[0])))
+            except ValueError:
+                dias = 7
+            self._responder_json(uso_agentes.resumen(dias))
+            return
+
         if ruta == "/api/conversion":
             qs = urllib.parse.parse_qs(parsed.query)
             dia = (qs.get("dia") or ["hoy"])[0]
             self._responder_json(panel_api.construir_conversion_dia(dia))
             return
 
-        if ruta == "/monitor.html":
+        if ruta in ("/monitor.html", "/uso.html"):
             archivo = _archivo_estatico_de_panel(ruta)
             if not archivo:
                 self.send_error(404)

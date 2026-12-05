@@ -1,5 +1,16 @@
 # ESTADO
 ## Base aprobada
+- **Antigravity enchufado como segundo agente (2026-12-05, probado de punta a punta).** CLI `agy`
+  1.5.24 en `~/.local/bin` (macOS 12 Intel, usa la sesión de Antigravity ya logueada, sin API key).
+  `scripts/socio_router.py` decide por reglas —cero tokens— a quién va cada tarea: shell (buscar,
+  contar), Hydrogen (leer/resumir), Carbon (código simple), Neon en modo plan (código avanzado:
+  propone, Lui aplica) y **Lui obligatorio para venta, precios, nichos y reels** (dependen de
+  humanizer + psicología + editor). Ningún agente externo escribe el repo solo. Cada llamada queda
+  en la tabla `agente_uso`. Panel nuevo en `/uso.html` + `/api/uso` (`scripts/uso_agentes.py`):
+  separa los tres bolsillos y marca cuál cuesta plata de verdad. Medido hoy, 7 días: Claude Code
+  19,9M tok (suscripción, equiv. USD 766), API propia 1,37M tok = **USD 5,27 reales**, Antigravity
+  26,9k. Prueba real: Hydrogen resumió `reel_plan.py` en 9,5 s y encontró un riesgo de verdad
+  (las restricciones del plan pueden sobre-restringirse y quedarse sin combinación válida).
 - **España y EE. UU. ya se buscan de verdad (2026-12-05, probado contra la web real).** El cambio
   de mercados (`mercados_activos() = ES, USA`, Colombia pausada) estaba hecho en la selección, los
   nichos y las 112 consultas, pero **la capa de búsqueda seguía siendo BINARIA: USA o Colombia.**

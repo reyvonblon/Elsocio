@@ -116,6 +116,25 @@ CREATE TABLE IF NOT EXISTS ventas (
     created_at TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_ventas_fecha ON ventas(fecha);
+
+CREATE TABLE IF NOT EXISTS agente_uso (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    fecha TEXT NOT NULL,
+    agente TEXT NOT NULL,
+    modelo TEXT DEFAULT '',
+    tarea TEXT DEFAULT '',
+    categoria TEXT DEFAULT '',
+    tokens_entrada INTEGER DEFAULT 0,
+    tokens_salida INTEGER DEFAULT 0,
+    tokens_cache INTEGER DEFAULT 0,
+    tokens_total INTEGER DEFAULT 0,
+    segundos REAL DEFAULT 0.0,
+    costo_usd REAL DEFAULT 0.0,
+    cuota TEXT DEFAULT '',
+    estado TEXT DEFAULT 'exito',
+    conversacion TEXT DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_agente_uso_fecha ON agente_uso(fecha);
 """
 
 
@@ -247,6 +266,22 @@ def _sql_filtro_nichos(activos: tuple[str, ...], *, columna: str = "nicho") -> t
     return f" AND COALESCE({columna}, '') IN ({marcas}) ", list(activos)
 
 
+MERCADOS_EXTERIOR = ("ES", "USA")
+
+
+def mercados_activos() -> tuple[str, ...]:
+    """Mercados habilitados para prospección y outreach en frío.
+
+    Por defecto apunta al exterior (España y Estados Unidos) para facturar en EUR/USD.
+    Se puede sobrescribir desde `settings.mercados_activos` (p. ej. "ES,USA,CO").
+    """
+    crudo = (get_settings().get("mercados_activos") or "").strip()
+    if not crudo:
+        return MERCADOS_EXTERIOR
+    elegidos = tuple(dict.fromkeys(_normalizar_mercado(m) for m in crudo.split(",") if m.strip()))
+    return elegidos or MERCADOS_EXTERIOR
+
+
 def list_all_known_emails() -> set[str]:
     with _conn() as conn:
         rows = conn.execute("SELECT email FROM leads").fetchall()
@@ -330,7 +365,7 @@ def upsert_lead(
     with _conn() as conn:
         existing = conn.execute("SELECT id, mercado FROM leads WHERE email=?", (email,)).fetchone()
         if existing:
-            if mercado and (not existing["mercado"] or existing["mercado"] == "CO") and mercado_ok == "USA":
+            if mercado and (not existing["mercado"] or existing["mercado"] == "CO") and mercado_ok in ("USA", "ES"):
                 conn.execute("UPDATE leads SET mercado=?, updated_at=? WHERE id=?", (mercado_ok, now, existing["id"]))
             return int(existing["id"])
         cur = conn.execute(
@@ -424,12 +459,14 @@ def list_cold_leads_for_agent(limit: int = 5) -> list[dict]:
     """Leads que el agente puede contactar en frío: nuevos, sin rebote y a los que NUNCA
     se les ha escrito.
 
-    Equilibra 50/50 entre mercados activos (CO y USA) empezando por el mercado con menos
-    envíos hoy, y dentro de cada mercado rota en round-robin por nicho priorizando los nichos
-    con menos envíos históricos. Si un mercado tiene menos leads disponibles, rellena con el otro.
+    Equilibra entre los mercados activos (`mercados_activos()`, por defecto ES y USA) empezando
+    por el mercado con menos envíos hoy, y dentro de cada mercado rota en round-robin por nicho
+    priorizando los nichos con menos envíos históricos. Si un mercado tiene menos leads
+    disponibles, rellena con el otro.
     """
     limite = max(1, int(limit))
     hoy = datetime.now().strftime("%Y-%m-%d")
+    activos_mk = set(mercados_activos())
     with _conn() as conn:
         filtro, params = _sql_filtro_nichos(nichos_activos())
         rows = conn.execute(
@@ -461,10 +498,12 @@ def list_cold_leads_for_agent(limit: int = 5) -> list[dict]:
             mk = _normalizar_mercado(r["mercado"])
             enviados_hoy_mercado[mk] = enviados_hoy_mercado.get(mk, 0) + int(r["n"])
 
-    por_mercado: dict[str, list[dict]] = {m: [] for m in MERCADOS_VALIDOS}
+    por_mercado: dict[str, list[dict]] = {m: [] for m in MERCADOS_VALIDOS if m in activos_mk}
     for r in rows:
         item = dict(r)
         mk = _normalizar_mercado(item.get("mercado"))
+        if mk not in activos_mk:
+            continue
         por_mercado.setdefault(mk, []).append(item)
 
     colas = {mk: _ordenar_por_nicho(lista, enviados_por_nicho) for mk, lista in por_mercado.items() if lista}
@@ -868,7 +907,7 @@ def log_agent_action(
              float(costo_usd), bloqueado_por_guarda),
         )
         fila_id = int(cur.lastrowid)
-    if bloqueado_por_guarda or herramienta in HERRAMIENTAS_FALLO:
+    if (bloqueado_por_guarda or herramienta in HERRAMIENTAS_FALLO) and DB_PATH == PROJECT_ROOT / "data" / "el_socio.db":
         try:
             import notificar  # import perezoso: notificar.py hace red, database.py no debe depender de eso siempre
 
@@ -1606,3 +1645,68 @@ def historial_ventas_mensual(limit: int = 24) -> list[dict]:
 
 
 
+
+
+# ---------------------------------------------------------------------------
+# Uso de agentes (router Lui ↔ Antigravity). Cada fila es una llamada REAL que
+# ya terminó: nada estimado, nada proyectado. `cuota` dice de qué bolsillo salió
+# ('api_propia' = saldo de Raymond, 'antigravity' = plan de Antigravity,
+# 'suscripcion_claude_code' = la sesión de Lui, que no cobra por token).
+# ---------------------------------------------------------------------------
+
+def registrar_uso_agente(
+    *,
+    agente: str,
+    modelo: str = "",
+    tarea: str = "",
+    categoria: str = "",
+    tokens_entrada: int = 0,
+    tokens_salida: int = 0,
+    tokens_cache: int = 0,
+    segundos: float = 0.0,
+    costo_usd: float = 0.0,
+    cuota: str = "",
+    estado: str = "exito",
+    conversacion: str = "",
+) -> int:
+    total = int(tokens_entrada) + int(tokens_salida)
+    with _conn() as conn:
+        cur = conn.execute(
+            """INSERT INTO agente_uso
+               (fecha, agente, modelo, tarea, categoria, tokens_entrada, tokens_salida,
+                tokens_cache, tokens_total, segundos, costo_usd, cuota, estado, conversacion)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (_now(), agente, modelo, tarea[:400], categoria, int(tokens_entrada),
+             int(tokens_salida), int(tokens_cache), total, float(segundos),
+             float(costo_usd), cuota, estado, conversacion),
+        )
+        return int(cur.lastrowid or 0)
+
+
+def uso_agentes(limit: int = 60) -> list[dict]:
+    with _conn() as conn:
+        rows = conn.execute(
+            "SELECT * FROM agente_uso ORDER BY id DESC LIMIT ?", (limit,)
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def resumen_uso_agentes(dias: int = 7) -> list[dict]:
+    """Agrupa por agente+modelo las llamadas de los últimos `dias` días."""
+    desde = (datetime.now() - timedelta(days=dias)).strftime("%Y-%m-%d 00:00:00")
+    with _conn() as conn:
+        rows = conn.execute(
+            """SELECT agente, modelo, cuota,
+                      COUNT(*) AS llamadas,
+                      SUM(tokens_entrada) AS entrada,
+                      SUM(tokens_salida) AS salida,
+                      SUM(tokens_cache) AS cache,
+                      SUM(tokens_total) AS total,
+                      SUM(costo_usd) AS costo,
+                      SUM(segundos) AS segundos
+               FROM agente_uso WHERE fecha >= ?
+               GROUP BY agente, modelo, cuota
+               ORDER BY total DESC""",
+            (desde,),
+        ).fetchall()
+    return [dict(r) for r in rows]
