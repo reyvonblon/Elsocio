@@ -107,8 +107,13 @@ def snapshot(fecha: str | None = None) -> dict[str, object]:
             return int(_uno(conn, "SELECT COUNT(*) FROM leads WHERE mercado=? AND date(created_at)=?",
                             (mercado, dia)))
 
-        enviados = _uno(conn, "SELECT COUNT(*) FROM outbox "
-                              "WHERE status='sent' AND date(scheduled_for)=?", (dia,))
+        # Igual que `database.count_sent_emails_today`: la hora REAL de salida, con respaldo a
+        # la de encolado para las filas viejas y para una copia de la base sin migrar (`sync_s5`).
+        cols_outbox = {r[1] for r in conn.execute("PRAGMA table_info(outbox)").fetchall()}
+        salida = ("COALESCE(NULLIF(sent_at,''), scheduled_for)"
+                  if "sent_at" in cols_outbox else "scheduled_for")
+        enviados = _uno(conn, f"SELECT COUNT(*) FROM outbox "
+                              f"WHERE status='sent' AND date({salida})=?", (dia,))
         # Destinatarios DISTINTOS, no filas. La diferencia es el número que hay que vigilar:
         # el 3-dic salieron 25 correos a 16 personas y el 4-dic 14 a 10 — mismo destinatario dos
         # veces el mismo día, horas después y en el mismo orden (09:24:18-30 y luego
@@ -116,8 +121,8 @@ def snapshot(fecha: str | None = None) -> dict[str, object]:
         # paralelo, ver `ESTADO.md`), y quema la reputación de Gmail, que es el único activo que
         # tiene el correo frío. Reconciliar los datos a mano no apaga la causa: aquí queda
         # contado todos los días, solo.
-        destinatarios = _uno(conn, "SELECT COUNT(DISTINCT recipient) FROM outbox "
-                                   "WHERE status='sent' AND date(scheduled_for)=?", (dia,))
+        destinatarios = _uno(conn, f"SELECT COUNT(DISTINCT recipient) FROM outbox "
+                                   f"WHERE status='sent' AND date({salida})=?", (dia,))
         # Un rebote no es una respuesta: es el servidor del otro lado. Solo cuenta lo que
         # escribió una persona.
         respuestas = _uno(conn, "SELECT COUNT(*) FROM processed_replies "

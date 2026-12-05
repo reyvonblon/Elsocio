@@ -2052,6 +2052,69 @@ class TestSegmentacionYRotacionNichos(BaseConBDTemporal):
         self.assertEqual(mercados.count("USA"), 3)
         self.assertEqual(mercados.count("CO"), 0)
 
+    def test_el_tope_diario_cuenta_la_hora_REAL_de_salida_no_la_de_encolado(self) -> None:
+        """Medido en `outbox`: 14-25 correos por día con el tope en 10. `count_sent_emails_today`
+        contaba por `scheduled_for` —cuándo se ENCOLÓ— y `update_outbox_job` no guardaba en
+        ninguna parte cuándo salió. El tope se rompía por los dos lados: un correo encolado ayer
+        y enviado hoy no gastaba cupo de hoy (así se acumula atraso y sale de golpe, que es como
+        se multa una cuenta de Gmail)."""
+        import autopilot_dispatcher, database
+        with database._conn() as conn:
+            # Encolado AYER, todavía pendiente.
+            conn.execute(
+                "INSERT INTO outbox (recipient, subject, body, channel, nicho, scheduled_for, "
+                "status, created_at) VALUES (?,?,?,?,?,?,?,?)",
+                ("viejo@ejemplo.com", "s", "b", "email", "general",
+                 "2026-11-20 09:00:00", "pending", "2026-11-20 09:00:00"))
+            job_id = int(conn.execute(
+                "SELECT id FROM outbox WHERE recipient='viejo@ejemplo.com'").fetchone()["id"])
+
+        self.assertEqual(database.count_sent_emails_today(), 0)
+        database.update_outbox_job(job_id, "sent")
+        # Se envió HOY, aunque se encolara hace dos semanas: tiene que gastar cupo de HOY.
+        self.assertEqual(database.count_sent_emails_today(), 1,
+                         "un correo encolado ayer y enviado hoy ocupa el tope de hoy")
+        with database._conn() as conn:
+            sellada = conn.execute("SELECT sent_at, scheduled_for FROM outbox WHERE id=?",
+                                   (job_id,)).fetchone()
+        self.assertTrue(sellada["sent_at"], "la hora de salida tiene que quedar sellada")
+        self.assertTrue(sellada["scheduled_for"].startswith("2026-11-20"),
+                        "y la de encolado no se toca: son dos cosas distintas")
+
+        # Un fallo no sella hora de salida: no salió nada.
+        with database._conn() as conn:
+            conn.execute(
+                "INSERT INTO outbox (recipient, subject, body, channel, nicho, scheduled_for, "
+                "status, created_at) VALUES (?,?,?,?,?,?,?,?)",
+                ("falla@ejemplo.com", "s", "b", "email", "general",
+                 "2026-11-20 09:00:00", "pending", "2026-11-20 09:00:00"))
+            otro = int(conn.execute(
+                "SELECT id FROM outbox WHERE recipient='falla@ejemplo.com'").fetchone()["id"])
+        database.update_outbox_job(otro, "failed", "550 rechazado")
+        self.assertEqual(database.count_sent_emails_today(), 1)
+
+    def test_el_respaldo_no_envia_si_la_mac_esta_viva(self) -> None:
+        """El tope diario no sirve de nada con dos remitentes: desde el 1-2 dic el S5 corría el
+        pipeline en paralelo con el MISMO SMTP, cada uno respetaba su propio tope de 10, y el 3 y
+        4-dic salieron 13 correos REPETIDOS al mismo destinatario. `_DISPATCH_LOCK` es un candado
+        en memoria y no sabe nada de la otra máquina."""
+        import autopilot_dispatcher, presencia_mac
+        with mock.patch.object(presencia_mac, "corriendo_en_s5", return_value=True), \
+             mock.patch.object(presencia_mac, "mac_esta_activa", return_value=True):
+            self.assertFalse(autopilot_dispatcher.soy_el_que_envia(), "manda la Mac")
+        # El S5 solo (Mac apagada) SÍ envía: para eso existe el respaldo.
+        with mock.patch.object(presencia_mac, "corriendo_en_s5", return_value=True), \
+             mock.patch.object(presencia_mac, "mac_esta_activa", return_value=False):
+            self.assertTrue(autopilot_dispatcher.soy_el_que_envia())
+        # Y en la Mac siempre envía.
+        with mock.patch.object(presencia_mac, "corriendo_en_s5", return_value=False):
+            self.assertTrue(autopilot_dispatcher.soy_el_que_envia())
+
+        # Y el guard tiene que estar DENTRO del bucle de envío, no solo existir.
+        import inspect
+        self.assertIn("soy_el_que_envia()",
+                      inspect.getsource(autopilot_dispatcher.dispatch_due_jobs))
+
     def test_una_consulta_de_espana_no_se_busca_en_colombia(self) -> None:
         """2026-12-04: se activaron los mercados ES y USA y se pausó CO, pero la capa de
         búsqueda seguía siendo BINARIA (USA o Colombia): las 53 consultas de España salían con

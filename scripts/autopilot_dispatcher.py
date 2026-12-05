@@ -224,6 +224,30 @@ def registrar_silencios_vencidos(
     return {"registradas": registradas, "dry_run": dry_run, "filas": filas}
 
 
+def soy_el_que_envia() -> bool:
+    """¿Le toca a ESTA máquina enviar? El tope diario no sirve de nada si hay dos remitentes.
+
+    `_DISPATCH_LOCK` es un candado en memoria: protege de dos hilos del mismo proceso y no
+    sabe nada de otra máquina. Desde el 1-2 dic el S5 corría el pipeline completo en paralelo
+    con el MISMO SMTP, así que cada uno respetaba su propio tope de 10 y entre los dos salían
+    hasta el doble — más 13 correos repetidos al mismo destinatario el 3 y 4-dic.
+
+    El criterio es el de `presencia_mac`, el mismo que ya usan `socio_cerebro` y `tunel_panel`
+    a propósito: si cada módulo lo decidiera por su cuenta volvería el split-brain. Si estamos
+    en el S5 y la Mac está viva y visible, manda la Mac y aquí no sale nada.
+    """
+    try:
+        import presencia_mac  # noqa: E402
+
+        if presencia_mac.corriendo_en_s5() and presencia_mac.mac_esta_activa():
+            return False
+    except Exception:
+        # Sin poder decidir, se envía: el riesgo de callar al único remitente vivo es peor que
+        # el de un duplicado, y el duplicado ahora se cuenta solo todos los días (`medicion`).
+        return True
+    return True
+
+
 def get_daily_limit(cfg: dict[str, str]) -> int:
     raw = cfg.get("MAX_DAILY_EMAILS")
     if not raw:
@@ -623,6 +647,13 @@ def dispatch_due_jobs(*, respect_pacing: bool = False, respect_window: bool = Fa
 
         sent_count = 0
         skipped_no_creds = skipped_daily_cap = skipped_pacing = skipped_window = failed_count = 0
+        if not soy_el_que_envia():
+            # La Mac está viva y nosotros somos el respaldo: no se manda nada. Dos remitentes
+            # con el mismo buzón es exactamente cómo se duplicaron 13 correos el 3 y 4-dic.
+            status["sent_today"] = sent_today
+            return {"config_status": status, "sent": 0, "skipped_no_soy_remitente": len(pending),
+                    "skipped_missing_credentials": 0, "skipped_daily_cap": 0,
+                    "skipped_pacing": 0, "skipped_window": 0, "failed": 0, "bounced": 0}
         cancelled_closed_lead = 0
         cancelled_duplicado = 0
         bounced_count = 0

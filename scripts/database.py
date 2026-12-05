@@ -28,7 +28,7 @@ CREATE TABLE IF NOT EXISTS outbox (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     recipient TEXT, subject TEXT, body TEXT, channel TEXT DEFAULT 'email',
     nicho TEXT, estilo TEXT DEFAULT '', scheduled_for TEXT, status TEXT DEFAULT 'pending',
-    error TEXT, created_at TEXT
+    error TEXT, created_at TEXT, sent_at TEXT DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY, value TEXT
@@ -179,6 +179,10 @@ _MIGRACIONES = {
     ],
     "outbox": [
         ("estilo", "TEXT DEFAULT ''"),
+        # La hora REAL de salida. No existía: `update_outbox_job` solo cambiaba `status`, así que
+        # el único momento guardado era `scheduled_for`, que es cuándo se ENCOLÓ. Ver
+        # `count_sent_emails_today`.
+        ("sent_at", "TEXT DEFAULT ''"),
     ],
     "agent_log": [
         ("tokens_cache_creacion", "INTEGER DEFAULT 0"),
@@ -734,8 +738,18 @@ def list_outbox_jobs(*, status: str = "pending", limit: int = 200) -> list[dict]
 
 
 def update_outbox_job(job_id: int, status: str, error: str = "") -> None:
+    """Marca el trabajo y, si de verdad salió, SELLA LA HORA en que salió.
+
+    Antes solo escribía `status` y `error`: no quedaba en ninguna parte cuándo se envió el
+    correo. Por eso el tope diario contaba por `scheduled_for` —la hora de encolado— y se
+    rompía en los dos sentidos (ver `count_sent_emails_today`).
+    """
     with _conn() as conn:
-        conn.execute("UPDATE outbox SET status=?, error=? WHERE id=?", (status, error, job_id))
+        if status == "sent":
+            conn.execute("UPDATE outbox SET status=?, error=?, sent_at=? WHERE id=?",
+                         (status, error, _now(), job_id))
+        else:
+            conn.execute("UPDATE outbox SET status=?, error=? WHERE id=?", (status, error, job_id))
 
 
 def list_correos_enviados_dia(fecha: str, limit: int = 50) -> list[dict]:
@@ -751,10 +765,28 @@ def list_correos_enviados_dia(fecha: str, limit: int = 50) -> list[dict]:
 
 
 def count_sent_emails_today() -> int:
+    """Correos que SALIERON hoy. Es el número contra el que se compara el tope diario.
+
+    Contaba por `scheduled_for`, que es cuándo se ENCOLÓ el correo, no cuándo salió — y
+    `update_outbox_job` no guardaba la hora de salida en ninguna parte. El tope se rompía por
+    los dos lados: un correo encolado ayer y enviado hoy no gastaba cupo de hoy (así se acumula
+    un atraso y sale de golpe), y uno encolado hoy pero enviado mañana ya ocupaba cupo de hoy.
+    Medido en `outbox`: 14-25 correos por día con el tope en 10.
+
+    Ahora cuenta por `sent_at`. Las filas anteriores a esa columna no la tienen, así que para
+    ellas se sigue usando `scheduled_for`: sin ese respaldo el conteo de hoy caería a cero y el
+    tope se relajaría justo el día del arreglo.
+    """
     today = datetime.now().strftime("%Y-%m-%d")
     with _conn() as conn:
+        # `sync_s5` copia esta base entre la Mac y el S5, así que una copia con el esquema
+        # viejo SÍ puede aparecer. Un tope que revienta por una columna que falta deja el
+        # ciclo entero tirado, que es peor que contar por la hora de encolado un rato.
+        columnas = {r[1] for r in conn.execute("PRAGMA table_info(outbox)").fetchall()}
+        cuando = ("COALESCE(NULLIF(sent_at,''), scheduled_for)"
+                  if "sent_at" in columnas else "scheduled_for")
         row = conn.execute(
-            "SELECT COUNT(*) AS n FROM outbox WHERE status='sent' AND scheduled_for LIKE ?",
+            f"SELECT COUNT(*) AS n FROM outbox WHERE status='sent' AND {cuando} LIKE ?",
             (f"{today}%",),
         ).fetchone()
         return int(row["n"])
