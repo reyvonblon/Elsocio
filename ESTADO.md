@@ -75,6 +75,23 @@
 - **El motor ya sabe dibujar una habitación (2026-11-30, §20).** `socio/habitacion.tsx`: el mismo cuarto vacío y amoblado, perspectiva de un punto con los muebles puestos en coordenadas de PLANTA. Sustituye a `AntesDespues`, que eran cuatro rectángulos de colores — el mismo fallo de §18 bis en la pieza de al lado. Tres lecciones: un volumen translúcido es una caja de cristal (tapa 0,88 · frente ×0,72 · costado ×0,46, que TAPEN), el cuarto se apaga para que los muebles resalten, y menos cosas que se lean. Y con ello **tres fallos de maquetación** que solo se disparan con `visual: objeto` sobre piel sin soporte propio (5 de 8 formatos): la etiqueta se iba del cuadro con el objeto, el objeto pisaba el subtítulo (que no se puede bajar: a 400 px está la botonera de IG) y una palabra gigante se salía por la izquierda. `PIEZA` recibe ahora el ancho que le queda, como el resto de vistas.
 
 ## En prueba / Pendiente
+- **El alcance de la CUENTA se cayó el 2-dic y sigue en el suelo (medido, causa sin confirmar).**
+  `account_metrics`: 131 (29-nov) · **167 (1-dic)** · 37 (2-dic) · 5 (3-dic) · 4 (4-dic) · 4 (5-dic),
+  con seguidores congelados en 7 desde el 29-nov y visitas de perfil en 0-1 desde el 2-dic. Con 7
+  seguidores, alcance 4 = **solo llega a los propios seguidores: la distribución a quien no te sigue
+  se apagó.** Lo que queda DESCARTADO con datos: (1) no es el contenido — los dos reels más nuevos
+  tienen la mejor retención jamás medida (#34 56 %, #41 62 %) justo mientras el alcance moría, y la
+  duración confirma §19 (16-23 s → 53-62 % · 30-39 s → 17-18 %); (2) no es fallo de publicación —
+  `ig_publish` registra las 12 piezas del 1 al 4-dic con `ig_media_id` real y cero errores; (3) **no
+  fue el S5 publicando en paralelo** — no hay `ig_media_id` duplicados ni un solo error de IG, así
+  que el pipeline doble del 1-2 dic duplicó CORREOS, no publicaciones; (4) no es la métrica rota —
+  `account_metrics` escribe fila todos los días y devuelve números válidos, no nulos. Lo que sí
+  coincide en fecha: **12 piezas publicadas en 3 días (3 · 4 · 5) sobre una cuenta de 7 seguidores**
+  hasta el 1-dic, y el 1-dic salieron dos piezas con la MISMA escena (`agenda`, #34 y #36) porque
+  dos corridas del mismo día releen las escenas de la BD y lo aceptado no se encola hasta el final.
+  **Falta el único dato que la base no tiene: si Meta marcó la cuenta.** Eso solo se ve en el
+  "Estado de la cuenta" de la app de Instagram y lo tiene que mirar Raymond — el siguiente paso
+  depende de esa respuesta, así que no se toca nada del contenido hasta saberlo.
 - **La cola de España está viva pero es flaca: 7 leads.** El buscador ya los encuentra, pero hay
   169 leads colombianos congelados y solo 22 del exterior. Hasta que el latido corra unos días con
   las consultas nuevas, el cupo de envío (7/día) va a quedar por encima de lo que hay en cola.
