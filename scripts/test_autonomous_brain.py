@@ -409,7 +409,7 @@ class TestNichoSinPreciosYLanding(unittest.TestCase):
         primeros_4_nichos = {nicho for _, _, nicho in queries[:4]}
         self.assertEqual(len(primeros_4_nichos), 4, queries[:4])
         texto_total = " ".join(q for q, _, _ in queries)
-        for ciudad in ("Medellin", "Bogota", "Cali", "Barranquilla"):
+        for ciudad in ("Madrid", "Barcelona", "Miami", "Houston"):
             self.assertIn(ciudad, texto_total)
 
         self.assertTrue(prospect_hunter._is_blocked_domain("unidadeditorial.es"))
@@ -424,11 +424,11 @@ class TestNichoSinPreciosYLanding(unittest.TestCase):
         self.assertEqual(cands, ["info@marca.com.co"])
 
         antes_db = huella(DB_REAL)
-        with mock.patch.object(prospect_hunter, "search_duckduckgo_urls", return_value=["https://marca1.com.co/"]), \
+        with mock.patch.object(prospect_hunter, "search_duckduckgo_urls", return_value=["https://marca1.es/"]), \
              mock.patch.object(prospect_hunter, "scrape_site_contact", return_value={
-                 "nombre": "Equipo Marca", "empresa": "Marca", "correo": "hola@marca1.com.co",
+                 "nombre": "Equipo Marca", "empresa": "Marca", "correo": "hola@marca1.es",
                  "whatsapp": "", "nicho": "ecommerce-catalogo-visual",
-                 "industria": "E-commerce", "servicio": "E-commerce",
+                 "industria": "E-commerce", "servicio": "E-commerce", "mercado": "ES",
              }):
             res = prospect_hunter.discover_new_prospects(needed=1, max_queries=2, dry_run=True)
         self.assertEqual(len(res), 1)
@@ -1416,6 +1416,51 @@ class TestMixDiarioStoriesYReservaVentas(BaseAutonoma):
         with self.assertRaises(SystemExit) as ctx:
             content_brain._guia_podada("# Otra cosa\n\n## 99. Seccion que no existe\n\ntexto")
         self.assertIn("SECCIONES_GUIA_AL_MODELO", str(ctx.exception))
+
+    def test_la_medicion_diaria_la_guarda_el_latido_sola(self) -> None:
+        """El colector de insights no lo llamaba NADIE y por eso había 4 reels medidos de 12.
+        La medición no puede repetir ese error: si depende de que alguien corra consultas a
+        mano, la semana de medición se pierde igual que se perdieron el 2 y 3-dic."""
+        import inspect, socio_cerebro
+        fuente = inspect.getsource(socio_cerebro.correr_latido_autonomo)
+        self.assertIn("medicion.snapshot", fuente,
+                      "la fila del día tiene que escribirla el latido, no una persona")
+
+    def test_la_medicion_cuenta_duplicados_y_no_inventa_la_cola_de_ayer(self) -> None:
+        """Dos cosas que la medición tiene que hacer bien o no sirve para decidir:
+        contar los correos que salieron DOS veces al mismo destinatario (13 entre el 3 y el
+        4-dic, por dos procesos enviando la misma cola), y no escribir el tamaño de la cola de
+        hoy en la fila de un día pasado, que dentro de una semana se leería como real."""
+        import medicion
+        ayer = "2026-11-20"
+        with database._conn() as conn:
+            for i, (dest, hora) in enumerate([
+                ("uno@ejemplo.com", "09:24:18"), ("dos@ejemplo.com", "09:24:22"),
+                ("uno@ejemplo.com", "13:36:33"),  # el mismo, horas después: duplicado
+            ]):
+                conn.execute(
+                    "INSERT INTO outbox (recipient, subject, body, channel, nicho, "
+                    "scheduled_for, status, created_at) VALUES (?,?,?,?,?,?,?,?)",
+                    (dest, "s", "b", "email", "general", f"{ayer} {hora}", "sent", f"{ayer} {hora}"))
+            # Captura de madrugada = día a medias, no comparable con una de la tarde.
+            conn.execute("INSERT INTO account_metrics (fecha, alcance, visitas_perfil, "
+                         "seguidores, capturado_en) VALUES (?,?,?,?,?)",
+                         (ayer, 37, 0, 7, f"{ayer} 10:01:14"))
+
+        medicion.snapshot(ayer)
+        fila = [f for f in medicion.filas(desde=ayer) if f["fecha"] == ayer][0]
+        self.assertEqual(fila["correos_enviados"], 3)
+        self.assertEqual(fila["correos_destinatarios"], 2)
+        self.assertEqual(fila["correos_duplicados"], 1, "un destinatario recibió dos correos")
+        self.assertEqual(fila["ig_hora_captura"], 10)
+        self.assertEqual(fila["ig_parcial"], 1, "una captura de las 10:01 no es un día completo")
+        self.assertIsNone(fila["cola_frio"], "la cola de un día pasado no se puede reconstruir")
+
+        # Y la lectura lo tiene que GRITAR, no esconderlo en una columna.
+        res = medicion.lectura(desde=ayer)
+        self.assertTrue(res["ok"])
+        self.assertEqual(res["dias_ig_parciales"], 1)
+        self.assertTrue(any("DUPLICADO" in v for v in res["veredicto"]), res["veredicto"])
 
     def test_el_latido_captura_insights(self) -> None:
         """`insights_collector` no lo llamaba NADIE: ni el cerebro ni launchd. Corrió una vez

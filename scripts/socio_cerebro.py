@@ -55,6 +55,7 @@ import content_manager  # noqa: E402
 import database  # noqa: E402
 import ig_publisher  # noqa: E402
 import insights_collector  # noqa: E402
+import medicion  # noqa: E402
 import notificar  # noqa: E402
 import panel_mensajes  # noqa: E402
 import presencia_mac  # noqa: E402
@@ -276,6 +277,12 @@ def correr_latido_autonomo(*, dry_run: bool = False, sin_contenido: bool = False
             # y la pregunta "por qué no pasamos de 200 vistas" imposible de responder. Es la
             # única fuente de verdad sobre si el contenido funciona: va en el latido.
             reporte["insights"] = _ejecutar_seguro(insights_collector.capturar)
+            # La fila del día de la medición. Va DESPUÉS de insights para que lea el alcance
+            # recién capturado, solo lee (cero API, cero costo) y reescribe la fila de hoy en
+            # cada latido, así que es idempotente. Sin esto, la semana de medición dependería de
+            # que alguien se acuerde de correr consultas a mano — y el 3-dic el latido se quedó
+            # descargado de `launchd` y se perdieron dos días enteros de datos.
+            reporte["medicion"] = _ejecutar_seguro(medicion.snapshot)
             _ejecutar_seguro(panel_mensajes.regenerate)
             reporte["paquete_manual"] = _ejecutar_seguro(content_manager.armar_paquete_pendiente)
             if not presencia_mac.corriendo_en_s5():

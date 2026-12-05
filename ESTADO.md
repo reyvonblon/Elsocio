@@ -86,6 +86,30 @@
 - **El motor ya sabe dibujar una habitación (2026-11-30, §20).** `socio/habitacion.tsx`: el mismo cuarto vacío y amoblado, perspectiva de un punto con los muebles puestos en coordenadas de PLANTA. Sustituye a `AntesDespues`, que eran cuatro rectángulos de colores — el mismo fallo de §18 bis en la pieza de al lado. Tres lecciones: un volumen translúcido es una caja de cristal (tapa 0,88 · frente ×0,72 · costado ×0,46, que TAPEN), el cuarto se apaga para que los muebles resalten, y menos cosas que se lean. Y con ello **tres fallos de maquetación** que solo se disparan con `visual: objeto` sobre piel sin soporte propio (5 de 8 formatos): la etiqueta se iba del cuadro con el objeto, el objeto pisaba el subtítulo (que no se puede bajar: a 400 px está la botonera de IG) y una palabra gigante se salía por la izquierda. `PIEZA` recibe ahora el ancho que le queda, como el resto de vistas.
 
 ## En prueba / Pendiente
+- **La medición se recolecta sola (`scripts/medicion.py`, 2026-12-05).** Cuelga del latido
+  (`socio_cerebro`, paso 8, después de insights), **solo lee: cero API, cero costo**, y reescribe
+  la fila de HOY en cada ciclo, así que es idempotente. Tabla `medicion_diaria`: gasto y piezas de
+  contenido, llamadas/bloqueos/cortes, leads nuevos por mercado, cola en frío, correos enviados
+  **y destinatarios distintos**, respuestas de personas (los rebotes no cuentan), alcance /
+  seguidores / visitas de IG con la **hora de captura** y acumulados de likes, guardados,
+  compartidos y comentarios. La lectura: `python3 scripts/medicion.py --lectura`, que compara
+  contra la línea base congelada en el propio archivo. Dos trampas ya codificadas: una captura de
+  `account_metrics` de madrugada se marca **parcial** y no se promedia con las de la tarde (el
+  2-dic a las 10:01 y el 5-dic a las 00:56 daban una caída que no existía), y la cola en frío de un
+  día pasado se deja en NULL en vez de escribir la de hoy. Con prueba de que **el latido la llama**
+  —el colector de insights no lo llamaba nadie y por eso había 4 reels medidos de 12—.
+- **ENCONTRADO AL ARMAR LA MEDICIÓN: 13 correos salieron DOS veces al mismo destinatario.** 3-dic:
+  25 envíos a 16 personas. 4-dic: 14 a 10. El patrón del 4-dic es inequívoco —09:24:18-30 y luego
+  13:36:33-42, los mismos cuatro en el mismo orden—: un segundo proceso repitiendo la cola, o sea
+  el pipeline del S5 en paralelo. El 1 y 2-dic estaban limpios (12/12 y 14/14) y el último
+  duplicado es del 4-dic 13:36, ocho minutos después de que arrancó la Mac, así que el guard de
+  `presencia_mac` puede haberlo cerrado ya. **No se tocó nada**: reconciliar los datos a mano ya se
+  hizo una vez y no apagó la causa, así que ahora la medición lo cuenta solo todos los días y la
+  lectura lo grita. Si vuelve a pasar, se ve mañana sin que nadie mire.
+- **Pregunta abierta: se envían 14-25 correos/día con `MAX_DAILY_EMAILS=10`.** El 2-dic salieron 14
+  a 14 destinatarios distintos, o sea sin duplicados y aun así por encima del tope. O el tope no
+  cuenta los seguimientos, o no se aplica. Sin revisar, por no tocar el motor en la semana de
+  medición.
 - **MIDIENDO HASTA EL 12-DIC. Raymond decidió NO mover presupuesto hasta ver si los cambios del
   4/5-dic sirven de algo.** Nada de tocar cuotas, topes ni fuentes de prospección en esa semana:
   si entran leads por una vía nueva o cambia el cupo, no se puede saber qué funcionó. Línea base
