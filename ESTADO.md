@@ -98,18 +98,24 @@
   2-dic a las 10:01 y el 5-dic a las 00:56 daban una caída que no existía), y la cola en frío de un
   día pasado se deja en NULL en vez de escribir la de hoy. Con prueba de que **el latido la llama**
   —el colector de insights no lo llamaba nadie y por eso había 4 reels medidos de 12—.
-- **ENCONTRADO AL ARMAR LA MEDICIÓN: 13 correos salieron DOS veces al mismo destinatario.** 3-dic:
-  25 envíos a 16 personas. 4-dic: 14 a 10. El patrón del 4-dic es inequívoco —09:24:18-30 y luego
-  13:36:33-42, los mismos cuatro en el mismo orden—: un segundo proceso repitiendo la cola, o sea
-  el pipeline del S5 en paralelo. El 1 y 2-dic estaban limpios (12/12 y 14/14) y el último
-  duplicado es del 4-dic 13:36, ocho minutos después de que arrancó la Mac, así que el guard de
-  `presencia_mac` puede haberlo cerrado ya. **No se tocó nada**: reconciliar los datos a mano ya se
-  hizo una vez y no apagó la causa, así que ahora la medición lo cuenta solo todos los días y la
-  lectura lo grita. Si vuelve a pasar, se ve mañana sin que nadie mire.
-- **Pregunta abierta: se envían 14-25 correos/día con `MAX_DAILY_EMAILS=10`.** El 2-dic salieron 14
-  a 14 destinatarios distintos, o sea sin duplicados y aun así por encima del tope. O el tope no
-  cuenta los seguimientos, o no se aplica. Sin revisar, por no tocar el motor en la semana de
-  medición.
+- **El tope diario de correos no se respetaba: arreglado (2026-12-05).** Medido en `outbox`:
+  14-25 envíos al día con `MAX_DAILY_EMAILS=10`. Dos causas, las dos cerradas con prueba.
+  (1) **`count_sent_emails_today` contaba por `scheduled_for`, que es cuándo se ENCOLÓ el
+  correo** — y `update_outbox_job` solo escribía `status`, así que la hora real de salida **no se
+  guardaba en ninguna parte**. El tope se rompía por los dos lados: un correo encolado ayer y
+  enviado hoy no gastaba cupo de hoy (así se acumula atraso y sale de golpe, que es justo como se
+  multa una cuenta de Gmail), y uno encolado hoy pero enviado mañana ya ocupaba cupo de hoy. Ahora
+  `outbox` tiene columna **`sent_at`**, se sella al marcar `sent` (un `failed` no la toca) y el
+  tope cuenta por ella, con respaldo a `scheduled_for` para las filas viejas y para una copia de
+  la base sin migrar (`sync_s5` mueve la base entre la Mac y el S5: un tope que revienta por una
+  columna que falta deja el ciclo entero tirado). (2) **Había dos remitentes.** `_DISPATCH_LOCK`
+  es un candado en memoria y no sabe nada de la otra máquina, así que el S5 y la Mac enviaban con
+  el MISMO SMTP respetando cada uno su propio tope de 10 — y el 3 y 4-dic salieron **13 correos
+  repetidos al mismo destinatario** (3-dic: 25 envíos a 16 personas; 4-dic: 14 a 10).
+  `dispatch_due_jobs` ahora corre `soy_el_que_envia()`, con el criterio de `presencia_mac` —el
+  mismo que ya usan `socio_cerebro` y `tunel_panel` a propósito—: en el S5, con la Mac viva y
+  visible, no sale nada. Si no se puede decidir, se envía: callar al único remitente vivo es peor
+  que un duplicado, y el duplicado ahora se cuenta solo cada día en `medicion_diaria`.
 - **MIDIENDO HASTA EL 12-DIC. Raymond decidió NO mover presupuesto hasta ver si los cambios del
   4/5-dic sirven de algo.** Nada de tocar cuotas, topes ni fuentes de prospección en esa semana:
   si entran leads por una vía nueva o cambia el cupo, no se puede saber qué funcionó. Línea base
