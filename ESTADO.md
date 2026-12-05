@@ -1,5 +1,13 @@
 # ESTADO
 ## Base aprobada
+- **SSH remoto al S5 desde cualquier internet (2026-12-04), probado en vivo:** dominio gratis
+  `elsocio.dpdns.org` (DigitalPlat) → nameservers a Cloudflare → túnel `cloudflared` (`s5-ssh`)
+  en tmux del S5, sobrevive reinicio (`~/.termux/boot/start-oficina.sh`). Desde la Mac: `ssh
+  s5-elsocio`. `sshd` del S5 ya exige llave (`PasswordAuthentication no`). Detalle completo en
+  `tools/s5/README.md` (no entra a Git). Tailscale quedó descartado por tercera vez: bloqueó por
+  SIP debilitado en la Mac y por deuda de iCloud en el iPhone — este túnel no depende de ninguno.
+  Correo de alerta (`RAYMOND_EMAIL` + `send_smtp_email`) agregado como respaldo de `NTFY_TOPIC`
+  (que nunca estaba configurado) en `notificar.py` — probado, llega de verdad.
 - **Respaldo 24/7 en el Galaxy S5 (2026-12-04), probado en vivo:** `presencia_mac.py` decide quién
   manda (Mac si está prendida y visible en `192.168.1.44:8787`; si no, el S5 solo). `sync_s5.py`
   sincroniza `el_socio.db` en los dos bordes del relevo (Mac empuja copia fresca al S5 al terminar
