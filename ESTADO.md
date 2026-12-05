@@ -1,5 +1,16 @@
 # ESTADO
 ## Base aprobada
+- **Panel de cupo en anillos + router automático (2026-12-05, con datos reales).** Los anillos
+  muestran lo que QUEDA (tanque lleno = cupo intacto), no lo gastado. Cuatro medidores: Claude 5 h,
+  Claude semanal, Antigravity semanal y saldo de API. **Antigravity ya no se adivina**: sale de
+  `agy usage --json` (fracción exacta + hora de reinicio) — la versión anterior decía "99% libre"
+  cuando la pantalla decía 6%, y con eso aconsejaba delegarle todo. El cupo de Claude nadie lo
+  publica en el Mac: se mide de los transcripts y se calibra con el % de la app
+  (`scripts/calibrar_cupo.py --claude-5h N --claude-semana N`). Medido hoy: Claude 47% libre de la
+  ventana de 5 h, 71% de la semana; **Antigravity 4,6% semanal (reinicia en 3d 8h) y los modelos
+  Claude dentro de Antigravity en 0%** — o sea, delegar NO es gratis esta semana. El router corre
+  solo en cada mensaje (hook `UserPromptSubmit` → `scripts/hook_router.py`) y se niega a delegar
+  por debajo del 3%. El panel se abre en el S5 con `python3 scripts/proyectar_s5.py`.
 - **Antigravity enchufado como segundo agente (2026-12-05, probado de punta a punta).** CLI `agy`
   1.5.24 en `~/.local/bin` (macOS 12 Intel, usa la sesión de Antigravity ya logueada, sin API key).
   `scripts/socio_router.py` decide por reglas —cero tokens— a quién va cada tarea: shell (buscar,
