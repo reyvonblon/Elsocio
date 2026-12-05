@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import sys
+from datetime import datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -61,7 +62,14 @@ def main() -> int:
         partes.append(f"[router] Esta tarea es «{d['categoria']}» → la hace Claude aquí: {d['razon']}")
 
     try:
-        cache = uso_agentes.leer_cache("resumen_hook", 600) or {}
+        # 600 s es el límite para creerle al caché. Si no hay nada, se dice: el
+        # silencio se lee como "todo bien" y aquí todo bien no se sabe.
+        cache = uso_agentes.leer_cache("resumen_hook", 600)
+        if not cache:
+            print("[uso] sin dato fresco (el panel no escribe hace rato). "
+                  "Refresca con `python3 scripts/uso_agentes.py` antes de confiar en un número.")
+            return 0
+        cache = cache or {}
         anillos = {a["bolsillo"]: a for a in cache.get("anillos") or []}
         cc, agy = anillos.get("claude_code"), anillos.get("antigravity")
         sem = anillos.get("claude_semana")
@@ -73,7 +81,28 @@ def main() -> int:
             llenos = max(0, min(10, round(usado_pct / 10)))
             return "#" * llenos + "." * (10 - llenos)
 
-        if cc:
+        # El anillo trae un porcentaje LEÍDO a una hora concreta. Si esa lectura
+        # envejeció, el número ya no describe el presente: el 2026-12-05 mostró
+        # "62% gastado" durante 13 h mientras el límite real estaba en 100%. Un
+        # contador que miente es peor que ninguno, así que se avisa y no se adorna.
+        def _edad_min(anillo) -> float | None:
+            try:
+                leido = datetime.strptime(str(anillo.get("leido")), "%Y-%m-%d %H:%M")
+            except (ValueError, TypeError):
+                return None
+            return (datetime.now() - leido).total_seconds() / 60
+
+        edad = _edad_min(cc) if cc else None
+        if cc and (edad is None or edad > 60):
+            cuando = str(cc.get("leido") or "?")[-5:]
+            horas = f"{edad/60:.0f} h" if edad else "¿?"
+            partes.append(
+                f"[uso] ⚠ el número es de las {cuando} ({horas} de atraso): NO sirve para "
+                f"decidir. Refresca con `python3 scripts/uso_agentes.py` o abre el panel. "
+                f"Lo último visto: 5h {cc['porcentaje']:.0f}% gastado"
+                + (f", semana {sem['porcentaje']:.0f}%" if sem else "")
+            )
+        elif cc:
             # La barra se imprime aquí además del statusLine: el statusLine solo se
             # carga al abrir la ventana, y esto se ve en el mensaje siguiente.
             if sem:

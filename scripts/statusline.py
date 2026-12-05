@@ -64,7 +64,23 @@ def main() -> int:
         print(f"{GRIS}uso: sin datos (abre el panel){FIN}")
         return 0
 
-    viejo = "~" if edad > 1800 else ""
+    # Ojo: `edad` es del caché. Lo que de verdad importa es cuándo se LEYÓ el
+    # cupo: un caché recién escrito puede traer una lectura de hace 13 h.
+    def _edad_lectura(anillo) -> float | None:
+        try:
+            from datetime import datetime
+            leido = datetime.strptime(str(anillo.get("leido")), "%Y-%m-%d %H:%M")
+        except (ValueError, TypeError):
+            return None
+        return (datetime.now() - leido).total_seconds()
+
+    ref = anillos.get("claude_code") or anillos.get("claude_semana") or {}
+    lectura = _edad_lectura(ref)
+    rancio = lectura is None or lectura > 3600
+    viejo = "~" if (edad > 1800 or rancio) else ""
+    if rancio:
+        print(f"{ROJO}uso: dato viejo ({str(ref.get('leido') or '?')[-5:]}) — refresca el panel{FIN}")
+        return 0
     partes = []
 
     sem = anillos.get("claude_semana")
