@@ -75,23 +75,23 @@
 - **El motor ya sabe dibujar una habitación (2026-11-30, §20).** `socio/habitacion.tsx`: el mismo cuarto vacío y amoblado, perspectiva de un punto con los muebles puestos en coordenadas de PLANTA. Sustituye a `AntesDespues`, que eran cuatro rectángulos de colores — el mismo fallo de §18 bis en la pieza de al lado. Tres lecciones: un volumen translúcido es una caja de cristal (tapa 0,88 · frente ×0,72 · costado ×0,46, que TAPEN), el cuarto se apaga para que los muebles resalten, y menos cosas que se lean. Y con ello **tres fallos de maquetación** que solo se disparan con `visual: objeto` sobre piel sin soporte propio (5 de 8 formatos): la etiqueta se iba del cuadro con el objeto, el objeto pisaba el subtítulo (que no se puede bajar: a 400 px está la botonera de IG) y una palabra gigante se salía por la izquierda. `PIEZA` recibe ahora el ancho que le queda, como el resto de vistas.
 
 ## En prueba / Pendiente
-- **El alcance de la CUENTA se cayó el 2-dic y sigue en el suelo (medido, causa sin confirmar).**
-  `account_metrics`: 131 (29-nov) · **167 (1-dic)** · 37 (2-dic) · 5 (3-dic) · 4 (4-dic) · 4 (5-dic),
-  con seguidores congelados en 7 desde el 29-nov y visitas de perfil en 0-1 desde el 2-dic. Con 7
-  seguidores, alcance 4 = **solo llega a los propios seguidores: la distribución a quien no te sigue
-  se apagó.** Lo que queda DESCARTADO con datos: (1) no es el contenido — los dos reels más nuevos
-  tienen la mejor retención jamás medida (#34 56 %, #41 62 %) justo mientras el alcance moría, y la
-  duración confirma §19 (16-23 s → 53-62 % · 30-39 s → 17-18 %); (2) no es fallo de publicación —
-  `ig_publish` registra las 12 piezas del 1 al 4-dic con `ig_media_id` real y cero errores; (3) **no
-  fue el S5 publicando en paralelo** — no hay `ig_media_id` duplicados ni un solo error de IG, así
-  que el pipeline doble del 1-2 dic duplicó CORREOS, no publicaciones; (4) no es la métrica rota —
-  `account_metrics` escribe fila todos los días y devuelve números válidos, no nulos. Lo que sí
-  coincide en fecha: **12 piezas publicadas en 3 días (3 · 4 · 5) sobre una cuenta de 7 seguidores**
-  hasta el 1-dic, y el 1-dic salieron dos piezas con la MISMA escena (`agenda`, #34 y #36) porque
-  dos corridas del mismo día releen las escenas de la BD y lo aceptado no se encola hasta el final.
-  **Falta el único dato que la base no tiene: si Meta marcó la cuenta.** Eso solo se ve en el
-  "Estado de la cuenta" de la app de Instagram y lo tiene que mirar Raymond — el siguiente paso
-  depende de esa respuesta, así que no se toca nada del contenido hasta saberlo.
+- **Instagram no está penalizado: el pico se acabó y la cuenta no tiene público (medido, 5-dic).**
+  Raymond confirmó el "Estado de la cuenta" **limpio**, así que no hay castigo de Meta, y eso cambia
+  la lectura: no fue una caída, fue **un pico de exposición inicial que terminó**. `account_metrics`
+  completo: 26-nov **3** (2 seguidores) · 29-nov 131 · 1-dic 167 · 3-dic 5 · 4-dic 4. Los 3 del
+  26-nov son el suelo de donde salió; 131-167 fueron dos días. (Las filas del 2-dic y 5-dic se
+  capturaron a las 10:01 y 00:56 — días a medias, no sirven para comparar; las de 29-nov, 1, 3 y
+  4-dic son todas de la tarde.) **Y la tasa de interacción NO es el problema**: en las 12 piezas con
+  ventana de 24 h hay 861 de alcance, 29 likes (3,4 %), 8 guardados y 11 compartidos (2,2 % juntos)
+  y 34,6 % de retención media. Eso es sano. Lo que está roto es el **embudo**: 19 guardados+
+  compartidos y 29 likes produjeron **cero seguidores nuevos** (7 congelados desde el 29-nov) y las
+  visitas de perfil van en 0-3. La gente interactúa con la pieza y no entra al perfil, así que no
+  hay nada que capitalice el alcance y el sistema deja de repartirlo. Cero comentarios en 30 piezas
+  es aritmética con 3-143 de alcance, no una señal. **Consecuencia para el negocio:** a ~4 de
+  alcance diario, IG no es hoy un canal de consecución de clientes, y el motor de contenido se
+  lleva la mayor parte del tope de 0,50 USD/día. Decisión de Raymond pendiente: cuánto presupuesto
+  merece el contenido mientras el correo a ES/USA —que acaba de empezar a funcionar y cuesta 0 por
+  envío— tiene 17 leads en cola.
 - **La cola de España está viva pero es flaca: 7 leads.** El buscador ya los encuentra, pero hay
   169 leads colombianos congelados y solo 22 del exterior. Hasta que el latido corra unos días con
   las consultas nuevas, el cupo de envío (7/día) va a quedar por encima de lo que hay en cola.
