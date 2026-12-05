@@ -317,7 +317,10 @@ _SENALES_BAJA = (
 # aparte es exactamente como se ve un boletín masivo: el lector lo reconoce antes
 # de leer el correo. Se conserva la palabra BAJA (es el mecanismo de baja que no
 # gasta saldo de IA) pero redactada como la diría alguien escribiendo a mano.
-LINEA_BAJA = "\n\nSi prefieres que no vuelva a escribirte, con responder BAJA te saco de la lista."
+# "te saco de la lista" confesaba que el correo era un envío masivo, justo lo contrario
+# de lo que el texto intenta parecer. Se mantiene la palabra BAJA (es la que el
+# clasificador de respuestas detecta y la salida real del lead) y se cae la lista.
+LINEA_BAJA = "\n\nSi no te sirve, responde BAJA y no te escribo más."
 
 
 def tiene_linea_de_baja(cuerpo: str) -> bool:
@@ -820,6 +823,15 @@ def construir_system_prompt() -> str:
         "`cambiar_etapa` con `no_interesado` explicando por qué.\n"
         "- Autorrespuestas, confirmaciones de `Form Submitted`, mensajes de tokens/códigos de verificación, "
         "tickets automáticos o avisos de sistema NUNCA son leads ni ventas: jamás los respondas ni avises al dueño.\n"
+        "- **Quien escribe es Raymond, hombre: habla SIEMPRE en masculino sobre ti mismo.** "
+        "'quedo atento', 'estoy atento', 'quedo pendiente'. Nunca 'atenta', 'encantada', 'lista'. "
+        "El 04-dic-2026 salieron 6 correos reales firmados 'Quedo atenta' bajo el nombre Raymond "
+        "Vonblon: el lector ve de inmediato que lo escribió una máquina y el correo está perdido.\n"
+        "- **En un PRIMER contacto nunca finjas una conversación que no existió.** Prohibido "
+        "'lo que te comentaba', 'como hablamos', 'retomando', 'te escribí hace unos días' y "
+        "cualquier variante, si es el primer correo a esa persona. Es la marca registrada del "
+        "spam: el lector no recuerda haber hablado contigo, concluye que miente quien escribe, "
+        "y marca el correo. Si es el primer correo, se dice que es el primer correo.\n"
         "- Tienes pocos turnos. Analiza el dossier, redacta algo realmente humano y termina."
     )
     return "\n\n".join(partes)
@@ -1056,8 +1068,9 @@ class AgenteVentas:
         fid = database.schedule_followup(self.lead["id"], dias, motivo)
         if fid is None:
             self._log("programar_seguimiento", argumentos=json.dumps(args, ensure_ascii=False),
-                      resultado="rechazado: ya tiene 1 seguimiento (tope 2 correos)")
-            return False, "Este lead ya tiene el único seguimiento permitido (máximo 2 correos totales). No se programa otro."
+                      resultado=f"rechazado: ya llegó al tope de {database.MAX_FOLLOWUPS_POR_LEAD} seguimientos")
+            return False, (f"Este lead ya tiene los {database.MAX_FOLLOWUPS_POR_LEAD} seguimientos permitidos "
+                           "(4 correos en total). No se programa otro.")
         self._log("programar_seguimiento", argumentos=json.dumps(args, ensure_ascii=False),
                   resultado=f"seguimiento {fid} en {dias} dias")
         self.acciones.append(f"seguimiento programado en {dias} días")
@@ -1390,11 +1403,25 @@ class AgenteVentas:
             guia_kdp = ""
             if (nicho_efectivo or "").strip() == "autores-kdp-amazon":
                 guia_kdp = (
-                    "\nÁNGULO RÁPIDO PARA AUTORES KDP: si ya tiene su libro en español en Amazon, "
-                    "en El Socio se lo traducimos, humanizamos (sin huella de IA) y maquetamos listo para "
-                    "publicar en inglés, portugués, francés, alemán o italiano (Kindle y tapa blanda), "
-                    "además de optimizarle la ficha. Ofrécele mandarle las primeras páginas traducidas "
-                    "de muestra sin compromiso para que juzgue la calidad.\n"
+                    "\nÁNGULO PARA AUTORES KDP (el nicho que de verdad se vende hoy):\n"
+                    "- Lo que se ofrece, y NADA más: traducir su libro ya publicado a 4 idiomas "
+                    "(humanizado, sin huella de IA, maquetado y listo para subir a KDP) y mejorarle "
+                    "la portada.\n"
+                    "- REGALO incluido que SÍ debes nombrar con esa palabra: las palabras clave de "
+                    "Amazon investigadas en cada idioma, sin costo. No es traducir las del español: "
+                    "es cómo busca de verdad un lector en ese mercado. Dilo como regalo en primera "
+                    "persona ('te las regalo', 'van incluidas sin costo'), nunca como un extra que "
+                    "se cobra: un bono que el autor no sabe que recibe no cierra ninguna venta.\n"
+                    "- NO MENCIONES NUNCA: Amazon Ads o campañas (no hay resultado propio que lo "
+                    "respalde), Contenido A+, reconstrucción de ficha, embudos ni lanzamiento. Si el "
+                    "autor los pide, se le dice que hoy solo se hace traducción y portada.\n"
+                    "- Gancho de entrada: ofrécele traducir LAS PRIMERAS PÁGINAS DE SU PROPIO LIBRO "
+                    "y mandárselas sin compromiso, para que juzgue la calidad con su texto.\n"
+                    "- Prueba disponible: un libro ya llevado a cinco idiomas en Amazon con portadas, "
+                    "publicado y verificable. Se ofrece como TRABAJO ENTREGADO que puede ir a ver "
+                    "('si quieres te paso el link'), nunca como testimonio de un cliente que pagó.\n"
+                    "- Nunca insinúes que su libro está mal escrito, que vende poco o que la portada "
+                    "es mala. Se habla de los mercados que le faltan, no de errores que cometió.\n"
                 )
             contexto_lead += (
                 "Es primer contacto en frío. Primero analiza el dossier:\n"
@@ -1403,7 +1430,9 @@ class AgenteVentas:
                 "NO le escribas: llama `cambiar_etapa` con `no_interesado` y explica el motivo.\n"
                 "2) Si SÍ encaja, redacta el correo siguiendo el modelo asignado abajo, usando al menos un detalle "
                 "real del dossier. Asunto humano de 2-5 palabras, sin firma y sin línea de baja manual. "
-                "Luego programa UN solo seguimiento en 4-5 días (máximo 2 correos en total por lead)."
+                "Luego programa el siguiente seguimiento en 4-5 días. Un lead admite hasta 3 "
+                "seguimientos (4 correos en total): no te des por vencido en el primer silencio, "
+                "pero tampoco programes más de uno a la vez."
                 + guia_mercado
                 + guia_kdp
                 + bloque_modelo

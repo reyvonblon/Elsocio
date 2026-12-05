@@ -626,6 +626,59 @@ class TestTopesAntesDeLaApi(BaseConBDTemporal):
 
 # --------------------------------------------------------------- 6. corte de turnos
 
+class TestCandadoAntiDuplicado(BaseConBDTemporal):
+    """Nadie recibe dos correos nuestros seguidos, venga el duplicado de donde venga.
+
+    El 03-04 dic-2026, con la Mac y el Galaxy S5 corriendo el mismo pipeline con el mismo
+    SMTP, 15 leads recibieron dos correos el MISMO día: la vía más rápida a que Gmail te
+    clasifique como spam y a que un prospecto bueno te reporte. El candado se puso en el
+    momento del envío porque ahí convergen todas las causas posibles (dos máquinas, un
+    reintento, un seguimiento programado de más), no solo la que se encontró.
+    """
+
+    def _encolar(self, email: str) -> int:
+        return database.enqueue_email(recipient=email, subject="asunto", body="cuerpo",
+                                      nicho="autores-kdp-amazon", estilo="")
+
+    def _despachar(self):
+        ad = sales_agent.autopilot_dispatcher
+        with mock.patch.object(ad, "send_smtp_email", return_value=True) as enviar, \
+             mock.patch.object(ad, "get_autopilot_status", return_value={
+                 "smtp_ready": True, "max_daily_emails": 50, "sent_today": 0}):
+            res = ad.dispatch_due_jobs(respect_pacing=False, respect_window=False)
+        return res, enviar
+
+    def test_el_primer_correo_sale_y_el_duplicado_inmediato_se_cancela(self) -> None:
+        self.crear_lead("autor@ejemplo.com")
+        self._encolar("autor@ejemplo.com")
+        res, enviar = self._despachar()
+        self.assertEqual(res["sent"], 1)
+        self.assertEqual(enviar.call_count, 1)
+
+        # Segundo correo encolado de inmediato: se cancela sin tocar SMTP.
+        self._encolar("autor@ejemplo.com")
+        res2, enviar2 = self._despachar()
+        self.assertEqual(res2["sent"], 0)
+        self.assertEqual(res2["cancelled_duplicado"], 1)
+        enviar2.assert_not_called()
+        self.assertEqual(sorted(self.estados_outbox("autor@ejemplo.com")), ["cancelled", "sent"])
+
+    def test_un_seguimiento_legitimo_dias_despues_si_pasa(self) -> None:
+        ad = sales_agent.autopilot_dispatcher
+        self.crear_lead("autora@ejemplo.com")
+        self._encolar("autora@ejemplo.com")
+        self._despachar()
+
+        # El seguimiento se programa a 4-5 días: muy por encima del mínimo, debe salir.
+        horas_de_4_dias = 24 * 4
+        self.assertGreater(horas_de_4_dias, ad.MIN_HORAS_ENTRE_CORREOS)
+        self._encolar("autora@ejemplo.com")
+        with mock.patch.object(database, "horas_desde_ultimo_envio", return_value=horas_de_4_dias):
+            res, enviar = self._despachar()
+        self.assertEqual(res["sent"], 1)
+        self.assertEqual(res.get("cancelled_duplicado", 0), 0)
+
+
 class TestCorteDeTurnos(BaseConBDTemporal):
     def test_corta_duro_en_6_turnos(self) -> None:
         self.crear_lead()
@@ -646,15 +699,23 @@ class TestCorteDeTurnos(BaseConBDTemporal):
         self.assertEqual(api.call_count, 1)
         self.assertEqual(resultado["turnos"], 1)
 
-    def test_maximo_1_seguimiento_por_lead(self) -> None:
+    def test_el_tope_de_seguimientos_por_lead_se_respeta(self) -> None:
+        """Hasta `MAX_FOLLOWUPS_POR_LEAD` seguimientos y ni uno más.
+
+        El tope subió de 1 a 3 el 04-dic-2026 (4 correos por lead): con 1, la mitad de los
+        prospectos recibía un solo correo y se abandonaba, tirando el trabajo de encontrarlos.
+        El test se amarra a la constante para que cambiar el tope no exija reescribirlo, pero
+        sigue probando lo que importa: que exista un techo y que el cuarto intento se rechace.
+        """
+        tope = database.MAX_FOLLOWUPS_POR_LEAD
         lead = self.crear_lead()
         agente = self.agente()
         agente.lead = dict(lead)
         resultados = [agente.ejecutar_herramienta(
-            "programar_seguimiento", {"dias": 4, "motivo": "seguimiento unico"}, es_frio=False)[0]
-            for _ in range(3)]
-        self.assertEqual(resultados, [True, False, False])
-        self.assertEqual(len(self.estados_followups(lead["id"])), 1)
+            "programar_seguimiento", {"dias": 4, "motivo": "seguimiento"}, es_frio=False)[0]
+            for _ in range(tope + 2)]
+        self.assertEqual(resultados, [True] * tope + [False, False])
+        self.assertEqual(len(self.estados_followups(lead["id"])), tope)
 
 
 # --------------------------------------------------------------- 7. reintentos

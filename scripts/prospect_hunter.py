@@ -65,6 +65,15 @@ BLOCKED_DOMAINS = {
     "empresite.eleconomistaamerica.co", "lasempresas.com.co", "directorio-empresas.einforma.co",
     "camaramedellin.com.co", "ccb.org.co", "ccc.org.co", "camarabaq.org.co",
     "inexmoda.org.co", "procolombia.co",
+    # Medios y revistas que caen buscando autores de libros: escriben SOBRE libros, no los
+    # publican. El 04-dic-2026 los 4 únicos leads del nicho KDP eran El Comercio, Xataka,
+    # un medio más y una app — cero autores. Cada uno de estos gasta una llamada al modelo
+    # para que termine marcándolo `no_interesado`.
+    "elcomercio.com", "elcomercio.pe", "xataka.com", "xataka.com.mx", "genbeta.com",
+    "hipertextual.com", "lavanguardia.com", "clarin.com", "lanacion.com.ar",
+    "eluniversal.com.mx", "milenio.com", "excelsior.com.mx", "expansion.com",
+    "elfinanciero.com.mx", "publishersweekly.com", "goodreads.com", "casadellibro.com",
+    "bookshop.org", "lecturalia.com", "babelio.com",
     "claro.com.co", "movistar.co", "tigo.com.co", "wom.co", "etb.com", "une.com.co",
     "bancolombia.com", "grupobancolombia.com", "davivienda.com", "bbva.com.co",
     "bancodebogota.com", "nequi.com.co", "sura.com", "epssura.com", "sanitas.com",
@@ -152,8 +161,17 @@ def load_nicho_queries() -> list[tuple[str, str, str]]:
     per_nicho_usa: list[list[tuple[str, str, str]]] = []
     if not NICHOS_DIR.is_dir():
         return []
+    try:
+        activos = set(database.nichos_activos())
+    except Exception:
+        activos = set()
     for md_path in sorted(NICHOS_DIR.glob("*.md")):
         if md_path.name.startswith("_"):
+            continue
+        # Interruptor de `settings.nichos_activos`: sin él, buscar prospectos reparte el
+        # esfuerzo parejo entre todos los nichos, incluidos los que ya se probaron y no
+        # dieron una sola respuesta. Vacío = todos, como antes.
+        if activos and md_path.stem not in activos:
             continue
         text = md_path.read_text(encoding="utf-8")
         m = QUERIES_BLOCK_RE.search(text)

@@ -221,6 +221,32 @@ def update_settings(values: dict[str, str]) -> None:
             )
 
 
+def nichos_activos() -> tuple[str, ...]:
+    """Nichos en los que el motor puede trabajar hoy, leídos de `settings.nichos_activos`.
+
+    Un interruptor, no un borrado: los demás nichos y sus leads quedan intactos y vuelven
+    con solo cambiar este valor. Vacío o ausente = todos los nichos activos (como antes).
+
+    Existe porque el 04-dic-2026 los datos dijeron algo incómodo: 165 correos a 11 nichos
+    distintos dieron 1 respuesta y fue un "no", mientras el único nicho que ya había
+    cobrado de verdad (`autores-kdp-amazon`) llevaba 0 correos enviados. El round-robin
+    reparte parejo entre nichos, y repartir parejo entre un nicho que vende y diez que no
+    es exactamente la forma de no vender.
+    """
+    crudo = (get_settings().get("nichos_activos") or "").strip()
+    if not crudo:
+        return ()
+    return tuple(dict.fromkeys(n.strip() for n in crudo.split(",") if n.strip()))
+
+
+def _sql_filtro_nichos(activos: tuple[str, ...], *, columna: str = "nicho") -> tuple[str, list[str]]:
+    """Fragmento SQL (y sus parámetros) que limita una consulta a los nichos activos."""
+    if not activos:
+        return "", []
+    marcas = ", ".join("?" for _ in activos)
+    return f" AND COALESCE({columna}, '') IN ({marcas}) ", list(activos)
+
+
 def list_all_known_emails() -> set[str]:
     with _conn() as conn:
         rows = conn.execute("SELECT email FROM leads").fetchall()
@@ -249,12 +275,14 @@ def count_leads_en_cola() -> int:
     solo cubre el día, la cola amanece siempre en cero y el motor se queda sin a quién
     escribirle justo cuando el buscador tarda media hora en traer gente nueva."""
     with _conn() as conn:
+        filtro, params = _sql_filtro_nichos(nichos_activos())
         row = conn.execute(
             "SELECT COUNT(*) FROM leads WHERE stage='nuevo_lead' AND COALESCE(bounced, 0)=0 "
             "AND email IS NOT NULL AND TRIM(email)!='' "
             "AND LOWER(TRIM(email)) NOT IN ("
             "    SELECT LOWER(TRIM(recipient)) FROM outbox WHERE status IN ('pending', 'sent')"
-            ")"
+            ")" + filtro,
+            params,
         ).fetchone()
         return int(row[0] if row else 0)
 
@@ -376,13 +404,15 @@ def list_cold_leads_for_agent(limit: int = 5) -> list[dict]:
     limite = max(1, int(limit))
     hoy = datetime.now().strftime("%Y-%m-%d")
     with _conn() as conn:
+        filtro, params = _sql_filtro_nichos(nichos_activos())
         rows = conn.execute(
             "SELECT * FROM leads WHERE stage='nuevo_lead' AND COALESCE(bounced, 0)=0 "
             "AND email IS NOT NULL AND TRIM(email)!='' "
             "AND LOWER(TRIM(email)) NOT IN ("
             "    SELECT LOWER(TRIM(recipient)) FROM outbox WHERE status IN ('pending', 'sent')"
-            ") "
-            "ORDER BY COALESCE(updated_at, created_at) ASC, id ASC"
+            ") " + filtro +
+            "ORDER BY COALESCE(updated_at, created_at) ASC, id ASC",
+            params,
         ).fetchall()
         if not rows:
             return []
@@ -682,6 +712,36 @@ def count_today_pending_email_jobs() -> int:
         return int(row["n"])
 
 
+def horas_desde_ultimo_envio(recipient: str) -> float | None:
+    """Horas transcurridas desde el último correo ENVIADO a esa dirección, o None si nunca.
+
+    Candado anti-duplicado. El 03 y 04-dic-2026, con la Mac y el Galaxy S5 corriendo el
+    mismo pipeline con el mismo SMTP, 15 leads recibieron dos correos el MISMO día: la
+    forma más rápida de que Gmail te clasifique como spam y de que un prospecto bueno te
+    reporte. La cola ya evitaba repetir el contacto en frío, pero nada revisaba el momento
+    del envío, que es donde cualquier causa (dos máquinas, un reintento, el modelo
+    programando de más) termina convergiendo.
+    """
+    correo = (recipient or "").strip().lower()
+    if not correo:
+        return None
+    with _conn() as conn:
+        row = conn.execute(
+            "SELECT MAX(created_at) AS ult FROM outbox "
+            "WHERE status='sent' AND LOWER(TRIM(recipient))=?",
+            (correo,),
+        ).fetchone()
+    ult = (row["ult"] if row else None) or ""
+    if not ult:
+        return None
+    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%d %H:%M:%S.%f"):
+        try:
+            return (datetime.now() - datetime.strptime(ult[:26], fmt)).total_seconds() / 3600.0
+        except ValueError:
+            continue
+    return None
+
+
 def get_last_sent_email_datetime() -> datetime | None:
     with _conn() as conn:
         row = conn.execute(
@@ -713,10 +773,12 @@ def record_processed_reply(message_id: str, sender_email: str, intent: str, snip
 def list_reengagement_candidates(*, min_days_cold: int = 45, max_recontacts: int = 2, limit: int = 3) -> list[dict]:
     cutoff = (datetime.now() - timedelta(days=min_days_cold)).strftime("%Y-%m-%d %H:%M:%S")
     with _conn() as conn:
+        filtro, fparams = _sql_filtro_nichos(nichos_activos())
         rows = conn.execute(
             "SELECT * FROM leads WHERE stage='nuevo_lead' AND bounced=0 "
-            "AND recontact_count < ? AND updated_at < ? ORDER BY updated_at ASC LIMIT ?",
-            (max_recontacts, cutoff, limit),
+            "AND recontact_count < ? AND updated_at < ? " + filtro +
+            "ORDER BY updated_at ASC LIMIT ?",
+            [max_recontacts, cutoff, *fparams, limit],
         ).fetchall()
         return [dict(r) for r in rows]
 
@@ -871,11 +933,18 @@ def list_recent_subjects_today(limit: int = 30) -> list[str]:
         return [str(r["subject"] or "").strip() for r in rows if r["subject"]]
 
 
-MAX_FOLLOWUPS_POR_LEAD = 1
+# 3 seguimientos = 4 correos en total por lead (04-dic-2026). Con el tope en 1, de los 100
+# prospectos contactados en 11 días la MITAD recibió un solo correo y nunca más: en correo
+# frío la mayoría de las respuestas no llega en el primer toque, así que el trabajo de
+# encontrar y estudiar a esa persona se tiraba a la basura después de un intento. Cuatro
+# toques espaciados es lo que aguanta un prospecto sin sentirse perseguido; el quinto ya
+# molesta y hace que te reporten.
+MAX_FOLLOWUPS_POR_LEAD = 3
 
 
 def schedule_followup(lead_id: int, dias: int, motivo: str) -> int | None:
-    """Programa un seguimiento. Máximo 1 por lead (2 correos totales) — devuelve None si ya llegó al tope."""
+    """Programa un seguimiento. Máximo `MAX_FOLLOWUPS_POR_LEAD` por lead (ese número + 1
+    correos en total) — devuelve None si el lead ya llegó al tope."""
     if count_followups_for_lead(lead_id) >= MAX_FOLLOWUPS_POR_LEAD:
         return None
     cuando = (datetime.now() + timedelta(days=max(1, dias))).strftime("%Y-%m-%d %H:%M:%S")

@@ -576,6 +576,12 @@ def ensure_daily_pipeline(*, force: bool = False) -> dict[str, object]:
     }
 
 
+# Horas mínimas entre dos correos a la MISMA persona. 60 h cubre el caso real (dos
+# envíos el mismo día) con margen, y deja pasar sin estorbar un seguimiento legítimo,
+# que se programa a 4-5 días.
+MIN_HORAS_ENTRE_CORREOS = 60.0
+
+
 # Errores de SMTP que significan "esta dirección no existe", no "reintenta más tarde".
 _RE_REBOTE_PERMANENTE = re.compile(
     r"5\.1\.[0-9]|\b55[0-3]\b|user\s+unknown|no\s+such\s+user|does\s+not\s+exist|"
@@ -608,6 +614,7 @@ def dispatch_due_jobs(*, respect_pacing: bool = False, respect_window: bool = Fa
         sent_count = 0
         skipped_no_creds = skipped_daily_cap = skipped_pacing = skipped_window = failed_count = 0
         cancelled_closed_lead = 0
+        cancelled_duplicado = 0
         bounced_count = 0
 
         try:
@@ -628,6 +635,18 @@ def dispatch_due_jobs(*, respect_pacing: bool = False, respect_window: bool = Fa
                     f"lead en '{lead_del_job.get('stage')}' / bounced={lead_del_job.get('bounced')}",
                 )
                 cancelled_closed_lead += 1
+                continue
+            # Candado anti-duplicado, justo antes de enviar: nadie recibe dos correos
+            # nuestros en menos de MIN_HORAS_ENTRE_CORREOS. Aquí convergen todas las
+            # causas posibles (dos máquinas con el mismo SMTP, un reintento, un
+            # seguimiento programado de más), que es lo que pasó el 03-04 dic con el S5.
+            horas = database.horas_desde_ultimo_envio(job["recipient"])
+            if horas is not None and horas < MIN_HORAS_ENTRE_CORREOS:
+                database.update_outbox_job(
+                    job["id"], "cancelled",
+                    f"duplicado: ya se le envió hace {horas:.1f} h (mínimo {MIN_HORAS_ENTRE_CORREOS} h)",
+                )
+                cancelled_duplicado += 1
                 continue
             if not status["smtp_ready"]:
                 skipped_no_creds += 1
@@ -676,6 +695,7 @@ def dispatch_due_jobs(*, respect_pacing: bool = False, respect_window: bool = Fa
             "skipped_missing_credentials": skipped_no_creds, "skipped_daily_cap": skipped_daily_cap,
             "skipped_pacing": skipped_pacing, "skipped_window": skipped_window, "failed": failed_count,
             "cancelled_closed_lead": cancelled_closed_lead, "bounced": bounced_count,
+            "cancelled_duplicado": cancelled_duplicado,
         }
 
 

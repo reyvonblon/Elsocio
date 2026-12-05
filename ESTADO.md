@@ -30,6 +30,39 @@
 - **El motor ya sabe dibujar una habitación (2026-11-30, §20).** `socio/habitacion.tsx`: el mismo cuarto vacío y amoblado, perspectiva de un punto con los muebles puestos en coordenadas de PLANTA. Sustituye a `AntesDespues`, que eran cuatro rectángulos de colores — el mismo fallo de §18 bis en la pieza de al lado. Tres lecciones: un volumen translúcido es una caja de cristal (tapa 0,88 · frente ×0,72 · costado ×0,46, que TAPEN), el cuarto se apaga para que los muebles resalten, y menos cosas que se lean. Y con ello **tres fallos de maquetación** que solo se disparan con `visual: objeto` sobre piel sin soporte propio (5 de 8 formatos): la etiqueta se iba del cuadro con el objeto, el objeto pisaba el subtítulo (que no se puede bajar: a 400 px está la botonera de IG) y una palabra gigante se salía por la izquierda. `PIEZA` recibe ahora el ancho que le queda, como el resto de vistas.
 
 ## En prueba / Pendiente
+- **Giro del correo frío a un solo nicho: autores KDP (04-dic-2026).** El diagnóstico salió de la
+  base, no de una intuición: **165 correos en 11 días** (no 30) a **100 personas distintas**, con
+  **1 sola respuesta humana** (un "no") y 14 rebotes. Los 161 leads marcados `no_interesado` engañan:
+  **144 nunca recibieron correo**, los descartó el filtro por ser buzón `info@`. Y lo decisivo: los
+  165 correos se repartieron entre 11 nichos **sin una sola venta**, mientras `autores-kdp-amazon`
+  —el único que ya cobró— llevaba **0 correos enviados**. El nicho de más volumen
+  (`automatizacion-agencias-estudios`, 61 correos) le escribe a agencias de software, o sea a la
+  competencia. Cambios: interruptor `settings.nichos_activos` (hoy solo KDP; vacío = todos, nada
+  borrado), oferta real en la ficha (traducción 4 idiomas + portada, **sin Amazon Ads** porque las
+  campañas de Francis no convierten) con el **bono de palabras clave por idioma nombrado como
+  REGALO**, tope de seguimientos **1 → 3** (4 correos por lead: la mitad de los 100 recibió uno
+  solo y se abandonó), candado **anti-duplicado de 60 h** antes de enviar (el S5 mandó dos correos
+  el mismo día a 15 leads), y correo diario **14 → 10**. Copy: prohibido el femenino (6 correos
+  reales salieron "Quedo atenta" firmados Raymond) y la falsa conversación previa en primer
+  contacto (3 correos); la línea de baja ya no dice "te saco de la lista", que confesaba el envío
+  masivo. **Pendiente de medir:** si con la lista buena el correo convierte. Nada de esto prueba
+  todavía que el correo frío sirva — con 100 prospectos no se puede distinguir "está roto" de
+  "mala suerte"; lo que se arregló es que el experimento por fin apunte a quien ya compró.
+- **Dos trampas del nicho KDP, encontradas al enfocarlo (04-dic):** (1) el **filtro de precios
+  borra líneas por palabra, no solo por cifra** — "dólares", "cobra" y "vale" se llevaron la línea
+  del REGALO y la del dolor central antes de que llegaran al redactor; se reescribieron sin esas
+  palabras y partidas en varias líneas, para que una palabra no mate un párrafo entero. (2) Los 4
+  únicos leads del nicho eran **El Comercio, Xataka y una app**: el buscador traía medios que
+  *escriben sobre* libros. Se bloquearon los medios y las queries pasaron de "autor libro contacto"
+  a frases que solo aparecen en la web de un autor ("autor del libro" + "disponible en Amazon").
+- **Decisión pendiente, con contradicción real:** la ficha KDP apunta a España, México y Argentina,
+  pero `BLOCKED_DOMAIN_SUFFIXES` bloquea `.es`, `.mx`, `.ar` — esos autores **no pueden entrar**. No
+  se tocó porque afecta a todos los nichos. Hoy el nicho vive de autores `.com`/`.co` y USA hispano.
+- **Dominio propio para enviar: aplazado por decisión de Raymond (04-dic), no por descuido.** Sin
+  presupuesto ahora. Ruta descartada por falsa: Brevo/Resend dan SMTP gratis con dominio verificado
+  pero **prohíben en sus términos el correo frío a listas no suscritas**, y `elsocio.dpdns.org` es un
+  subdominio gratuito que los filtros castigan casi como un Gmail. El Gmail actual sirve a **bajo
+  volumen con texto de verdad personal**; se compra el dominio con la primera venta que entre por aquí.
 - **Horario de publicación, ordenado (01-dic).** Franjas de reel **1 pm · 6 pm · 8 pm**, ventana de
   120 min cada una. Dos reglas nuevas en `ig_publisher`: (1) **dentro de una franja cuyo reel no ha
   salido, la pausa orgánica NO aplica** —el comentario decía "las franjas MANDAN" y tres líneas abajo

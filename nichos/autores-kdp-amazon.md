@@ -1,47 +1,73 @@
-# Nicho: Autores autopublicados en Amazon KDP (ficha, portadas, Ads y otros idiomas)
+# Nicho: Autores autopublicados en Amazon KDP (traducción a 4 idiomas + portada)
 
 ## Cliente ideal
-- Autores que ya publicaron su libro en Amazon (Kindle, tapa blanda o Audible) y lo tienen vivo pero quieto: coaches, terapeutas, formadores, consultores y autores de no ficción que escribieron el libro como carta de presentación de lo que venden. Hispanohablantes de Colombia, México, España, Argentina y Estados Unidos. Tienen web propia o Instagram donde anuncian el libro.
+- Autores que YA publicaron su libro en Amazon (Kindle o tapa blanda) **en español y en un solo idioma**: coaches, terapeutas, formadores, consultores y autores de no ficción que escribieron el libro como carta de presentación de lo que venden. Hispanohablantes de Colombia, México, España, Argentina y Estados Unidos. Tienen web propia o Instagram donde anuncian el libro.
+- Señal de compra que los separa de un curioso: **ya gastaron dinero y meses en publicar**. El libro existe, tiene ISBN y está vivo en Amazon. No hay que convencerlos de escribir nada.
+- El autor ES la empresa: el correo le llega a quien decide y quien paga. En este nicho no existe el buzón `info@` que descartó 144 leads en los otros nichos.
 
 ## Dolor / necesidad real
-- El libro está escrito, publicado y terminado, y aun así no aparece cuando alguien busca su tema en Amazon. El autor cree que el problema es el libro y el problema es la ficha: una descripción sin formato, siete casillas de palabras clave mal usadas (Amazon las corta por bytes y eso no lo dice en ninguna parte), categorías flojas y sin Contenido A+. Encima vive en un solo idioma teniendo el mismo texto listo para cuatro mercados más. El dolor es ver el libro publicado y que no pase nada, después de meses escribiéndolo.
+- **Dolor central del nicho, el que hay que tocar:** escribió el libro, lo publicó, y solo lo lee quien habla español.
+- El mismo texto que ya tiene terminado podría estar en manos de lectores en inglés, donde el mercado de Amazon es mucho más grande.
+- Pero traducirlo él mismo es imposible, y un traductor humano para un libro entero está fuera de su alcance. Ahí se queda, con el libro hecho y un solo mercado.
+- Y lo que intenta por su cuenta con un traductor automático sale con huella de IA: Amazon lo deja publicar, pero las reseñas lo castigan ("parece traducido con Google"). Es un miedo real y hay que desactivarlo diciendo explícitamente que se entrega humanizado.
+- La portada es el segundo dolor: la que hizo en Canva o con la plantilla de KDP no compite en una parrilla de miniaturas, y una portada que no se lee en 100 píxeles no se hace clic.
 
-## Precio de referencia
-- Estimación de referencia (Raymond fija el valor final caso a caso): ficha completa reconstruida con portadas: $600.000–$1.500.000 COP. Paquete con varios idiomas, campañas y material para el embudo: desde $3.000.000 COP.
+## Oferta real (única que se vende hoy)
+- **Traducción del libro a 4 idiomas + optimización de portada: 400 USD.** Pago único.
+- Traducción humanizada, sin huella de IA, maquetada y lista para subir a KDP.
+- **BONO DE REGALO incluido: las palabras clave de Amazon investigadas en cada idioma.**
+- No es traducir las del español: es averiguar cómo busca de verdad un lector en inglés, portugués, francés y alemán, que casi nunca es la traducción literal.
+- Importa porque el autor no puede hacerlo solo en un idioma que no habla, y a Raymond no le toma esfuerzo producirlo.
+- **Se nombra con la palabra REGALO, explícita y en primera persona:** "las palabras clave en los cuatro idiomas te las regalo, van incluidas". Un bono que el autor no sabe que recibe no cierra ninguna venta: solo cuenta cuando se nombra.
+- Nunca se presenta como un extra opcional ni como algo que cambie lo que se acordó.
+- **Lo que NO se ofrece y NO se menciona nunca:** Amazon Ads o gestión de campañas (no hay un resultado propio que lo respalde), Contenido A+, reconstrucción de ficha, embudos, ni lanzamiento. Si el prospecto lo pide, se responde que hoy solo se hace traducción y portada.
+- El precio y el link de pago los dice **solo Raymond**. El motor nunca escribe la cifra en un correo.
+
+## Prueba real (demostración, no testimonio)
+- Un libro llevado a **cinco idiomas en Amazon con sus portadas**, publicado y verificable: el prospecto puede abrir la ficha y verlo. Se presenta como **trabajo entregado y comprobable**, nunca como testimonio de cliente satisfecho ni citando lo que pagó — es un proyecto familiar y presentarlo como cliente de pago se cae en la primera pregunta.
+- Frase utilizable: "ya llevé un libro de español a cinco idiomas en Amazon, con portadas; si quieres te paso el link para que lo veas publicado".
 
 ## Ángulo de venta
-- "Tu libro ya está escrito y publicado en español — te lo llevamos a inglés, portugués, francés, alemán o italiano (humanizado, sin huella de IA y maquetado listo para Amazon KDP) para que venda en mercados que pagan en dólares, además de dejarte la ficha optimizada." Ofrecer enviar las primeras páginas traducidas de muestra sin compromiso. Nunca insinuar que el texto original está mal escrito.
+- "Tu libro ya está escrito y publicado en español. Está listo para venderse en inglés, portugués, francés y alemán — traducido humanizado, sin huella de IA y maquetado para KDP — y ese trabajo ya está hecho: lo único que falta es traducirlo."
+- Como cierre blando, mencionar el bono: "y te dejo las palabras clave de Amazon investigadas en cada idioma, que es lo que hace que el libro aparezca cuando alguien busca tu tema en ese mercado".
+- **Gancho de entrada (gratis de producir y casi imposible de rechazar):** ofrecer traducir **las primeras páginas de su propio libro** y mandárselas, sin compromiso, para que juzgue la calidad con su propio texto antes de hablar de nada.
+- Nunca insinuar que el texto original está mal escrito, ni que el libro vende poco, ni que la portada es mala. Se habla de mercados que faltan, no de errores que cometió.
 
 ## Dónde están (canales)
-- Web personal del autor, Instagram donde anuncian el lanzamiento, grupos y comunidades de autores autopublicados, escuelas de escritura, podcasts de autopublicación, y las propias fichas de Amazon (el autor suele enlazar su web desde la biografía).
+- La propia ficha de Amazon del libro (el autor casi siempre enlaza su web desde la biografía de autor), su web personal, Instagram donde anunció el lanzamiento, grupos y comunidades de autopublicación, escuelas de escritura y podcasts del tema.
 
 ## Queries de búsqueda (una por línea, formato: `texto de búsqueda | Etiqueta de industria`)
 ```queries
-autor libro autopublicado Amazon KDP contacto | Autores Autopublicados
-escritor independiente libro Kindle contacto web | Autores Autopublicados
-autor coach libro publicado Amazon contacto | Autores Autopublicados
-escritora libro autoayuda Amazon contacto Colombia | Autores Autopublicados
-autor libro negocios Kindle contacto Mexico | Autores Autopublicados
-autor libro espiritualidad Amazon contacto Espana | Autores Autopublicados
-terapeuta autor libro publicado contacto | Autores Autopublicados
-conferencista autor libro Amazon contacto | Autores Autopublicados
-autor libro nutricion salud Kindle contacto | Autores Autopublicados
-escritor libro finanzas personales Amazon contacto | Autores Autopublicados
-autopublicacion libros asesoria contacto Colombia | Servicios Editoriales
-editorial autopublicacion servicios autores contacto | Servicios Editoriales
-curso escritura libro publicar Amazon contacto | Formacion para Autores
-agencia marketing literario autores contacto | Servicios Editoriales
-autor libro ninos ilustrado Amazon contacto | Autores Autopublicados
-coach autor libro metodo propio contacto | Autores Autopublicados
-psicologo autor libro publicado contacto | Autores Autopublicados
-autor libro liderazgo empresas Amazon contacto | Autores Autopublicados
-escritor novela independiente Amazon contacto | Autores Autopublicados
-autor libro recetas cocina Kindle contacto | Autores Autopublicados
-autor hispano libro publicado Amazon Miami contacto | Autores USA Hispano
-escritor libro espanol Amazon Estados Unidos contacto | Autores USA Hispano
-autor coach libro Amazon Houston contacto | Autores USA Hispano
-escritora libro superacion Amazon Orlando contacto | Autores USA Hispano
-autor independiente libro espanol Los Angeles contacto | Autores USA Hispano
-autor libro negocios Amazon Nueva York espanol contacto | Autores USA Hispano
-autor libro finanzas Amazon Dallas espanol contacto | Autores USA Hispano
+"autor del libro" "disponible en Amazon" contacto | Autores Autopublicados
+"mi libro" "disponible en Amazon" autor contacto | Autores Autopublicados
+"compra mi libro" Amazon autor web contacto | Autores Autopublicados
+"ya esta disponible en Amazon" mi libro autor | Autores Autopublicados
+"soy autor" libro publicado Amazon Kindle contacto | Autores Autopublicados
+"autora del libro" Amazon contacto web personal | Autores Autopublicados
+coach "autor del libro" Amazon contacto Colombia | Autores Autopublicados
+terapeuta "autor del libro" Amazon contacto | Autores Autopublicados
+psicologo "autor del libro" disponible Amazon contacto | Autores Autopublicados
+conferencista "autor del libro" Amazon contacto | Autores Autopublicados
+"mi primer libro" Amazon Kindle autor contacto | Autores Autopublicados
+"mi nuevo libro" disponible Amazon autor contacto | Autores Autopublicados
+"autor independiente" libro Kindle contacto web | Autores Autopublicados
+"escribi un libro" Amazon autor contacto | Autores Autopublicados
+coach "metodo propio" libro Amazon autor contacto | Autores Autopublicados
+nutricionista "autor del libro" Amazon contacto | Autores Autopublicados
+"autor del libro" liderazgo empresas Amazon contacto | Autores Autopublicados
+"autor del libro" finanzas personales Amazon contacto | Autores Autopublicados
+"autor del libro" crianza familia Amazon contacto | Autores Autopublicados
+"autora del libro" mujeres Amazon contacto web | Autores Autopublicados
+"autor del libro" mindfulness meditacion Amazon contacto | Autores Autopublicados
+"autor del libro" espiritualidad Amazon contacto | Autores Autopublicados
+"autor del libro" emprendimiento Amazon contacto | Autores Autopublicados
+"autor del libro" novela independiente Amazon contacto | Autores Autopublicados
+"autor del libro" Amazon contacto Miami espanol | Autores USA Hispano
+"mi libro" Amazon espanol autor contacto Houston | Autores USA Hispano
+"autor del libro" Amazon Orlando espanol contacto | Autores USA Hispano
+coach hispano "autor del libro" Amazon Los Angeles | Autores USA Hispano
+"autor del libro" espanol Amazon Nueva York contacto | Autores USA Hispano
+"autora del libro" espanol Amazon Dallas contacto | Autores USA Hispano
+"autor del libro" espanol Amazon Chicago contacto | Autores USA Hispano
+"soy autor" libro espanol Amazon Phoenix contacto | Autores USA Hispano
 ```

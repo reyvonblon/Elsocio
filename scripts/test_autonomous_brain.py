@@ -148,8 +148,29 @@ class TestNichoSinPreciosYLanding(unittest.TestCase):
         self.assertTrue(consolidado)
         self.assertEqual(sales_agent.revisar_guarda_precios(consolidado), [])
 
+    def test_nichos_activos_enfocan_el_motor_en_un_solo_nicho(self) -> None:
+        """El interruptor `settings.nichos_activos` limita a quién se busca y a quién se escribe.
+
+        Existe porque el round-robin reparte parejo entre nichos, y el 04-dic-2026 eso
+        significaba repartir 165 correos entre 11 nichos sin una sola venta mientras el
+        único que ya había cobrado (`autores-kdp-amazon`) llevaba 0 correos enviados.
+        """
+        with mock.patch.object(database, "nichos_activos", return_value=("autores-kdp-amazon",)):
+            queries = prospect_hunter.load_nicho_queries()
+        self.assertTrue(queries, "con un nicho activo el buscador se quedó sin consultas")
+        self.assertEqual({nicho for _, _, nicho in queries}, {"autores-kdp-amazon"})
+
+        # Vacío = todos los nichos, igual que antes de que el interruptor existiera.
+        with mock.patch.object(database, "nichos_activos", return_value=()):
+            todas = prospect_hunter.load_nicho_queries()
+        self.assertGreater(len({nicho for _, _, nicho in todas}), 1)
+
     def test_prospect_hunter_intercala_nichos_cubre_4_ciudades_y_filtra_ruido(self) -> None:
-        queries = prospect_hunter.load_nicho_queries()
+        # El intercalado se prueba con TODOS los nichos a la vista: `settings.nichos_activos`
+        # puede estar enfocando el motor en uno solo (así quedó el 04-dic con KDP) y eso es
+        # correcto en producción, pero aquí taparía justo lo que este test mide.
+        with mock.patch.object(database, "nichos_activos", return_value=()):
+            queries = prospect_hunter.load_nicho_queries()
         self.assertGreaterEqual(len(queries), 40)
         # Primeras 4 queries deben venir de 4 nichos distintos (round-robin real).
         primeros_4_nichos = {nicho for _, _, nicho in queries[:4]}
