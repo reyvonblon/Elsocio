@@ -1,5 +1,27 @@
 # ESTADO
 ## Base aprobada
+- **España y EE. UU. ya se buscan de verdad (2026-12-05, probado contra la web real).** El cambio
+  de mercados (`mercados_activos() = ES, USA`, Colombia pausada) estaba hecho en la selección, los
+  nichos y las 112 consultas, pero **la capa de búsqueda seguía siendo BINARIA: USA o Colombia.**
+  Las 53 consultas de España salían con región `co-es` en DuckDuckGo, por `co.search.yahoo.com` y
+  con " Colombia" pegado detrás en Bing — devolvían negocios colombianos, que el filtro de mercados
+  tiraba. Medido en `leads`: **0 prospectos de España, nunca uno.** Arreglado con `_REGION_BUSQUEDA`
+  (`es-es` / `es.search.yahoo.com` / sufijo "España", y Colombia intacta por si se reactiva) y el
+  país no se pega dos veces si la consulta ya lo nombra. **Resultado real: 0 → 7 leads de España,
+  USA 8 → 15, cola en frío 3 → 17 alternando ES/USA.** Tres fugas más que destapó la prueba en
+  seco, las tres cerradas: (1) el parámetro `query` de `detectar_mercado` era **código muerto**
+  —ningún llamador lo pasaba— así que un negocio español en un `.com` que no nombra su ciudad caía
+  al defecto `CO` (pausado) después de pagar búsqueda, descarga y verificación del correo; ahora
+  `scrape_site_contact` lo pasa. (2) Había una **segunda** regla de mercado en el descubrimiento que
+  reescribía a ES/USA solo por la consulta y **pisaba la evidencia de la propia web**:
+  `distribuidora2d.com`, cuya portada dice "Envíos a todo Colombia", salió etiquetada `ES` porque
+  la encontró una consulta de España — eso es peor que perderla, la mete en la cola como española.
+  Borrada: el mercado se decide en un solo sitio y la señal del país manda sobre la consulta.
+  (3) El filtro de mercados activos vivía **solo** dentro de `discover_new_prospects`, así que OSM,
+  el rescate de descartados y Amazon seguían guardando de un mercado pausado (entraron dos leads
+  colombianos el 4-dic, ya borrados); ahora el portero está en `guardar_prospectos`, por donde
+  pasan las cuatro fuentes, y el despachador dejó de llevar su propia copia del guardado sin
+  filtro. 157 pruebas de ventas en verde, suite completa en verde.
 - **El cerebro de contenido dejó de quemar medio presupuesto en lo que se tira (2026-12-04, medido
   contra `agent_log`, sin gastar una llamada nueva).** Antes: 0,32-0,41 USD/día para 2-4 piezas de
   una cuota de 5 (**0,10-0,18 USD por pieza**). Tres fugas medidas, tres arreglos, **ninguna guarda
@@ -53,6 +75,9 @@
 - **El motor ya sabe dibujar una habitación (2026-11-30, §20).** `socio/habitacion.tsx`: el mismo cuarto vacío y amoblado, perspectiva de un punto con los muebles puestos en coordenadas de PLANTA. Sustituye a `AntesDespues`, que eran cuatro rectángulos de colores — el mismo fallo de §18 bis en la pieza de al lado. Tres lecciones: un volumen translúcido es una caja de cristal (tapa 0,88 · frente ×0,72 · costado ×0,46, que TAPEN), el cuarto se apaga para que los muebles resalten, y menos cosas que se lean. Y con ello **tres fallos de maquetación** que solo se disparan con `visual: objeto` sobre piel sin soporte propio (5 de 8 formatos): la etiqueta se iba del cuadro con el objeto, el objeto pisaba el subtítulo (que no se puede bajar: a 400 px está la botonera de IG) y una palabra gigante se salía por la izquierda. `PIEZA` recibe ahora el ancho que le queda, como el resto de vistas.
 
 ## En prueba / Pendiente
+- **La cola de España está viva pero es flaca: 7 leads.** El buscador ya los encuentra, pero hay
+  169 leads colombianos congelados y solo 22 del exterior. Hasta que el latido corra unos días con
+  las consultas nuevas, el cupo de envío (7/día) va a quedar por encima de lo que hay en cola.
 - **Decisión de Raymond: 4 escenas para una cuota de 5 piezas/día.** `content_manager.ESCENAS`
   tiene 4 y la guarda prohíbe repetir escena entre piezas del MISMO día de cualquier tipo. El
   4-dic salieron 4 piezas y ocuparon exactamente las 4 (`contraste`, `agenda`, `espacio3d`,

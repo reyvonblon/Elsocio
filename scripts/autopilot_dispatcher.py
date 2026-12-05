@@ -521,20 +521,12 @@ def ensure_daily_pipeline(*, force: bool = False) -> dict[str, object]:
         import prospect_hunter  # noqa: E402
 
         discovered = prospect_hunter.discover_new_prospects(needed=a_buscar, queries_to_run=6)
-        for row in discovered:
-            if a_buscar <= 0:
-                break
-            lead_id = database.upsert_lead(
-                name=row["nombre"], company=row["empresa"], email=row["correo"],
-                whatsapp=row.get("whatsapp", ""), nicho=row.get("nicho", ""),
-                service_interest=row.get("servicio", ""), source="prospeccion_auto",
-                stage="nuevo_lead", notes="Descubierto, analizado y verificado (MX OK) por El Socio",
-                website=row.get("website", ""), dossier=row.get("dossier", ""),
-                mercado=row.get("mercado", "CO"),
-            )
-            added_discovered += 1
-            a_buscar -= 1
-            deficit -= 1
+        # Guardar por `guardar_prospectos` y no con una copia aquí: es el portero de mercado
+        # del descubrimiento (ver su docstring), y una segunda copia del guardado es una
+        # segunda forma de saltarse el filtro sin que nadie se entere.
+        added_discovered = prospect_hunter.guardar_prospectos(discovered[:max(0, a_buscar)])
+        a_buscar -= added_discovered
+        deficit -= added_discovered
     except Exception:
         pass
 

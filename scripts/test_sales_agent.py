@@ -114,9 +114,10 @@ class BaseConBDTemporal(unittest.TestCase):
     def agente(self, **kwargs) -> sales_agent.AgenteVentas:
         return sales_agent.AgenteVentas(dict(CFG_FALSA), **kwargs)
 
-    def crear_lead(self, email: str = "lead@ejemplo.com", stage: str = "nuevo_lead") -> dict:
+    def crear_lead(self, email: str = "lead@ejemplo.com", stage: str = "nuevo_lead",
+                   mercado: str = "USA") -> dict:
         database.upsert_lead(name="", company="Empresa X", email=email, nicho="modelado-3d-espacios",
-                             source="prueba", stage=stage, notes="")
+                             source="prueba", stage=stage, notes="", mercado=mercado)
         return database.get_lead_by_email(email)
 
     def estados_outbox(self, email: str) -> list[str]:
@@ -2021,21 +2022,25 @@ class TestSegmentacionYRotacionNichos(BaseConBDTemporal):
             database.enqueue_email(
                 recipient=f"viejo{i}@ag.com", subject="s", body="b", nicho="automatizacion-agencias-estudios",
             )
-        database.upsert_lead(name="A1", company="Ag1", email="a1@ag.com", nicho="automatizacion-agencias-estudios", stage="nuevo_lead")
-        database.upsert_lead(name="A2", company="Ag2", email="a2@ag.com", nicho="automatizacion-agencias-estudios", stage="nuevo_lead")
-        database.upsert_lead(name="C1", company="Coc1", email="c1@coc.com", nicho="cocinas-closets-render", stage="nuevo_lead")
-        database.upsert_lead(name="H1", company="Hom1", email="h1@hom.com", nicho="home-staging-inmobiliario", stage="nuevo_lead")
+        database.upsert_lead(name="A1", company="Ag1", email="a1@ag.com", nicho="automatizacion-agencias-estudios", stage="nuevo_lead", mercado="USA")
+        database.upsert_lead(name="A2", company="Ag2", email="a2@ag.com", nicho="automatizacion-agencias-estudios", stage="nuevo_lead", mercado="USA")
+        database.upsert_lead(name="C1", company="Coc1", email="c1@coc.com", nicho="cocinas-closets-render", stage="nuevo_lead", mercado="USA")
+        database.upsert_lead(name="H1", company="Hom1", email="h1@hom.com", nicho="home-staging-inmobiliario", stage="nuevo_lead", mercado="USA")
 
         elegidos = database.list_cold_leads_for_agent(limit=3)
         nichos = [l["nicho"] for l in elegidos]
         self.assertEqual(set(nichos[:2]), {"cocinas-closets-render", "home-staging-inmobiliario"})
         self.assertEqual(nichos[2], "automatizacion-agencias-estudios")
 
-    def test_rotacion_50_50_colombia_y_usa(self) -> None:
+    def test_rotacion_50_50_espana_y_usa_y_pausa_colombia(self) -> None:
         for i in range(4):
             database.upsert_lead(
                 name=f"CO{i}", company=f"EmpCO{i}", email=f"co{i}@emp.co",
                 nicho="cocinas-closets-render", stage="nuevo_lead", mercado="CO",
+            )
+            database.upsert_lead(
+                name=f"ES{i}", company=f"EmpES{i}", email=f"es{i}@empes.es",
+                nicho="cocinas-closets-render", stage="nuevo_lead", mercado="ES",
             )
             database.upsert_lead(
                 name=f"US{i}", company=f"EmpUS{i}", email=f"us{i}@empusa.com",
@@ -2043,24 +2048,136 @@ class TestSegmentacionYRotacionNichos(BaseConBDTemporal):
             )
         elegidos = database.list_cold_leads_for_agent(limit=6)
         mercados = [l["mercado"] for l in elegidos]
-        self.assertEqual(mercados.count("CO"), 3)
+        self.assertEqual(mercados.count("ES"), 3)
         self.assertEqual(mercados.count("USA"), 3)
+        self.assertEqual(mercados.count("CO"), 0)
 
-    def test_detectar_mercado_y_queries_usa_intercaladas(self) -> None:
+    def test_una_consulta_de_espana_no_se_busca_en_colombia(self) -> None:
+        """2026-12-04: se activaron los mercados ES y USA y se pausó CO, pero la capa de
+        búsqueda seguía siendo BINARIA (USA o Colombia): las 53 consultas de España salían con
+        región `co-es`, por `co.search.yahoo.com` y con ' Colombia' pegado detrás. Devolvían
+        negocios colombianos, que el filtro de mercados activos tiraba. Medido en `leads`:
+        0 prospectos de España, nunca uno."""
+        import prospect_hunter
+        es = "clinica dental odontologia Madrid citas contacto"
+        usa = "agencia marketing digital Miami espanol contacto"
+        co = "taller confeccion ropa Bogota contacto"
+
+        r_es = prospect_hunter._region_de_query(es)
+        self.assertEqual(r_es["kl"], "es-es")
+        self.assertIn("es.search.yahoo.com", r_es["yahoo"])
+        self.assertNotIn("Colombia", prospect_hunter._con_pais(es, r_es["pais"]))
+        self.assertIn("España", prospect_hunter._con_pais(es, r_es["pais"]))
+
+        r_usa = prospect_hunter._region_de_query(usa)
+        self.assertEqual(r_usa["kl"], "us-es")
+        self.assertEqual(prospect_hunter._con_pais(usa, r_usa["pais"]), usa)
+
+        # Colombia no cambia: si Raymond la reactiva, se busca igual que siempre.
+        r_co = prospect_hunter._region_de_query(co)
+        self.assertEqual(r_co["kl"], "co-es")
+        self.assertIn("co.search.yahoo.com", r_co["yahoo"])
+        self.assertEqual(prospect_hunter._con_pais(co, r_co["pais"]), f"{co} Colombia")
+
+        # Y el país no se pega dos veces cuando la consulta ya lo nombra.
+        ya = "estudio diseno Barcelona España contacto"
+        self.assertEqual(prospect_hunter._con_pais(ya, "España"), ya)
+
+    def test_la_consulta_que_encontro_al_prospecto_decide_su_mercado(self) -> None:
+        """El parámetro `query` de `detectar_mercado` existía y sus dos ramas eran código
+        muerto: ningún llamador lo pasaba. Un negocio español en un `.com` que no nombra su
+        ciudad en la portada caía al valor por defecto `CO` —mercado pausado— después de pagar
+        búsqueda, descarga de la página y verificación del correo."""
+        import inspect, prospect_hunter
+        # Sin pista en el texto ni en el dominio, la consulta es la única evidencia que hay.
+        ambiguo = "Asesoría online para autónomos y pymes"
+        self.assertEqual(prospect_hunter.detectar_mercado(ambiguo, url="https://ejemplo.com/"), "CO")
+        self.assertEqual(
+            prospect_hunter.detectar_mercado(ambiguo, url="https://ejemplo.com/",
+                                             query="asesoria pymes Madrid contacto"),
+            "ES",
+        )
+        # Y el llamador real la pasa de verdad (si no, las dos ramas vuelven a ser código muerto).
+        self.assertIn("query_origen",
+                      inspect.signature(prospect_hunter.scrape_site_contact).parameters)
+        fuente = inspect.getsource(prospect_hunter.scrape_site_contact)
+        self.assertIn("query=query_origen", fuente)
+
+    def test_la_consulta_no_pisa_lo_que_dice_la_propia_web(self) -> None:
+        """Probado en seco contra la web real el 2026-12-04: `distribuidora2d.com`, cuya portada
+        dice "Envíos a todo Colombia", salió etiquetada ES solo porque la encontró una consulta
+        de España. Eso es peor que perderla: la mete en la cola de correo frío como española.
+        La señal del país manda sobre la consulta; la consulta solo decide lo ambiguo."""
+        import inspect, prospect_hunter
+        self.assertEqual(
+            prospect_hunter.detectar_mercado(
+                "Distribuidora 2D Tienda Virtual Envíos a todo Colombia Ventas al por mayor",
+                url="https://www.distribuidora2d.com/",
+                query="distribuidora mayorista alimentos Madrid contacto"),
+            "CO", "la web dice Colombia: la consulta de España no puede reescribirla")
+        self.assertEqual(
+            prospect_hunter.detectar_mercado(
+                "moda sostenible Envíos a toda España", url="https://lapositivashop.com/",
+                query="tienda moda Barcelona contacto"),
+            "ES")
+        # Y ya no queda una SEGUNDA regla de mercado en el descubrimiento que pueda pisar a la
+        # primera: el mercado se decide en un solo sitio.
+        fuente = inspect.getsource(prospect_hunter.discover_new_prospects)
+        self.assertNotIn('lead["mercado"] = "ES"', fuente)
+        self.assertNotIn('lead["mercado"] = "USA"', fuente)
+
+    def test_ninguna_fuente_guarda_prospectos_de_un_mercado_pausado(self) -> None:
+        """El filtro de mercados activos vivía solo dentro de `discover_new_prospects`, así que
+        OSM, el rescate de descartados y Amazon seguían guardando prospectos de un mercado
+        PAUSADO: el 2026-12-04, con CO pausada, entraron igual dos leads colombianos. Las cuatro
+        fuentes pasan por `guardar_prospectos`, así que la regla se aplica ahí una sola vez."""
+        import prospect_hunter
+        items = [
+            {"nombre": "Ancho Madrid", "empresa": "Ancho Madrid", "correo": "ancho@anchomadrid.com",
+             "nicho": "contenido-restaurantes-bares", "mercado": "ES"},
+            {"nombre": "Felimar", "empresa": "Felimar", "correo": "hola@felimarkitchens.com",
+             "nicho": "cocinas-closets-render", "mercado": "USA"},
+            {"nombre": "Coffidente", "empresa": "Coffidente", "correo": "hola@coffidente.com",
+             "nicho": "contenido-restaurantes-bares", "mercado": "CO"},
+            {"nombre": "Sin mercado", "empresa": "Sin mercado", "correo": "x@ejemplo.com",
+             "nicho": "general"},
+        ]
+        guardados = prospect_hunter.guardar_prospectos(items)
+        self.assertEqual(guardados, 2, "solo España y EE. UU. con CO pausada")
+        with database._conn() as conn:
+            mercados = {r["email"]: r["mercado"]
+                        for r in conn.execute("SELECT email, mercado FROM leads").fetchall()}
+        self.assertEqual(mercados.get("ancho@anchomadrid.com"), "ES")
+        self.assertEqual(mercados.get("hola@felimarkitchens.com"), "USA")
+        self.assertNotIn("hola@coffidente.com", mercados, "CO está pausada")
+        self.assertNotIn("x@ejemplo.com", mercados, "sin mercado = CO = pausada")
+
+        # Y el despachador ya no lleva su propia copia del guardado, que no tenía el filtro.
+        import inspect, autopilot_dispatcher
+        fuente = inspect.getsource(autopilot_dispatcher)
+        self.assertIn("prospect_hunter.guardar_prospectos(discovered", fuente)
+
+    def test_detectar_mercado_y_queries_exterior_intercaladas(self) -> None:
         import prospect_hunter
         self.assertEqual(
             prospect_hunter.detectar_mercado("Remodelacion cocinas en Miami, FL", url="https://cocinasmiami.com/"),
             "USA",
         )
         self.assertEqual(
+            prospect_hunter.detectar_mercado("Estudio arquitectura en Madrid", url="https://estudio.es/"),
+            "ES",
+        )
+        self.assertEqual(
             prospect_hunter.detectar_mercado("Cocinas integrales en Medellin", url="https://cocinasmed.com.co/"),
             "CO",
         )
         qs = prospect_hunter.load_nicho_queries()
+        primeras_8_es = [q for q, _, _ in qs[:8] if prospect_hunter._es_query_es(q)]
         primeras_8_usa = [q for q, _, _ in qs[:8] if prospect_hunter._es_query_usa(q)]
-        primeras_8_co = [q for q, _, _ in qs[:8] if not prospect_hunter._es_query_usa(q)]
+        primeras_8_co = [q for q, _, _ in qs[:8] if prospect_hunter._mercado_de_query(q) == "CO"]
+        self.assertGreaterEqual(len(primeras_8_es), 3, qs[:8])
         self.assertGreaterEqual(len(primeras_8_usa), 3, qs[:8])
-        self.assertGreaterEqual(len(primeras_8_co), 3, qs[:8])
+        self.assertEqual(len(primeras_8_co), 0, qs[:8])
 
 
 if __name__ == "__main__":

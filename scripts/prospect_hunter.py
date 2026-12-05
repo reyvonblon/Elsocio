@@ -142,6 +142,16 @@ USA_QUERY_RE = re.compile(
     r"estados\s+unidos|usa|eeuu)\b",
     flags=re.IGNORECASE,
 )
+ESPANA_SIGNAL_RE = re.compile(
+    r"\b(espa[ñn]a|madrid|barcelona|valencia|sevilla|m[aá]laga|bilbao|zaragoza|"
+    r"alicante|murcia|palma|granada|catalu[ñn]a|andaluc[ií]a)\b|\+34[\s(-]?\d{3}",
+    flags=re.IGNORECASE,
+)
+ESPANA_QUERY_RE = re.compile(
+    r"\b(madrid|barcelona|valencia|sevilla|m[aá]laga|bilbao|zaragoza|alicante|"
+    r"espa[ñn]a)\b",
+    flags=re.IGNORECASE,
+)
 SPANISH_SIGNAL_RE = re.compile(
     r"\b(contacto|cont[aá]ctenos|nosotros|servicios|tienda|env[ií]os|carrito|portafolio|proyectos)\b",
     flags=re.IGNORECASE,
@@ -160,34 +170,45 @@ def _es_query_usa(query: str) -> bool:
     return bool(USA_QUERY_RE.search(query or ""))
 
 
+def _es_query_es(query: str) -> bool:
+    return bool(ESPANA_QUERY_RE.search(query or ""))
+
+
+def _mercado_de_query(query: str) -> str:
+    if _es_query_es(query):
+        return "ES"
+    if _es_query_usa(query):
+        return "USA"
+    return "CO"
+
+
 def load_nicho_queries() -> list[tuple[str, str, str]]:
     """Return interleaved (query_text, industry_label, nicho_filename) tuples from nichos/*.md.
 
-    Alterna consultas de Colombia/LATAM y EE. UU. hispano manteniendo nichos distintos
-    en cada bloque para que toda corrida alimente ambos mercados y varios nichos.
+    Prioriza los mercados activos (`database.mercados_activos()`, por defecto España y EE. UU.)
+    intercalando mercados y manteniendo nichos distintos en cada bloque.
     """
-    per_nicho_co: list[list[tuple[str, str, str]]] = []
-    per_nicho_usa: list[list[tuple[str, str, str]]] = []
+    por_mercado_nicho: dict[str, list[list[tuple[str, str, str]]]] = {"ES": [], "USA": [], "CO": []}
     if not NICHOS_DIR.is_dir():
         return []
     try:
         activos = set(database.nichos_activos())
     except Exception:
         activos = set()
+    try:
+        mercados_ok = set(database.mercados_activos())
+    except Exception:
+        mercados_ok = {"ES", "USA"}
     for md_path in sorted(NICHOS_DIR.glob("*.md")):
         if md_path.name.startswith("_"):
             continue
-        # Interruptor de `settings.nichos_activos`: sin él, buscar prospectos reparte el
-        # esfuerzo parejo entre todos los nichos, incluidos los que ya se probaron y no
-        # dieron una sola respuesta. Vacío = todos, como antes.
         if activos and md_path.stem not in activos:
             continue
         text = md_path.read_text(encoding="utf-8")
         m = QUERIES_BLOCK_RE.search(text)
         if not m:
             continue
-        b_co: list[tuple[str, str, str]] = []
-        b_usa: list[tuple[str, str, str]] = []
+        buckets: dict[str, list[tuple[str, str, str]]] = {"ES": [], "USA": [], "CO": []}
         for line in m.group(1).splitlines():
             line = line.strip()
             if not line or "|" not in line:
@@ -195,14 +216,12 @@ def load_nicho_queries() -> list[tuple[str, str, str]]:
             q, _, label = line.partition("|")
             if q.strip() and label.strip():
                 tupla = (q.strip(), label.strip(), md_path.stem)
-                if _es_query_usa(tupla[0]):
-                    b_usa.append(tupla)
-                else:
-                    b_co.append(tupla)
-        if b_co:
-            per_nicho_co.append(b_co)
-        if b_usa:
-            per_nicho_usa.append(b_usa)
+                mk = _mercado_de_query(tupla[0])
+                if mk in mercados_ok:
+                    buckets[mk].append(tupla)
+        for mk, items in buckets.items():
+            if items:
+                por_mercado_nicho[mk].append(items)
 
     def _intercalar(grupos: list[list[tuple[str, str, str]]]) -> list[tuple[str, str, str]]:
         res: list[tuple[str, str, str]] = []
@@ -213,23 +232,19 @@ def load_nicho_queries() -> list[tuple[str, str, str]]:
                     res.append(g[idx])
         return res
 
-    lista_co = _intercalar(per_nicho_co)
-    lista_usa = _intercalar(per_nicho_usa)
-    if not lista_usa:
-        return lista_co
+    colas = [_intercalar(por_mercado_nicho[mk]) for mk in ("ES", "USA", "CO") if por_mercado_nicho[mk]]
+    if not colas:
+        return []
 
-    # Intercala 1 CO + 1 USA evitando repetir nicho dentro de una ventana de 4 consultas.
     out: list[tuple[str, str, str]] = []
-    i_co = 0
-    pend_usa = list(lista_usa)
-    while i_co < len(lista_co) or pend_usa:
-        if i_co < len(lista_co):
-            out.append(lista_co[i_co])
-            i_co += 1
-        if pend_usa:
+    pendientes = [list(c) for c in colas]
+    while any(pendientes):
+        for p in pendientes:
+            if not p:
+                continue
             recientes = {x[2] for x in out[-3:]}
-            idx_ok = next((k for k, item in enumerate(pend_usa) if item[2] not in recientes), 0)
-            out.append(pend_usa.pop(idx_ok))
+            idx_ok = next((k for k, item in enumerate(p) if item[2] not in recientes), 0)
+            out.append(p.pop(idx_ok))
     return out
 
 
@@ -796,10 +811,10 @@ def _clean_email_candidates_sort(emails: list[str], site_domain: str) -> list[st
 
 
 def _looks_relevant_spanish_site(raw_html: str, dom: str) -> bool:
-    """Descarta blogs en inglés o portales extranjeros sin presencia en Colombia."""
-    if dom.endswith(".co"):
+    """Descarta blogs en inglés o portales sin señales en español o mercados activos."""
+    if dom.endswith((".co", ".es")):
         return True
-    if COLOMBIA_SIGNAL_RE.search(raw_html):
+    if COLOMBIA_SIGNAL_RE.search(raw_html) or ESPANA_SIGNAL_RE.search(raw_html):
         return True
     if HTML_LANG_EN_RE.search(raw_html[:1500]) and not SPANISH_SIGNAL_RE.search(raw_html):
         return False
@@ -824,9 +839,22 @@ _CIUDADES_USA = frozenset({
     "Nueva York", "Chicago", "Atlanta", "Phoenix", "Las Vegas",
 })
 
+_CIUDADES_ES = frozenset({
+    "Madrid", "Barcelona", "Valencia", "Sevilla", "Málaga",
+    "Bilbao", "Zaragoza", "Alicante", "Murcia", "Granada",
+})
+
 
 def _detectar_ciudad(texto: str) -> str:
     patrones = (
+        ("Madrid", r"\bmadrid\b"),
+        ("Barcelona", r"\bbarcelona\b"),
+        ("Valencia", r"\bvalencia\b"),
+        ("Sevilla", r"\bsevilla\b"),
+        ("Málaga", r"\bm[aá]laga\b"),
+        ("Bilbao", r"\bbilbao\b"),
+        ("Zaragoza", r"\bzaragoza\b"),
+        ("Alicante", r"\balicante\b"),
         ("Medellín", r"\bmedell[ií]n\b"),
         ("Envigado", r"\benvigado\b"),
         ("Sabaneta", r"\bsabaneta\b"),
@@ -858,14 +886,20 @@ def _detectar_ciudad(texto: str) -> str:
 
 
 def detectar_mercado(texto: str, url: str = "", query: str = "", ciudad: str = "") -> str:
-    """Clasifica un prospecto como 'USA' (mercado hispano en EE. UU.) o 'CO'."""
+    """Clasifica un prospecto como 'ES' (España), 'USA' (hispano en EE. UU.) o 'CO'."""
     dom = _domain_of(url)
     if dom.endswith(".co"):
         return "CO"
+    if dom.endswith(".es"):
+        return "ES"
+    if ciudad in _CIUDADES_ES:
+        return "ES"
     if ciudad in _CIUDADES_USA:
         return "USA"
     if COLOMBIA_SIGNAL_RE.search(texto or ""):
         return "CO"
+    if ESPANA_SIGNAL_RE.search(texto or "") or _es_query_es(query):
+        return "ES"
     if USA_SIGNAL_RE.search(texto or "") or _es_query_usa(query):
         return "USA"
     return "CO"
@@ -1270,7 +1304,8 @@ def enriquecer_lead_por_dominio(email_addr: str, nicho: str = "", website: str =
     return None
 
 
-def scrape_site_contact(url: str, industry: str, nicho: str) -> dict[str, str] | None:
+def scrape_site_contact(url: str, industry: str, nicho: str,
+                        query_origen: str = "") -> dict[str, str] | None:
     if not url.startswith("http"):
         url = f"https://{url}"
     dom = _domain_of(url)
@@ -1375,9 +1410,15 @@ def scrape_site_contact(url: str, industry: str, nicho: str) -> dict[str, str] |
     dossier = str(perfil.get("dossier") or "")
     # El nicho lo decide el negocio, no la consulta que lo encontró.
     nicho_real = clasificar_nicho_por_texto(f"{dossier} {title}", nicho_actual=nicho)
+    # `query` entra de verdad: el parámetro existía y las dos ramas que lo miran
+    # (`_es_query_es` / `_es_query_usa`) eran código muerto porque ningún llamador lo pasaba.
+    # Un negocio español en un `.com` que no nombra su ciudad en la portada caía al valor por
+    # defecto `CO` — mercado pausado, o sea a la basura después de pagar búsqueda, descarga de
+    # la página y verificación del correo.
     mercado = detectar_mercado(
         f"{dossier} {title} {home_html[:6000]}",
         url=str(perfil.get("website") or url),
+        query=query_origen,
         ciudad=str(perfil.get("ciudad") or ""),
     )
     return {
@@ -1421,13 +1462,39 @@ def _decode_bing_u(param_u: str) -> str:
         return ""
 
 
+# La capa de búsqueda era BINARIA —USA o Colombia— y no existía España en ninguna parte:
+# la región de DuckDuckGo caía en `co-es`, Yahoo iba a `co.search.yahoo.com` y Bing recibía la
+# consulta con " Colombia" pegado detrás. Cuando el 2026-12-04 se activaron los mercados `ES` y
+# `USA` y se pausó `CO`, las 53 consultas de España se ejecutaron igual COMO BÚSQUEDAS
+# COLOMBIANAS: devolvían negocios de Colombia, `detectar_mercado` los marcaba `CO` y el filtro
+# de mercados activos los tiraba. Resultado medido en `leads`: 0 prospectos de España, nunca.
+# El mercado se elige ahora con `_mercado_de_query`, el mismo criterio que ya usa
+# `load_nicho_queries` para repartir las consultas.
+_REGION_BUSQUEDA = {
+    "ES": {"kl": "es-es", "yahoo": "https://es.search.yahoo.com/search", "pais": "España"},
+    "USA": {"kl": "us-es", "yahoo": "https://search.yahoo.com/search", "pais": ""},
+    "CO": {"kl": "co-es", "yahoo": "https://co.search.yahoo.com/search", "pais": "Colombia"},
+}
+
+
+def _region_de_query(query: str) -> dict:
+    return _REGION_BUSQUEDA.get(_mercado_de_query(query), _REGION_BUSQUEDA["CO"])
+
+
+def _con_pais(query: str, pais: str) -> str:
+    """El país se pega solo si la consulta no lo nombra ya (si no, sale 'Madrid España España')."""
+    if not pais or pais.lower() in query.lower():
+        return query
+    return f"{query} {pais}"
+
+
 def search_duckduckgo_urls(query: str, max_results: int = 12) -> list[str]:
     seen_doms: set[str] = set()
     collected: list[str] = []
-    es_usa = _es_query_usa(query)
+    region = _region_de_query(query)
 
     # 1) DuckDuckGo HTML (POST)
-    form_data = urllib.parse.urlencode({"q": query, "kl": "us-es" if es_usa else "co-es"}).encode("utf-8")
+    form_data = urllib.parse.urlencode({"q": query, "kl": region["kl"]}).encode("utf-8")
     try:
         status, body = _fetch_url(
             "https://html.duckduckgo.com/html/",
@@ -1456,10 +1523,10 @@ def search_duckduckgo_urls(query: str, max_results: int = 12) -> list[str]:
     if len(collected) >= max_results:
         return collected[:max_results]
 
-    # 2) Respaldo: Yahoo Search (US si la consulta es de EE. UU., Colombia si no)
+    # 2) Respaldo: Yahoo Search, en el país que pide la consulta (ES, USA o CO)
     try:
-        q_yahoo = query if es_usa else f"{query} Colombia"
-        host_yahoo = "https://search.yahoo.com/search" if es_usa else "https://co.search.yahoo.com/search"
+        q_yahoo = _con_pais(query, region["pais"])
+        host_yahoo = region["yahoo"]
         yq = urllib.parse.urlencode({"p": q_yahoo, "ei": "UTF-8"})
         status, ybody = _fetch_url(
             f"{host_yahoo}?{yq}",
@@ -1487,7 +1554,7 @@ def search_duckduckgo_urls(query: str, max_results: int = 12) -> list[str]:
 
     # 3) Tercer respaldo: Bing HTML
     try:
-        q_bing = query if es_usa else f"{query} Colombia"
+        q_bing = _con_pais(query, region["pais"])
         bq = urllib.parse.urlencode({"q": q_bing, "setlang": "es"})
         status, bbody = _fetch_url(
             f"https://www.bing.com/search?{bq}",
@@ -1590,11 +1657,22 @@ def discover_new_prospects(
             if not dom or dom in seen_sites or dom in known_domains or _is_blocked_domain(dom):
                 continue
             seen_sites.add(dom)
-            lead = scrape_site_contact(site_url, industry, nicho)
+            lead = scrape_site_contact(site_url, industry, nicho, query_origen=q_text)
             if not lead:
                 continue
-            if lead.get("mercado") != "USA" and _es_query_usa(q_text) and not _domain_of(lead.get("website") or site_url).endswith(".co"):
-                lead["mercado"] = "USA"
+            # El mercado lo decide `detectar_mercado`, que ya recibe la consulta de origen
+            # (`query_origen`) y mira la señal del país ANTES que la consulta. Aquí había una
+            # segunda regla que reescribía el mercado a `ES`/`USA` solo porque la consulta era
+            # de ese país, y **pisaba la evidencia de la propia web**: el 2026-12-04, en seco,
+            # `distribuidora2d.com` —cuya portada dice "Envíos a todo Colombia"— salió
+            # etiquetada `ES` porque la encontró una consulta de España. Eso es peor que
+            # perderla: la mete en la cola de correo frío como si fuera española.
+            try:
+                mercados_ok = set(database.mercados_activos())
+            except Exception:
+                mercados_ok = {"ES", "USA"}
+            if lead.get("mercado") not in mercados_ok:
+                continue
             em = lead["correo"].lower()
             if em in known_emails:
                 continue
@@ -1819,8 +1897,8 @@ OSM_TAGS_POR_NICHO: dict[str, tuple[str, ...]] = {
 }
 
 OSM_CIUDADES: tuple[str, ...] = (
-    "Medellín", "Miami", "Bogotá", "Houston", "Cali", "Orlando", "Barranquilla", "Dallas",
-    "Bucaramanga", "Pereira", "Cartagena", "Manizales", "Envigado", "Itagüí", "Sabaneta", "Bello",
+    "Madrid", "Miami", "Barcelona", "Houston", "Valencia", "Orlando", "Sevilla", "Dallas",
+    "Málaga", "Los Ángeles", "Bilbao", "Nueva York", "Zaragoza", "Tampa", "Alicante", "Austin",
 )
 
 _OSM_ENDPOINTS = (
@@ -2292,7 +2370,8 @@ def descubrir_autores_amazon(
                 no_es_del_autor += 1
                 continue
             try:
-                ficha = scrape_site_contact(raiz, "Autores Autopublicados", "autores-kdp-amazon")
+                ficha = scrape_site_contact(raiz, "Autores Autopublicados", "autores-kdp-amazon",
+                                            query_origen=f"autor libro {cand.get('mercado') or ''}")
             except Exception:
                 ficha = None
             if ficha and (ficha.get("correo") or "").strip():
@@ -2350,12 +2429,27 @@ def descubrir_autores_amazon(
 
 def guardar_prospectos(items: list[dict[str, str]]) -> int:
     """Mete en la cola lo descubierto. Corrido a mano, el buscador solo imprimía:
-    encontraba prospectos reales y los tiraba a la basura al terminar."""
+    encontraba prospectos reales y los tiraba a la basura al terminar.
+
+    Y es el ÚNICO portero de mercado del descubrimiento. El filtro de mercados activos vivía
+    solo dentro de `discover_new_prospects`, así que las otras tres fuentes —OSM, el rescate de
+    descartados y Amazon— seguían guardando prospectos de un mercado PAUSADO. El 2026-12-04,
+    con `CO` pausada, entraron igual dos leads colombianos (Coffidente, Bogotá; Círculo de
+    Poesía). No llegan a recibir correo —`list_cold_leads_for_agent` también filtra— pero
+    ensucian la cola y gastan el cupo de descubrimiento del día. Aquí pasan todas las fuentes,
+    así que la regla se aplica una vez y no hay cómo saltársela.
+    """
     database.init_db()
+    try:
+        mercados_ok = set(database.mercados_activos())
+    except Exception:
+        mercados_ok = set(database.MERCADOS_EXTERIOR)
     guardados = 0
     for row in items:
         correo = (row.get("correo") or "").strip().lower()
         if not correo:
+            continue
+        if (row.get("mercado") or "CO") not in mercados_ok:
             continue
         try:
             database.upsert_lead(
