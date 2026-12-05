@@ -55,6 +55,52 @@ def _graph(path: str, params: dict[str, str], token: str) -> dict:
         return {"_error": {"message": str(exc)}}
 
 
+GRAPH_IG = "https://graph.instagram.com/v21.0"
+
+
+def _graph_ig(path: str, params: dict[str, str], token: str) -> dict:
+    """Igual que `_graph`, pero contra `graph.instagram.com` (tokens `IGA...`)."""
+    url = f"{GRAPH_IG}/{path}?" + urllib.parse.urlencode({**params, "access_token": token})
+    try:
+        with urllib.request.urlopen(url, timeout=25) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as err:
+        try:
+            return {"_error": json.loads(err.read().decode("utf-8")).get("error", {})}
+        except Exception:
+            return {"_error": {"message": f"HTTP {err.code}"}}
+    except Exception as exc:
+        return {"_error": {"message": str(exc)}}
+
+
+def _validar_token_instagram_login(token: str, esperado: str) -> tuple[bool, str, str]:
+    """Valida un token `IGA...` (API de Instagram con inicio de sesión de Instagram).
+
+    Esta ruta existe porque la consola de Meta ofrece HOY dos caminos que dan tokens
+    distintos, y el validador solo entendía uno. Un token `IGA...` no se puede inspeccionar
+    con `debug_token` de `graph.facebook.com` —es otro sistema— y sus permisos tampoco se
+    llaman igual (`instagram_business_content_publish`, no `instagram_content_publish`).
+    Validarlo por la vía equivocada lo rechaza aunque sirva perfectamente, y como estos
+    tokens cuestan una vuelta entera por la consola, rechazarlo por error es caro.
+
+    La prueba buena aquí es directa: si `/me` responde en graph.instagram.com y el id es
+    el de la cuenta de El Socio, el token sirve para esa cuenta.
+
+    Devuelve `(sirve, user_id, detalle)`.
+    """
+    datos = _graph_ig("me", {"fields": "user_id,username"}, token)
+    if "_error" in datos:
+        return False, "", datos["_error"].get("message", "Meta no aceptó el token.")
+    uid = str(datos.get("user_id") or datos.get("id") or "").strip()
+    usuario = str(datos.get("username") or "").strip()
+    if not uid:
+        return False, "", "Meta respondió pero no dijo a qué cuenta pertenece el token."
+    if esperado and uid != esperado:
+        return False, uid, (f"El token es de la cuenta {usuario or uid} ({uid}), "
+                            f"y el .env apunta a {esperado}.")
+    return True, uid, usuario
+
+
 def _escribir_token(token: str, user_id: str) -> None:
     """Reemplaza IG_ACCESS_TOKEN (y IG_USER_ID si hace falta) dejando copia de seguridad."""
     shutil.copy(ENV, ENV.with_suffix(".env.bak"))
@@ -90,6 +136,22 @@ def main() -> int:
         return 1
 
     print("\nPreguntándole a Meta si este token sirve...\n")
+
+    # Dos tipos de token, dos validaciones. `IGA...` viene de "API de Instagram (inicio de
+    # sesión de Instagram)" y vive en graph.instagram.com; `EAG.../EAA...` viene de Facebook
+    # Login y vive en graph.facebook.com. El publicador ya elige el servidor por el prefijo
+    # (ig_publisher.py), así que los dos sirven — lo que faltaba era poder guardarlos.
+    if token.startswith("IGA"):
+        sirve, uid, detalle = _validar_token_instagram_login(token, esperado)
+        if not sirve:
+            print("Meta rechazó el token:", detalle)
+            print("\nNo toqué el .env.")
+            return 1
+        _escribir_token(token, uid)
+        print(f"Guardado. Token de Instagram Login para {detalle or uid}.")
+        print("Este tipo se renueva solo mientras se use (`refresh_access_token`).")
+        return 0
+
     datos = _graph("debug_token", {"input_token": token}, token)
     if "_error" in datos:
         msg = datos["_error"].get("message", "")
