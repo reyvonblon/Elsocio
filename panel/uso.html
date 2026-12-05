@@ -11,40 +11,56 @@
 <link rel="icon" href="assets/icono-180.png">
 <style>
   :root{
-    --bg:#0a0a0a; --card:#1c1c1e; --border:#2a2a2d;
-    --text:#f8fafc; --muted:#94a3b8; --faint:#6b6b70;
-    --wine:#9c1c2e; --ok:#3fae6a; --warn:#d4a62a; --err:#c0392b;
-    --lui:#9c1c2e; --agy:#3b82f6; --api:#d4a62a;
+    --bg:#0a0a0a; --card:#1c1c1e; --card2:#242427; --border:#2a2a2d;
+    --text:#f8fafc; --muted:#9a9aa2; --faint:#6b6b70;
+    --lui:#ff375f; --agy:#0a84ff; --api:#ffd60a; --ok:#32d74b; --err:#ff453a;
+    --pista:rgba(255,255,255,.08);
   }
-  *{ box-sizing:border-box; -webkit-tap-highlight-color:transparent; overflow-wrap:anywhere; }
+  *{ box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
   html,body{ margin:0; background:var(--bg); color:var(--text);
     font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
     -webkit-font-smoothing:antialiased; }
-  body{ padding:env(safe-area-inset-top) 14px calc(28px + env(safe-area-inset-bottom)); max-width:720px; margin:0 auto; }
+  body{ padding:env(safe-area-inset-top) 14px calc(30px + env(safe-area-inset-bottom));
+        max-width:560px; margin:0 auto; }
   ::-webkit-scrollbar{ display:none; }
-  .mono{ font-family:ui-monospace,"SF Mono",Menlo,monospace; font-variant-numeric:tabular-nums; }
-  h1{ font-size:19px; margin:18px 0 2px; letter-spacing:-.02em; }
-  .sub{ color:var(--faint); font-size:12px; margin-bottom:16px; }
-  .card{ background:var(--card); border:1px solid var(--border); border-radius:16px; padding:14px; margin-bottom:12px; }
-  .fila{ display:flex; justify-content:space-between; align-items:baseline; gap:10px; }
-  .etq{ font-size:14px; font-weight:600; }
-  .nota{ color:var(--faint); font-size:11.5px; line-height:1.45; margin-top:6px; }
-  .cifra{ font-size:17px; font-weight:700; white-space:nowrap; overflow-wrap:normal; }
-  .mini{ color:var(--muted); font-size:11.5px; }
-  .mini.mono{ white-space:nowrap; overflow-wrap:normal; }
-  .barra{ height:8px; border-radius:999px; background:rgba(255,255,255,.07); overflow:hidden; display:flex; margin:14px 0 6px; }
-  .barra > span{ height:100%; }
-  .leyenda{ display:flex; gap:14px; flex-wrap:wrap; font-size:11.5px; color:var(--muted); }
-  .punto{ width:9px; height:9px; border-radius:50%; display:inline-block; margin-right:5px; vertical-align:-1px; }
-  table{ width:100%; border-collapse:collapse; margin-top:10px; }
-  td{ padding:5px 0; font-size:12px; border-top:1px solid var(--border); vertical-align:top; }
-  td.num{ text-align:right; color:var(--muted); white-space:nowrap; }
-  .tag{ display:inline-block; border:1px solid var(--border); border-radius:999px; padding:1px 8px; font-size:10.5px; color:var(--muted); }
-  .real{ border-color:rgba(212,166,42,.5); color:var(--api); }
-  .cero{ color:var(--faint); font-size:12px; font-style:italic; }
-  .aviso{ border:1px solid rgba(212,166,42,.35); background:rgba(212,166,42,.07); color:#e8d9a8;
-          border-radius:12px; padding:10px 12px; font-size:11.5px; line-height:1.5; margin-bottom:14px; }
-  .err{ color:var(--err); }
+  .mono{ font-family:ui-monospace,"SF Mono",Menlo,monospace; font-variant-numeric:tabular-nums;
+         white-space:nowrap; }
+  h1{ font-size:20px; margin:18px 0 2px; letter-spacing:-.02em; }
+  .sub{ color:var(--faint); font-size:11.5px; margin-bottom:14px; line-height:1.45; }
+  .card{ background:var(--card); border:1px solid var(--border); border-radius:18px;
+         padding:16px; margin-bottom:12px; }
+  .hero{ display:flex; align-items:center; gap:16px; }
+  .anillos{ flex:0 0 150px; }
+  .leyenda{ flex:1; min-width:0; display:flex; flex-direction:column; gap:12px; }
+  .lin{ display:flex; align-items:baseline; gap:8px; }
+  .punto{ width:10px; height:10px; border-radius:50%; flex:0 0 10px; }
+  .nom{ font-size:13px; font-weight:600; }
+  .pct{ margin-left:auto; font-size:19px; font-weight:800; letter-spacing:-.02em; }
+  .det{ font-size:11px; color:var(--muted); margin-left:18px; margin-top:2px; }
+  .frase{ margin-top:16px; padding-top:14px; border-top:1px solid var(--border);
+          font-size:14px; line-height:1.5; }
+  .frase b{ font-weight:700; }
+  .alerta{ color:var(--err); }
+  .bien{ color:var(--ok); }
+  .seccion{ font-size:12px; text-transform:uppercase; letter-spacing:.07em;
+            color:var(--faint); margin:22px 4px 8px; }
+  .barra{ height:6px; border-radius:999px; background:var(--pista); overflow:hidden; margin-top:8px; }
+  .barra>span{ display:block; height:100%; border-radius:999px; }
+  table{ width:100%; border-collapse:collapse; margin-top:6px; }
+  td{ padding:6px 0; font-size:12px; border-top:1px solid var(--border); color:var(--muted); }
+  td.num{ text-align:right; }
+  td:first-child{ color:var(--text); }
+  .cabe{ display:flex; justify-content:space-between; align-items:baseline; }
+  .grande{ font-size:22px; font-weight:800; letter-spacing:-.02em; }
+  .nota{ color:var(--faint); font-size:11px; line-height:1.5; margin-top:8px; }
+  .chip{ display:inline-block; border-radius:999px; padding:2px 9px; font-size:10.5px;
+         border:1px solid var(--border); color:var(--muted); }
+  .chip.plata{ border-color:rgba(255,214,10,.45); color:var(--api); }
+  .consejo{ font-size:13px; line-height:1.55; color:var(--text); padding:9px 0 9px 14px;
+            border-left:2px solid var(--agy); margin-bottom:8px; background:var(--card2);
+            border-radius:0 10px 10px 0; padding-right:10px; }
+  .corte{ display:flex; justify-content:space-between; font-size:12px; padding:6px 0;
+          border-top:1px solid var(--border); color:var(--muted); }
   a{ color:var(--muted); font-size:12px; }
 </style>
 </head>
@@ -52,81 +68,148 @@
   <h1>Uso de agentes</h1>
   <div class="sub" id="pie">cargando…</div>
   <div id="cuerpo"></div>
-  <div style="margin-top:18px"><a href="/monitor.html">← Monitor</a></div>
+  <div style="margin-top:20px"><a href="/monitor.html">← Monitor</a></div>
 
 <script>
-const fmt = n => (n||0).toLocaleString('es-CO');
-const usd = n => '$' + (n||0).toFixed(n < 1 ? 4 : 2);
-const COLOR = { claude_code:'var(--lui)', antigravity:'var(--agy)', api_propia:'var(--api)' };
+const COLOR = { claude_code:'var(--lui)', claude_semana:'#ff9f0a',
+                antigravity:'var(--agy)', api_propia:'var(--api)' };
+const miles = n => Math.round(n||0).toLocaleString('es-CO');
+const corto = n => {               // 3.222.228 → "3,2M"; legible de un vistazo
+  n = n||0;
+  if (n >= 1e6) return (n/1e6).toFixed(1).replace('.',',') + 'M';
+  if (n >= 1e3) return Math.round(n/1e3) + 'k';
+  return miles(n);
+};
+const usd = n => '$' + (n||0).toFixed((n||0) < 1 ? 2 : 2);
+const valor = (a) => a.unidad === 'usd' ? usd(a.usado) : corto(a.usado);
+const tope  = (a) => a.unidad === 'usd' ? usd(a.tope)  : corto(a.tope);
+
+function anillosSVG(anillos){
+  const R = [58, 46, 34, 22], ANCHO = 10;
+  let aros = '';
+  anillos.forEach((a, i) => {
+    const r = R[i], c = 2 * Math.PI * r;
+    const llenado = c * Math.min(a.queda, 100) / 100;   // el anillo dibuja lo que QUEDA
+    aros += `<circle cx="75" cy="75" r="${r}" fill="none" stroke="var(--pista)" stroke-width="${ANCHO}"/>
+             <circle cx="75" cy="75" r="${r}" fill="none" stroke="${COLOR[a.bolsillo]}"
+               stroke-width="${ANCHO}" stroke-linecap="round"
+               stroke-dasharray="${llenado} ${c - llenado}"
+               transform="rotate(-90 75 75)"
+               style="transition:stroke-dasharray .6s cubic-bezier(.4,0,.2,1)"/>`;
+  });
+  return `<svg viewBox="0 0 150 150" width="150" height="150" aria-hidden="true">${aros}</svg>`;
+}
 
 function pintar(d){
-  const c = document.getElementById('cuerpo');
-  const b = d.bolsillos;
+  const a = d.anillos, cc = a.find(x => x.bolsillo === 'claude_code');
+  const r = d.ritmo || {};
   let h = '';
 
-  h += `<div class="aviso"><b>Lo único que te cuesta plata de verdad</b> es la API propia:
-        <b>${usd(d.gasto_real_usd)}</b> en ${d.dias} días. Lo demás va por suscripción o por el plan de
-        Antigravity — se mide para no desperdiciarlo, no porque se cobre.</div>`;
-
-  h += '<div class="card"><div class="etq">Reparto de tokens</div><div class="barra">';
-  b.forEach(x => { if (x.porcentaje > 0)
-    h += `<span style="width:${x.porcentaje}%;background:${COLOR[x.bolsillo]}"></span>`; });
-  h += '</div><div class="leyenda">';
-  b.forEach(x => h += `<span><i class="punto" style="background:${COLOR[x.bolsillo]}"></i>
-    ${x.etiqueta} ${x.porcentaje}%</span>`);
+  // ---- Anillos ----
+  h += `<div class="card hero"><div class="anillos">${anillosSVG(a)}</div><div class="leyenda">`;
+  a.forEach(x => {
+    h += `<div><div class="lin"><span class="punto" style="background:${COLOR[x.bolsillo]}"></span>
+          <span class="nom">${x.corto}</span>
+          <span class="pct" style="color:${COLOR[x.bolsillo]}">${Math.round(x.queda)}%</span></div>
+          <div class="det">${x.unidad === 'pct'
+              ? 'libre' + (x.reset ? ' · vuelve ' + x.reset : '')
+              : 'usaste ' + valor(x) + ' de ' + tope(x)}</div></div>`;
+  });
   h += '</div></div>';
 
-  b.forEach(x => {
-    h += `<div class="card"><div class="fila">
-            <div><span class="etq">${x.etiqueta}</span>
-              ${x.cobra ? '<span class="tag real">saldo real</span>' : '<span class="tag">sin cobro</span>'}</div>
-            <div style="text-align:right">
-              <div class="cifra mono">${fmt(x.total_tokens)}</div>
-              <div class="mini mono">${usd(x.costo_equiv_usd)}${x.cobra ? '' : ' equiv.'}</div>
-            </div></div>
-          <div class="mini mono">hoy: ${fmt(x.total_hoy)} tok</div>`;
-    if (x.vacio) h += '<div class="cero">Sin registros todavía.</div>';
+  // ---- La frase central, sin jerga ----
+  const p = d.proyeccion || {};
+  let frase;
+  if (cc.queda <= 0)
+    frase = `<span class="alerta">Se acabó el cupo.</span> Vuelve completo a las <b>${p.lleno_a}</b>.`;
+  else if (p.parado)
+    frase = `Te queda <b>${Math.round(cc.queda)}%</b> de cupo. No estás gastando nada,
+             así que se está recuperando solo: completo a las <b>${p.lleno_a}</b>.`;
+  else
+    frase = `Te queda <b>${Math.round(cc.queda)}%</b> de cupo.
+             Si seguimos a este ritmo se acaba cerca de las <b>${p.agota_a}</b>.
+             Si paramos ahora, vuelve completo a las <b>${p.lleno_a}</b>.`;
+  h += `<div class="card"><div class="frase">${frase}</div>
+        <div class="barra"><span style="width:${Math.max(2, cc.queda)}%;background:${COLOR.claude_code}"></span></div>
+        <div class="nota">El cupo no se reinicia a una hora fija: es una ventana de 5 horas que
+        va corriendo, así que lo que gastaste hace 5 horas se te devuelve solo.</div></div>`;
+
+  // ---- Qué hacer ----
+  if (d.consejos && d.consejos.length){
+    h += '<div class="card"><div class="nom" style="margin-bottom:10px">Qué conviene hacer</div>';
+    d.consejos.forEach(c => h += `<div class="consejo">${c}</div>`);
+    h += '</div>';
+  }
+
+  // ---- Plata real ----
+  const api = d.bolsillos.find(x => x.bolsillo === 'api_propia');
+  h += `<div class="card"><div class="cabe"><span class="nom">Plata de verdad <span class="chip plata">saldo</span></span>
+          <span class="grande mono">${usd(d.gasto_real_usd)}</span></div>
+        <div class="nota">En ${d.dias} días: lo que gastó Lui trabajando solo contra la API.
+        Lo demás —${corto(d.bolsillos[0].total_tokens)} hablando conmigo y
+        ${corto(d.bolsillos[1].total_tokens)} de Antigravity— va por suscripción y por el plan:
+        gasta cupo, no dinero.</div></div>`;
+
+  // ---- Detalle por bolsillo ----
+  h += '<div class="seccion">En qué se fue · últimos ' + d.dias + ' días</div>';
+  d.bolsillos.forEach(x => {
+    h += `<div class="card"><div class="cabe"><span class="nom">${x.etiqueta}</span>
+            <span class="mono" style="color:${COLOR[x.bolsillo]};font-weight:700">${corto(x.total_tokens)} tok</span></div>`;
+    if (x.vacio) h += '<div class="nota">Sin registros todavía.</div>';
     else {
       h += '<table>';
       x.modelos.forEach(m => h += `<tr><td>${m.modelo||'-'}</td>
-        <td class="num mono">${fmt(m.llamadas)} ll.</td>
-        <td class="num mono">${fmt(m.total)} tok</td></tr>`);
+        <td class="num mono">${miles(m.llamadas)} ll.</td>
+        <td class="num mono">${corto(m.total)}</td></tr>`);
       h += '</table>';
     }
-    if (x.fallos) h += `<div class="nota err">${x.fallos} llamada(s) fallida(s).</div>`;
+    if (x.fallos) h += `<div class="nota alerta">${x.fallos} llamada(s) fallida(s).</div>`;
     h += `<div class="nota">${x.nota}</div></div>`;
   });
 
-  const ses = b.find(x => x.bolsillo === 'claude_code').conversacion_actual || {};
-  if (ses.total) h += `<div class="card"><div class="etq">Esta conversación</div>
-      <div class="fila" style="margin-top:8px">
-        <span class="mini">${fmt(ses.llamadas)} respuestas · ${fmt(ses.salida)} tok escritos</span>
-        <span class="cifra mono">${fmt(ses.total)}</span></div>
-      <div class="nota">Equivale a ${usd(ses.costo_equiv_usd)} si se pagara por API.</div></div>`;
-
-  if (d.ultimas_delegaciones.length){
-    h += '<div class="card"><div class="etq">Últimas delegaciones a Antigravity</div><table>';
-    d.ultimas_delegaciones.forEach(r => h += `<tr>
-      <td>${r.tarea||''}<div class="mini">${r.fecha} · ${r.categoria||''} ·
-        ${r.estado !== 'SUCCESS' ? '<span class="err">'+r.estado+'</span>' : (r.modelo||'')}</div></td>
-      <td class="num mono">${fmt(r.tokens_total)}<div class="mini mono">${r.segundos||0}s</div></td>
-    </tr>`);
-    h += '</table></div>';
+  // ---- Cupo real de Antigravity ----
+  const ca = d.cupo_antigravity || {};
+  if (ca.ok){
+    h += '<div class="seccion">Cupo de Antigravity · en vivo</div><div class="card">';
+    ca.cubetas.forEach(b => {
+      const col = b.queda <= 10 ? 'var(--err)' : (b.queda <= 35 ? 'var(--api)' : 'var(--ok)');
+      h += `<div class="corte"><span>${b.grupo} · ${b.ventana === 'weekly' ? 'semana' : '5 h'}</span>
+            <span class="mono" style="color:${col}">${b.desactivada ? '—' : Math.round(b.queda)+'% libre'}</span></div>`;
+    });
+    h += `<div class="nota">Lo dice el propio CLI (<span class="mono">agy usage</span>),
+          leído a las ${ca.leido}. El que manda es el semanal.</div></div>`;
+  } else if (ca.motivo){
+    h += `<div class="card"><div class="nota alerta">No se pudo leer el cupo de Antigravity: ${ca.motivo}</div></div>`;
   }
 
-  c.innerHTML = h;
+  // ---- Cortes reales ----
+  if (d.cortes && d.cortes.length){
+    h += '<div class="seccion">Veces que te quedaste sin cupo</div><div class="card">';
+    d.cortes.forEach(c => h += `<div class="corte"><span class="mono">${c.cuando}</span>
+      <span>${c.tipo === 'five_hour' ? 'ventana de 5 h' : 'tope semanal'}</span></div>`);
+    h += '<div class="nota">Medido en los transcripts: son errores 429 reales, no estimación.</div></div>';
+  }
+
+  // ---- Esta conversación ----
+  const ses = d.bolsillos[0].conversacion_actual || {};
+  if (ses.total) h += `<div class="card"><div class="cabe"><span class="nom">Esta conversación</span>
+      <span class="grande mono">${corto(ses.total)}</span></div>
+      <div class="nota">${miles(ses.llamadas)} respuestas · ${corto(ses.salida)} tok escritos ·
+      equivale a ${usd(ses.costo_equiv_usd)} si se pagara por API.</div></div>`;
+
+  document.getElementById('cuerpo').innerHTML = h;
   document.getElementById('pie').textContent =
-    `Últimos ${d.dias} días · ${d.generado} · precios estimados (contexto/precios_modelos.json)`;
+    `${d.generado} · anillos contra topes de contexto/presupuesto_agentes.json`;
 }
 
 async function cargar(){
   try{
-    const r = await fetch('/api/uso', {headers:{'Accept':'application/json'}});
-    if(!r.ok) throw new Error('HTTP ' + r.status);
-    pintar(await r.json());
+    const res = await fetch('/api/uso', {headers:{'Accept':'application/json'}});
+    if(!res.ok) throw new Error('HTTP ' + res.status);
+    pintar(await res.json());
   }catch(e){
     document.getElementById('pie').innerHTML =
-      '<span class="err">No se pudo leer /api/uso: ' + e.message + '</span>';
+      '<span style="color:var(--err)">No se pudo leer /api/uso: ' + e.message + '</span>';
   }
 }
 cargar();

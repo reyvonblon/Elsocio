@@ -1,0 +1,39 @@
+{
+  "_nota": "Denominadores de los anillos. NI Anthropic NI Google publican el cupo en el Mac: el % en vivo lo piden al servidor (app de Claude / Settings de Antigravity). Lo unico que queda en disco son los cortes (429). Editable a mano.",
+  "_claude_medido_2026_12_05": "6 cortes reales de la ventana de 5 h (17-nov x3, 26-nov, 4-dic 23:28). Tokens en las 5 h previas: 1,10M / 3,96M / 3,96M / 4,37M / 2,45M. Techo observado ~4,0M.",
+  "_antigravity_pesos": "Google no publica multiplicadores; dice que el gasto depende del trabajo del agente. Estos pesos son el orden que MIDIO Raymond en su plan: Carbon vacia el plan de una, Neon menos, Hydrogen el que menos. Ojo: los precios de lista por 1M van al reves (Hydrogen 1.50 < Carbon 2 < Neon 3), asi que si el panel no cuadra, el numero a mover es este.",
+  "claude_code": {
+    "unidad": "tokens",
+    "ventana_horas": 5,
+    "techo": 6150977
+  },
+  "antigravity": {
+    "unidad": "plan",
+    "ventana_horas": 5,
+    "techo": 3000000,
+    "pesos": {
+      "Carbon": 3.0,
+      "Neon": 2.0,
+      "Hydrogen": 1.0,
+      "Orchestrator": 2.0,
+      "Claude Opus": 3.0,
+      "Claude Sonnet": 1.5,
+      "_default": 1.5
+    }
+  },
+  "api_propia": {
+    "unidad": "usd",
+    "ventana_horas": 24,
+    "techo": 1.5
+  },
+  "claude_semana": {
+    "techo": 76620534,
+    "unidad": "tokens",
+    "ventana_horas": 168
+  },
+  "_calibrado_claude_semana_techo": "22.202.435 tokens medidos = 29.0% segun la app → techo 76.560.120",
+  "_calibrado": {
+    "claude_code": "2026-12-05 01:48 · 3.260.018 tok medidos = 53.0% segun la app → techo 6.150.977",
+    "claude_semana": "2026-12-05 01:48 · 22.219.955 tok medidos = 29.0% segun la app → techo 76.620.534"
+  }
+}

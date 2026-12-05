@@ -1,0 +1,78 @@
+#!/usr/bin/env python3
+"""Hook de Claude Code: clasifica CADA mensaje de Raymond antes de que Claude lea nada.
+
+Se engancha en `UserPromptSubmit`. Lo que imprime entra al contexto de la sesión, así
+que Claude ve —sin que nadie se lo pida— a qué agente debería ir esa tarea y cuánto
+cupo queda. No decide por Claude ni bloquea nada: avisa.
+
+Dos reglas de oro, porque corre en cada mensaje:
+  - Instantáneo: clasifica con reglas (cero tokens) y lee el cupo de `uso_cache.json`,
+    que deja escrito el panel. Si el caché está rancio, calla lo del cupo en vez de
+    barrer 48 s de transcripts.
+  - Nunca estorba: cualquier error termina en silencio con código 0.
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+
+def main() -> int:
+    try:
+        entrada = json.loads(sys.stdin.read() or "{}")
+    except (json.JSONDecodeError, ValueError):
+        return 0
+    prompt = str(entrada.get("prompt") or "").strip()
+    if not prompt or len(prompt) < 12:
+        return 0
+
+    try:
+        import socio_router
+        import uso_agentes
+    except ImportError:
+        return 0
+
+    try:
+        d = socio_router.clasificar(prompt)
+    except Exception:
+        return 0
+
+    partes = []
+    if d["delegable"]:
+        partes.append(
+            f"[router] Esta tarea es «{d['categoria']}» → conviene delegarla a Antigravity "
+            f"({d['modelo']}, modo {d['modo'] or 'normal'}): {d['razon']}. "
+            f"Ejecutar con: python3 scripts/socio_router.py \"<la tarea>\" --delegar"
+        )
+    else:
+        partes.append(f"[router] Esta tarea es «{d['categoria']}» → la hace Claude aquí: {d['razon']}")
+
+    try:
+        cache = uso_agentes.leer_cache("resumen_hook", 600) or {}
+        anillos = {a["bolsillo"]: a for a in cache.get("anillos") or []}
+        cc, agy = anillos.get("claude_code"), anillos.get("antigravity")
+        if cc:
+            linea = f"[cupo] Claude: {cc['queda']:.0f}% libre"
+            if agy:
+                linea += f" · Antigravity: {agy['queda']:.0f}% libre"
+            proy = cache.get("proyeccion") or {}
+            if cc["queda"] <= 25 and proy.get("lleno_a"):
+                linea += (f". Queda poco: si se para, vuelve completo a las {proy['lleno_a']}. "
+                          f"Delegar lo que se pueda.")
+            partes.append(linea)
+    except Exception:
+        pass
+
+    print("\n".join(partes))
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        raise SystemExit(main())
+    except Exception:
+        raise SystemExit(0)

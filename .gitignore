@@ -1,9 +1,19 @@
 .DS_Store
 .env
+.env.*
+!.env.example
+*.pem
+*.key
+tools/s5/
+.wrangler/
+**/.wrangler/
 data/*.db
 data/*.csv
 data/*.log
 data/*.lock
+data/*.json
+data/muestras_*/
+clientes/
 RELEVO_CONTEXTO_*.md
 panel/mensajes.html
 __pycache__/
@@ -30,6 +40,4 @@ redes/hojas/*
 # regenera sola — son la prueba de como se ve cada objeto del repertorio, y la unica forma
 # de saber si una pieza nueva se parece a las que ya hay sin volver a renderizarlas todas.
 !redes/hojas/lote*.png
-
-# Estado de ejecucion del scout de casos (no es documentacion)
-data/casos_descartados.json
+data/uso_cache.json

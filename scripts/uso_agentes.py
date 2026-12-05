@@ -3,11 +3,12 @@
 
 Tres bolsillos distintos, y confundirlos es lo que hace perder plata:
 
-  1. `api_propia`  → saldo de API de Raymond. Esto SÍ cuesta dólares de verdad.
-     Sale de la tabla `agent_log` (sales_agent.py, content_brain.py).
-  2. `claude_code` → la sesión de Lui. Va por suscripción: los tokens se cuentan
-     para saber en qué se gastan, y el USD es EQUIVALENTE, no un cobro.
-     Sale de los transcripts JSONL de Claude Code (lectura, nunca escritura).
+  1. `api_propia`  → LUI: la IA de El Socio trabajando sola contra la API de
+     Anthropic (sales_agent.py, content_brain.py). Esto SÍ cuesta dólares.
+     Sale de la tabla `agent_log`.
+  2. `claude_code` → CLAUDE: esta sesión, Raymond hablando con Claude Code. Va por
+     suscripción, así que el USD es EQUIVALENTE, no un cobro. Sale de los
+     transcripts JSONL (lectura, nunca escritura).
   3. `antigravity` → plan de Antigravity vía el CLI `agy`. No toca el saldo de API.
      Sale de la tabla `agente_uso` que llena `socio_router.py`.
 
@@ -20,16 +21,26 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import subprocess
 import sys
+import time
 from datetime import datetime, timedelta
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 DB_PATH = PROJECT_ROOT / "data" / "el_socio.db"
 PRECIOS_PATH = PROJECT_ROOT / "contexto" / "precios_modelos.json"
+PRESUPUESTO_PATH = PROJECT_ROOT / "contexto" / "presupuesto_agentes.json"
+# Lo que Raymond LEE en pantalla (app de Claude / Settings de Antigravity). Antigravity
+# no deja consultar su cuota por fuera y casi todo su gasto ocurre dentro del IDE, así
+# que para ese plan el número declarado manda y el panel dice de cuándo es.
+DECLARADO_PATH = PROJECT_ROOT / "data" / "cupo_declarado.json"
 # Claude Code guarda un JSONL por sesión, con el `usage` real de cada respuesta.
 SESIONES_DIR = (Path.home() / ".claude" / "projects"
                 / "-Users-raymondvonblon-Desktop-Proyectos-IA-El-Socio")
+# El límite de 5 h es de la CUENTA, no del proyecto: cuenta lo que se gaste en
+# cualquier carpeta. Por eso la ventana rodante mira todos los proyectos.
+PROYECTOS_DIR = Path.home() / ".claude" / "projects"
 
 
 def _precios() -> dict:
@@ -38,6 +49,283 @@ def _precios() -> dict:
                 if not k.startswith("_")}
     except (OSError, json.JSONDecodeError):
         return {}
+
+
+_CACHE: dict[str, tuple[float, object]] = {}
+CACHE_PATH = PROJECT_ROOT / "data" / "uso_cache.json"
+
+
+def _cache_disco() -> dict:
+    try:
+        return json.loads(CACHE_PATH.read_text())
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
+def _guardar_disco(clave: str, valor) -> None:
+    """El hook del router corre en cada mensaje y no puede barrer 48 s de transcripts.
+    Por eso el panel deja aquí lo ya calculado, y el hook solo lee."""
+    try:
+        datos = _cache_disco()
+        datos[clave] = {"t": time.time(), "v": valor}
+        CACHE_PATH.parent.mkdir(parents=True, exist_ok=True)
+        tmp = CACHE_PATH.with_suffix(".tmp")
+        tmp.write_text(json.dumps(datos, ensure_ascii=False))
+        tmp.replace(CACHE_PATH)
+    except (OSError, TypeError, ValueError):
+        pass
+
+
+def leer_cache(clave: str, max_segundos: int = 300):
+    """Lo último calculado, si no está rancio. Devuelve None si no sirve."""
+    fila = _cache_disco().get(clave)
+    if not fila or time.time() - float(fila.get("t") or 0) > max_segundos:
+        return None
+    return fila.get("v")
+
+
+def _cacheado(clave: str, segundos: int, calcular, *, en_disco: bool = False):
+    """Evita rehacer barridos caros en cada refresco del panel."""
+    ahora = time.time()
+    guardado = _CACHE.get(clave)
+    if guardado and ahora - guardado[0] < segundos:
+        return guardado[1]
+    if en_disco:
+        previo = leer_cache(clave, segundos)
+        if previo is not None:
+            _CACHE[clave] = (ahora, previo)
+            return previo
+    valor = calcular()
+    _CACHE[clave] = (ahora, valor)
+    if en_disco:
+        _guardar_disco(clave, valor)
+    return valor
+
+
+def peso_de_modelo(modelo: str, pesos: dict) -> float:
+    """'Gemini 4 Carbon (Medium)' → peso de Carbon. Lo que no se reconoce usa _default."""
+    for clave, peso in pesos.items():
+        if clave != "_default" and clave.lower() in (modelo or "").lower():
+            return float(peso)
+    return float(pesos.get("_default", 1.0))
+
+
+def consumo_plan_antigravity(horas: int = 5) -> dict:
+    """Consumo del plan en una ventana rodante, pesando cada modelo.
+
+    Antigravity no expone la cuota por API, así que esto es una APROXIMACIÓN con
+    los pesos de `presupuesto_agentes.json`. El número oficial vive en Settings
+    de Antigravity; este sirve para no acercarse al corte a ciegas.
+    """
+    cfg = _presupuestos().get("antigravity") or {}
+    pesos = cfg.get("pesos") or {"_default": 1.0}
+    desde = (datetime.now() - timedelta(hours=horas)).strftime("%Y-%m-%d %H:%M:%S")
+    filas = _filas(
+        "SELECT modelo, SUM(tokens_total) tot FROM agente_uso WHERE fecha >= ? GROUP BY modelo",
+        (desde,),
+    )
+    total = 0.0
+    detalle = []
+    for f in filas:
+        peso = peso_de_modelo(f["modelo"], pesos)
+        unidades = float(f["tot"] or 0) * peso
+        total += unidades
+        detalle.append({"modelo": f["modelo"], "tokens": int(f["tot"] or 0),
+                        "peso": peso, "unidades": round(unidades)})
+    return {"total": round(total), "horas": horas, "detalle": detalle}
+
+
+def ventana_rodante(horas: int = 5) -> dict:
+    """Tokens de Claude Code en las últimas `horas`, en TODOS los proyectos.
+
+    Solo abre archivos tocados dentro de la ventana (mtime), para que el panel
+    pueda refrescar cada minuto sin releer gigas de transcripts.
+    """
+    if not PROYECTOS_DIR.is_dir():
+        return {"total": 0, "por_modelo": {}, "horas": horas}
+    corte = datetime.now().astimezone() - timedelta(hours=horas)
+    limite_mtime = corte.timestamp() - 60
+    total = 0
+    por_modelo: dict[str, int] = {}
+    serie: list[tuple[float, int]] = []  # (epoch, tokens) para proyectar la recuperación
+    for archivo in PROYECTOS_DIR.glob("*/*.jsonl"):
+        try:
+            if archivo.stat().st_mtime < limite_mtime:
+                continue
+            lineas = archivo.read_text(errors="ignore").splitlines()
+        except OSError:
+            continue
+        for linea in lineas:
+            if '"usage"' not in linea:
+                continue
+            try:
+                d = json.loads(linea)
+            except json.JSONDecodeError:
+                continue
+            ts = _fecha(d.get("timestamp"))
+            if not ts or ts < corte:
+                continue
+            msg = d.get("message") or {}
+            uso = msg.get("usage") if isinstance(msg, dict) else None
+            if not isinstance(uso, dict):
+                continue
+            modelo = str(msg.get("model") or "")
+            if modelo.startswith("<"):
+                continue
+            tok = (int(uso.get("input_tokens") or 0)
+                   + int(uso.get("cache_creation_input_tokens") or 0)
+                   + int(uso.get("output_tokens") or 0))
+            total += tok
+            por_modelo[modelo] = por_modelo.get(modelo, 0) + tok
+            serie.append((ts.timestamp(), tok))
+    serie.sort()
+    return {"total": total, "por_modelo": por_modelo, "horas": horas, "serie": serie}
+
+
+def cortes_de_cupo(limite: int = 6) -> list[dict]:
+    """Las veces REALES que Claude Code se quedó sin cupo (429 en el transcript)."""
+    if not PROYECTOS_DIR.is_dir():
+        return []
+    vistos: dict[str, dict] = {}
+    for archivo in PROYECTOS_DIR.glob("*/*.jsonl"):
+        try:
+            lineas = archivo.read_text(errors="ignore").splitlines()
+        except OSError:
+            continue
+        for linea in lineas:
+            if '"quotaLimits"' not in linea:
+                continue
+            try:
+                d = json.loads(linea)
+            except json.JSONDecodeError:
+                continue
+            q = d.get("quotaLimits") or {}
+            if not isinstance(q, dict) or q.get("status") != "rejected":
+                continue
+            ts = _fecha(d.get("timestamp"))
+            if not ts:
+                continue
+            clave = ts.strftime("%Y-%m-%d %H:%M")
+            vistos[clave] = {"cuando": clave, "tipo": q.get("rateLimitType") or ""}
+    return sorted(vistos.values(), key=lambda r: r["cuando"], reverse=True)[:limite]
+
+
+AGY_BIN = Path.home() / ".local" / "bin" / "agy"
+
+
+def cupo_antigravity() -> dict:
+    """Cuota REAL de Antigravity, preguntándosela al CLI (`agy usage --json`).
+
+    Nada declarado a mano: el CLI devuelve `remaining_fraction` y la hora exacta de
+    reinicio de cada cubeta. Son cuatro: semanal y 5 h, para el grupo Gemini y para
+    el grupo Claude/GPT. **El que suele morder es el semanal.**
+    """
+    if not AGY_BIN.is_file():
+        return {"ok": False, "motivo": "falta el CLI agy", "cubetas": []}
+    try:
+        proc = subprocess.run([str(AGY_BIN), "usage", "--json"], capture_output=True,
+                              text=True, timeout=45)
+        datos = json.loads((proc.stdout or "").strip() or "{}")
+    except (subprocess.SubprocessError, OSError, json.JSONDecodeError):
+        return {"ok": False, "motivo": "agy usage no respondió", "cubetas": []}
+
+    cubetas = []
+    for grupo in ((datos.get("command") or {}).get("data") or {}).get("groups") or []:
+        for b in grupo.get("buckets") or []:
+            cubetas.append({
+                "id": b.get("id", ""), "grupo": grupo.get("name", ""),
+                "ventana": b.get("window", ""),
+                "queda": round(float(b.get("remaining_fraction") or 0) * 100, 1),
+                "desactivada": bool(b.get("disabled")),
+                "reset": b.get("reset_time", ""),
+                "texto": b.get("description", ""),
+            })
+    return {"ok": bool(cubetas), "motivo": "", "cubetas": cubetas,
+            "leido": datetime.now().strftime("%H:%M")}
+
+
+def _reset_legible(iso: str) -> str:
+    try:
+        t = datetime.fromisoformat(str(iso).replace("Z", "+00:00")).astimezone()
+    except ValueError:
+        return ""
+    faltan = t - datetime.now().astimezone()
+    horas = int(faltan.total_seconds() // 3600)
+    if horas >= 24:
+        return f"en {horas // 24}d {horas % 24}h"
+    if horas >= 1:
+        return f"en {horas}h"
+    return "en menos de 1 h"
+
+
+def declarado() -> dict:
+    try:
+        return json.loads(DECLARADO_PATH.read_text())
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
+def anillo_antigravity(cupo: dict | None = None) -> dict:
+    """Antigravity: el límite que muerde es el SEMANAL de Gemini, no el de 5 h."""
+    cupo = cupo if cupo is not None else cupo_antigravity()
+    semanal = next((c for c in cupo["cubetas"]
+                    if c["id"] == "gemini-weekly"), None)
+    queda = float(semanal["queda"]) if semanal else 0.0
+    return {"bolsillo": "antigravity", "etiqueta": "Antigravity · semana (Gemini)",
+            "corto": "Antigravity", "unidad": "pct", "usado": round(100 - queda, 1),
+            "tope": 100, "porcentaje": round(100 - queda, 1), "queda": round(queda, 1),
+            "porcentaje_dibujo": round(queda, 1), "restante": queda, "horas": 168,
+            "reset": _reset_legible(semanal["reset"]) if semanal else "",
+            "sin_tope": not semanal, "pasado": False, "cobra": False,
+            "en_vivo": bool(semanal)}
+
+
+def _presupuestos() -> dict:
+    """Cupo DIARIO que fijó Raymond. Nadie publica el límite real en el Mac, así
+    que los anillos se llenan contra esto y el panel lo dice con todas las letras."""
+    try:
+        return {k: v for k, v in json.loads(PRESUPUESTO_PATH.read_text()).items()
+                if not k.startswith("_")}
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
+def _anillos(bolsillos: list[dict], ventana: dict | None = None) -> list[dict]:
+    """Un anillo por bolsillo, estilo anillos de actividad: cuánto del cupo va gastado."""
+    presu = _presupuestos()
+    salida = []
+    for b in bolsillos:
+        cfg = presu.get(b["bolsillo"]) or {}
+        unidad = cfg.get("unidad", "tokens")
+        horas = int(cfg.get("ventana_horas") or 24)
+        tope = float(cfg.get("techo") or 0)
+        if b["bolsillo"] == "claude_code" and ventana is not None:
+            usado = float(ventana["total"])  # ventana rodante real de 5 h
+        elif unidad == "plan":
+            usado = float(consumo_plan_antigravity(horas)["total"])
+        elif unidad == "usd":
+            usado = float(b.get("costo_hoy_usd", 0))
+        else:
+            usado = float(b["total_hoy"])
+        pct = round(usado / tope * 100, 1) if tope > 0 else 0.0
+        queda = round(max(0.0, 100.0 - pct), 1)
+        salida.append({
+            "bolsillo": b["bolsillo"],
+            "etiqueta": b["etiqueta"],
+            "corto": b.get("corto", b["etiqueta"]),
+            "unidad": unidad,
+            "usado": usado,
+            "tope": tope,
+            "porcentaje": pct,          # gastado
+            "queda": queda,             # lo que el anillo dibuja
+            "horas": horas,
+            "porcentaje_dibujo": queda,
+            "restante": max(0.0, tope - usado),
+            "pasado": pct > 100,
+            "sin_tope": tope <= 0,
+            "cobra": b["cobra"],
+        })
+    return salida
 
 
 def _tarifa(modelo: str, precios: dict) -> dict:
@@ -127,13 +415,15 @@ def uso_claude_code(dias: int = 7) -> dict:
     modelos = sorted(por_modelo.values(), key=lambda f: f["total"], reverse=True)
     return {
         "bolsillo": "claude_code",
-        "etiqueta": "Lui (Claude Code)",
+        "etiqueta": "Claude (esta sesión)",
+        "corto": "Claude",
         "cobra": False,
-        "nota": "Va por suscripción: el USD es equivalente, no un cobro.",
+        "nota": "Tu sesión conmigo. Va por suscripción: el USD es equivalente, no un cobro.",
         "modelos": modelos,
         "total_tokens": sum(f["total"] for f in modelos),
         "total_hoy": sum(f["hoy_total"] for f in modelos),
         "costo_equiv_usd": round(sum(f["costo_equiv_usd"] for f in modelos), 2),
+        "costo_hoy_usd": 0.0,
         "conversacion_actual": sesion_actual.get("sesion") or {},
         "vacio": not modelos,
     }
@@ -179,12 +469,14 @@ def uso_antigravity(dias: int = 7) -> dict:
     return {
         "bolsillo": "antigravity",
         "etiqueta": "Antigravity (agy)",
+        "corto": "Antigravity",
         "cobra": False,
         "nota": "Sale del plan de Antigravity. No toca el saldo de API.",
         "modelos": filas,
         "total_tokens": sum(int(f["total"] or 0) for f in filas),
         "total_hoy": sum(int(f["hoy_total"] or 0) for f in filas),
         "costo_equiv_usd": 0.0,
+        "costo_hoy_usd": 0.0,
         "fallos": sum(int(f["fallos"] or 0) for f in filas),
         "vacio": not filas,
     }
@@ -220,9 +512,10 @@ def uso_api_propia(dias: int = 7) -> dict:
         f["costo_equiv_usd"] = round(float(f["costo"] or 0), 4)
     return {
         "bolsillo": "api_propia",
-        "etiqueta": "API propia (saldo real)",
+        "etiqueta": "Lui (API de Anthropic)",
+        "corto": "Lui",
         "cobra": True,
-        "nota": "Esto sí descuenta dólares del saldo de Raymond.",
+        "nota": "Lui trabajando solo. Esto sí descuenta dólares del saldo.",
         "modelos": filas,
         "total_tokens": sum(int(f["total"] or 0) for f in filas),
         "total_hoy": sum(int(f["hoy_total"] or 0) for f in filas),
@@ -232,8 +525,141 @@ def uso_api_propia(dias: int = 7) -> dict:
     }
 
 
+def _hhmm(epoch: float) -> str:
+    return datetime.fromtimestamp(epoch).strftime("%I:%M %p").lstrip("0").lower()
+
+
+def anillo_semana() -> dict:
+    """El segundo medidor de Claude: el tope SEMANAL, que es otro contador aparte
+    de la ventana de 5 h. Son dos límites distintos y confundirlos despista."""
+    cfg = _presupuestos().get("claude_semana") or {}
+    techo = float(cfg.get("techo") or 0)
+    usado = float(_cacheado("ventana168h", 900,
+                            lambda: ventana_rodante(168), en_disco=True)["total"])
+    pct = round(usado / techo * 100, 1) if techo > 0 else 0.0
+    return {"bolsillo": "claude_semana", "etiqueta": "Claude · semana", "corto": "Semana",
+            "unidad": "tokens", "usado": usado, "tope": techo,
+            "porcentaje": pct, "queda": round(max(0.0, 100.0 - pct), 1),
+            "porcentaje_dibujo": round(max(0.0, 100.0 - pct), 1),
+            "restante": max(0.0, techo - usado), "horas": 168,
+            "sin_tope": techo <= 0, "pasado": pct > 100, "cobra": False}
+
+
+def proyeccion(ventana: dict) -> dict:
+    """¿Hasta cuándo alcanza y cuándo vuelve el cupo? En horas de reloj, no en %.
+
+    El cupo de 5 h no se 'resetea' a una hora fija: es una ventana que corre. Lo
+    que gastaste hace 5 h se te devuelve solo. Con la línea de tiempo real se
+    puede decir a qué hora vuelves a tener la mitad y a qué hora está lleno.
+    """
+    cfg = _presupuestos().get("claude_code") or {}
+    techo = float(cfg.get("techo") or 0)
+    horas = int(cfg.get("ventana_horas") or 5)
+    serie = ventana.get("serie") or []
+    ahora = time.time()
+    gastado = float(ventana["total"])
+    restante = max(0.0, techo - gastado)
+    ritmo_h = _cacheado("ventana1h", 90, lambda: ventana_rodante(1))["total"]
+
+    def gasto_en(futuro: float) -> float:
+        """Cuánto seguiría contando la ventana en ese momento si no gastas más."""
+        desde = futuro - horas * 3600
+        return sum(tok for t, tok in serie if t >= desde)
+
+    mitad_a = lleno_a = None
+    for minutos in range(0, horas * 60 + 10, 10):
+        f = ahora + minutos * 60
+        g = gasto_en(f)
+        if mitad_a is None and g <= techo * 0.5:
+            mitad_a = f
+        if g <= techo * 0.05:
+            lleno_a = f
+            break
+    if lleno_a is None and serie:
+        lleno_a = serie[-1][0] + horas * 3600
+
+    agota_a = ahora + (restante / ritmo_h * 3600) if ritmo_h > 0 and restante > 0 else None
+    return {
+        "gastado": int(gastado), "techo": int(techo), "restante": int(restante),
+        "ritmo_hora": int(ritmo_h),
+        "agota_a": _hhmm(agota_a) if agota_a else None,
+        "minutos_restantes": int(restante / ritmo_h * 60) if ritmo_h > 0 else None,
+        "mitad_a": _hhmm(mitad_a) if mitad_a else None,
+        "lleno_a": _hhmm(lleno_a) if lleno_a else None,
+        "parado": ritmo_h <= 0,
+    }
+
+
+def consejos(ventana: dict, proy: dict, bolsillos: list[dict], anillos: list[dict]) -> list[str]:
+    """Sugerencias con NÚMEROS de Raymond, no consejos genéricos de manual."""
+    out: list[str] = []
+    por_modelo = ventana.get("por_modelo") or {}
+    total = sum(por_modelo.values()) or 1
+    opus = sum(v for k, v in por_modelo.items() if "opus" in k)
+    pct_opus = round(opus / total * 100)
+    claude_a = next((a for a in anillos if a["bolsillo"] == "claude_code"), None)
+    agy_a = next((a for a in anillos if a["bolsillo"] == "antigravity"), None)
+
+    if claude_a and claude_a["queda"] <= 25:
+        out.append(f"Te queda poco cupo ({claude_a['queda']:.0f}%). Si no es urgente, "
+                   f"para un rato: a las {proy['lleno_a']} lo tienes completo otra vez.")
+    if pct_opus >= 55 and opus > 0:
+        ahorro = round(opus * 0.6 / 1e6, 1)
+        out.append(f"El {pct_opus}% del cupo se fue en Opus. Si las lecturas y búsquedas "
+                   f"las hiciera Sonnet o Antigravity, recuperarías como {ahorro}M de tokens.")
+    cupo_agy = _cacheado("cupo_agy", 120, cupo_antigravity, en_disco=True)
+    tercero = next((c for c in cupo_agy["cubetas"] if c["id"] == "3p-weekly"), None)
+    agy_claude = tercero["queda"] if tercero else None
+    if agy_a and not agy_a.get("sin_tope"):
+        if agy_a["queda"] <= 15:
+            out.append(f"A Antigravity le queda {agy_a['queda']:.0f}% de la SEMANA "
+                       f"({agy_a.get('reset') or 'sin fecha de reinicio'}). No es la salida "
+                       f"fácil: guárdalo para una tarea grande, no para preguntas sueltas.")
+        elif claude_a and claude_a["queda"] <= 40:
+            out.append(f"Antigravity tiene {agy_a['queda']:.0f}% de su semana libre y a mí me "
+                       f"queda {claude_a['queda']:.0f}%. Mándale las lecturas y los resúmenes: "
+                       f"python3 scripts/socio_router.py \"la tarea\" --delegar")
+    if agy_claude is not None and agy_claude <= 0:
+        out.append("Los modelos Claude dentro de Antigravity están en 0% esta semana: "
+                   "por ahí no hay nada que rascar hasta que reinicien.")
+    if proy.get("minutos_restantes") is not None and proy["minutos_restantes"] < 45 \
+            and not proy["parado"]:
+        out.append(f"Al ritmo de ahora el cupo se acaba cerca de las {proy['agota_a']}. "
+                   f"Lo que no sea urgente, déjalo para después de las {proy['mitad_a']}.")
+    if proy.get("parado"):
+        out.append("Ahora mismo no se está gastando nada: el cupo se está recuperando solo.")
+    if not out:
+        out.append("Vas bien de cupo. Nada que optimizar ahora mismo.")
+    return out
+
+
+def _ritmo(ventana: dict, claude: dict) -> dict:
+    """A este ritmo, ¿cuánto falta para el corte? Mide la ÚLTIMA hora, no la media
+    de las cinco: lo que importa es el ritmo al que se va ahora mismo."""
+    cfg = _presupuestos().get("claude_code") or {}
+    techo = float(cfg.get("techo") or 0)
+    ultima_hora = _cacheado("ventana1h", 90, lambda: ventana_rodante(1))["total"]
+    restante = max(0.0, techo - float(ventana["total"]))
+    if ultima_hora <= 0 or techo <= 0:
+        return {"tokens_hora": int(ultima_hora), "restante": int(restante),
+                "minutos": None, "nota": "sin ritmo medible en la última hora"}
+    minutos = int(restante / ultima_hora * 60)
+    return {"tokens_hora": int(ultima_hora), "restante": int(restante),
+            "minutos": minutos,
+            "nota": f"a {int(ultima_hora):,} tok/h quedan ~{minutos} min de cupo".replace(",", ".")}
+
+
 def resumen(dias: int = 7) -> dict:
-    bolsillos = [uso_claude_code(dias), uso_antigravity(dias), uso_api_propia(dias)]
+    bolsillos = [_cacheado(f"cc{dias}", 90, lambda: uso_claude_code(dias)),
+                 uso_antigravity(dias), uso_api_propia(dias)]
+    ventana = _cacheado("ventana5h", 90, lambda: ventana_rodante(5))
+    cortes = _cacheado("cortes", 1800, cortes_de_cupo)
+    anil = _anillos(bolsillos, ventana)
+    anil.insert(1, anillo_semana())
+    cupo_agy = _cacheado("cupo_agy", 120, cupo_antigravity, en_disco=True)
+    anil = [anillo_antigravity(cupo_agy) if a["bolsillo"] == "antigravity" else a
+            for a in anil]
+    proy = proyeccion(ventana)
     total = sum(b["total_tokens"] for b in bolsillos) or 1
     for b in bolsillos:
         b["porcentaje"] = round(b["total_tokens"] / total * 100, 1)
@@ -246,6 +672,17 @@ def resumen(dias: int = 7) -> dict:
         "generado": datetime.now().strftime("%Y-%m-%d %H:%M"),
         "dias": dias,
         "bolsillos": bolsillos,
+        "anillos": anil,
+        "plan_antigravity": consumo_plan_antigravity(5),
+        "cupo_antigravity": cupo_agy,
+        "ritmo": _ritmo(ventana, bolsillos[0]),
+        "proyeccion": proy,
+        "consejos": consejos(ventana, proy, bolsillos, anil),
+        "cache_escrito": _guardar_disco("resumen_hook",
+                                        {"anillos": anil, "proyeccion": proy}) or True,
+        "ventana_5h": {k: v for k, v in ventana.items() if k != "serie"},
+        "cortes": cortes,
+        "presupuesto_es_tuyo": True,
         "gasto_real_usd": next(b["costo_equiv_usd"] for b in bolsillos
                                if b["bolsillo"] == "api_propia"),
         "ultimas_delegaciones": ultimas,

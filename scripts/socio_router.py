@@ -143,11 +143,32 @@ def _decision(categoria: str, destino: str, modo: str, razon: str, tarea: str) -
     }
 
 
-def delegar(tarea: str, *, decision: dict | None = None, timeout: int = 900) -> dict:
+def cupo_antigravity_libre() -> dict:
+    """Cuánto le queda al plan de Antigravity, según el propio CLI. No se delega a
+    ciegas: el límite que muerde es el SEMANAL, y cuando está en cero la llamada
+    falla igual, pero después de hacer esperar a Raymond."""
+    try:
+        import uso_agentes
+        cupo = uso_agentes._cacheado("cupo_agy", 120, uso_agentes.cupo_antigravity,
+                                     en_disco=True)
+    except Exception:
+        return {"ok": False, "semanal": None}
+    semanal = next((c for c in cupo.get("cubetas") or [] if c["id"] == "gemini-weekly"), None)
+    return {"ok": bool(semanal), "semanal": semanal["queda"] if semanal else None,
+            "reset": semanal.get("reset", "") if semanal else ""}
+
+
+def delegar(tarea: str, *, decision: dict | None = None, timeout: int = 900,
+            forzar: bool = False) -> dict:
     """Ejecuta la tarea en Antigravity y registra el consumo real en la BD."""
     decision = decision or clasificar(tarea)
     if not decision["delegable"]:
         return {**decision, "status": "NO_DELEGABLE", "response": "", "usage": {}}
+    cupo = cupo_antigravity_libre()
+    if cupo["ok"] and cupo["semanal"] is not None and cupo["semanal"] < 3 and not forzar:
+        return {**decision, "status": "SIN_CUPO", "usage": {},
+                "response": f"Antigravity tiene {cupo['semanal']}% de su cupo semanal. "
+                            f"No vale la pena gastarlo aquí. Con --forzar se manda igual."}
     if not AGY_BIN.is_file():
         return {**decision, "status": "SIN_AGY",
                 "response": "Falta el CLI agy en ~/.local/bin/agy", "usage": {}}
@@ -210,6 +231,8 @@ def main() -> int:
     ap.add_argument("tarea", nargs="?", default="", help="qué se quiere hacer")
     ap.add_argument("--delegar", action="store_true", help="ejecutar en Antigravity")
     ap.add_argument("--resumen", action="store_true", help="consumo de los últimos 7 días")
+    ap.add_argument("--forzar", action="store_true",
+                    help="delegar aunque a Antigravity le quede poco cupo")
     args = ap.parse_args()
 
     if args.resumen:
@@ -239,7 +262,7 @@ def main() -> int:
             print("\n⛔ No se delega: esta tarea la hace Lui.")
             return 0
         print("\n⏳ Delegando a Antigravity...\n")
-        r = delegar(args.tarea, decision=d)
+        r = delegar(args.tarea, decision=d, forzar=args.forzar)
         print(r["response"] or f"(sin respuesta — status {r['status']})")
         u = r.get("usage") or {}
         print(f"\n[{r['status']}] {r.get('segundos', 0)}s · "
