@@ -41,13 +41,22 @@ def main() -> int:
     except Exception:
         return 0
 
+    SUBAGENTE = {"lector": "lector (Haiku, solo lee)",
+                 "programador": "programador (Sonnet, escribe código)"}
+    local = d.get("fallback_local") or "lui"
+
     partes = []
     if d["delegable"]:
-        partes.append(
-            f"[router] Esta tarea es «{d['categoria']}» → conviene delegarla a Antigravity "
-            f"({d['modelo']}, modo {d['modo'] or 'normal'}): {d['razon']}. "
-            f"Ejecutar con: python3 scripts/socio_router.py \"<la tarea>\" --delegar"
-        )
+        linea = (f"[router] Esta tarea es «{d['categoria']}» → conviene delegarla a Antigravity "
+                 f"({d['modelo']}, modo {d['modo'] or 'normal'}): {d['razon']}. "
+                 f"Ejecutar con: python3 scripts/socio_router.py \"<la tarea>\" --delegar")
+        if local in SUBAGENTE:
+            linea += (f". Si vuelve SIN_CUPO/ERROR: NO lo hace Opus — va al subagente "
+                      f"{SUBAGENTE[local]} con la herramienta Agent.")
+        partes.append(linea)
+    elif local in SUBAGENTE:
+        partes.append(f"[router] Esta tarea es «{d['categoria']}» → al subagente "
+                      f"{SUBAGENTE[local]} con la herramienta Agent, no a Opus: {d['razon']}")
     else:
         partes.append(f"[router] Esta tarea es «{d['categoria']}» → la hace Claude aquí: {d['razon']}")
 

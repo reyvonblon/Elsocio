@@ -17,7 +17,22 @@
       "mcp__Claude_Browser__read_page",
       "mcp__Claude_Browser__get_page_text",
       "mcp__Claude_Browser__preview_resize",
-      "mcp__ccd_session__mark_chapter"
+      "mcp__ccd_session__mark_chapter",
+      "Bash(python3 scripts/socio_router.py *)",
+      "Bash(/Users/raymondvonblon/.local/bin/agy models)",
+      "Bash(/Users/raymondvonblon/.local/bin/agy usage)",
+      "Bash(git add *)",
+      "Bash(git commit *)",
+      "Bash(git status*)",
+      "Bash(grep *)",
+      "Bash(find *)",
+      "Bash(ls *)",
+      "Bash(wc *)",
+      "Bash(sed -n *)",
+      "Bash(head *)",
+      "Bash(tail *)",
+      "Bash(python3 -m json.tool *)",
+      "Bash(python3 -m unittest discover *)"
     ]
   },
   "hooks": {
@@ -26,7 +41,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"$CLAUDE_PROJECT_DIR/scripts/registrar_pulso_claude.py\"",
+            "command": "D=\"$CLAUDE_PROJECT_DIR/scripts\"; [ -f \"$D/registrar_pulso_claude.py\" ] || D=\"/Users/raymondvonblon/Desktop/Proyectos_IA/El Socio/scripts\"; [ -f \"$D/registrar_pulso_claude.py\" ] && python3 \"$D/registrar_pulso_claude.py\" || true",
             "timeout": 3
           }
         ]
@@ -35,7 +50,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"$CLAUDE_PROJECT_DIR/scripts/hook_router.py\"",
+            "command": "D=\"$CLAUDE_PROJECT_DIR/scripts\"; [ -f \"$D/hook_router.py\" ] || D=\"/Users/raymondvonblon/Desktop/Proyectos_IA/El Socio/scripts\"; [ -f \"$D/hook_router.py\" ] && python3 \"$D/hook_router.py\" || true",
             "timeout": 5
           }
         ]
@@ -47,7 +62,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"$CLAUDE_PROJECT_DIR/scripts/registrar_pulso_claude.py\"",
+            "command": "D=\"$CLAUDE_PROJECT_DIR/scripts\"; [ -f \"$D/registrar_pulso_claude.py\" ] || D=\"/Users/raymondvonblon/Desktop/Proyectos_IA/El Socio/scripts\"; [ -f \"$D/registrar_pulso_claude.py\" ] && python3 \"$D/registrar_pulso_claude.py\" || true",
             "timeout": 3
           }
         ]
@@ -59,7 +74,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"$CLAUDE_PROJECT_DIR/scripts/registrar_pulso_claude.py\"",
+            "command": "D=\"$CLAUDE_PROJECT_DIR/scripts\"; [ -f \"$D/registrar_pulso_claude.py\" ] || D=\"/Users/raymondvonblon/Desktop/Proyectos_IA/El Socio/scripts\"; [ -f \"$D/registrar_pulso_claude.py\" ] && python3 \"$D/registrar_pulso_claude.py\" || true",
             "timeout": 3
           }
         ]
@@ -70,7 +85,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"$CLAUDE_PROJECT_DIR/scripts/registrar_pulso_claude.py\"",
+            "command": "D=\"$CLAUDE_PROJECT_DIR/scripts\"; [ -f \"$D/registrar_pulso_claude.py\" ] || D=\"/Users/raymondvonblon/Desktop/Proyectos_IA/El Socio/scripts\"; [ -f \"$D/registrar_pulso_claude.py\" ] && python3 \"$D/registrar_pulso_claude.py\" || true",
             "timeout": 3
           }
         ]
@@ -81,11 +96,16 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"$CLAUDE_PROJECT_DIR/scripts/registrar_pulso_claude.py\"",
+            "command": "D=\"$CLAUDE_PROJECT_DIR/scripts\"; [ -f \"$D/registrar_pulso_claude.py\" ] || D=\"/Users/raymondvonblon/Desktop/Proyectos_IA/El Socio/scripts\"; [ -f \"$D/registrar_pulso_claude.py\" ] && python3 \"$D/registrar_pulso_claude.py\" || true",
             "timeout": 3
           }
         ]
       }
     ]
+  },
+  "statusLine": {
+    "type": "command",
+    "command": "D=\"$CLAUDE_PROJECT_DIR/scripts\"; [ -f \"$D/statusline.py\" ] || D=\"/Users/raymondvonblon/Desktop/Proyectos_IA/El Socio/scripts\"; [ -f \"$D/statusline.py\" ] && python3 \"$D/statusline.py\" || true",
+    "padding": 0
   }
 }

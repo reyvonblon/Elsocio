@@ -49,6 +49,15 @@ MODELOS = {
     "neon": "Gemini 4 Neon (High)",
 }
 
+# `agy --model` NO acepta el nombre bonito: quiere el id de `agy models`.
+# El esfuerzo (low/medium/high) viene pegado al id, no va en --effort.
+MODELOS_ID = {
+    "hydrogen": "gemini-4-hydrogen-low",
+    "hydrogen_medium": "gemini-4-hydrogen-medium",
+    "carbon": "gemini-4-carbon-medium",
+    "neon": "gemini-4-neon-high",
+}
+
 # Cada categoría: (patrones, destino, modo de ejecución, razón para el panel).
 # El orden importa: la primera que coincide gana, y las protegidas van primero
 # para que "escribe el correo del nicho de reels" no caiga en "código".
@@ -99,6 +108,23 @@ REGLAS: list[tuple[str, tuple[str, ...], str, str, str]] = [
     ),
 ]
 
+# Si Antigravity no tiene cupo, el plan B NO es Opus: es un subagente local, que
+# gasta la misma suscripción de Claude Code pero a precio de Haiku o Sonnet.
+#   lector      → Haiku, solo lee (Read/Glob/Grep/Bash). Investigar y resumir.
+#   programador → Sonnet, escribe código acotado.
+#   lui         → Opus. Solo lo que de verdad necesita cabeza: venta, precio, nicho,
+#                 reel, decisiones, y revisar/integrar lo que devuelven los subagentes.
+FALLBACK_LOCAL = {
+    "busqueda_literal": "shell",
+    "lectura": "lector",
+    "codigo_simple": "programador",
+    "codigo_avanzado": "programador",
+    "venta": "lui",
+    "negocio": "lui",
+    "contenido": "lui",
+    "sin_clasificar": "lui_con_lector",
+}
+
 _UMBRAL_TAREA_LARGA = 220  # caracteres: una tarea muy descrita suele ser trabajo real
 
 # "resume scripts/reel_plan.py" es leer CÓDIGO, no hacer un reel. Si la tarea nombra
@@ -110,13 +136,23 @@ _RE_RUTA_CODIGO = re.compile(
 )
 _CATEGORIAS_NO_APLICAN_CON_RUTA = {"contenido"}
 
+# "mis prompts estan bloqueados por hooks" NO es contenido de marca: la palabra
+# "hook" vale para el gancho de un reel y para un hook de Claude Code. Si la tarea
+# habla de fierros, la regla de contenido no aplica.
+_RE_TECNICO = re.compile(
+    r"\b(?:hooks?|settings|permisos?|json|cli|claude ?code|antigravity|script|repo|"
+    r"commit|git|terminal|bash|python|sqlite|bd|base de datos|api|token de|"
+    r"configuraci[oó]n|instalar|error|traceback|falla el|no corre|no abre)\b"
+)
+
 
 def clasificar(tarea: str) -> dict:
     """Decide destino SIN gastar un solo token. Reglas, no modelo."""
     t = tarea.strip().lower()
     nombra_archivo = bool(_RE_RUTA_CODIGO.search(t))
+    es_tecnica = bool(_RE_TECNICO.search(t))
     for categoria, patrones, destino, modo, razon in REGLAS:
-        if nombra_archivo and categoria in _CATEGORIAS_NO_APLICAN_CON_RUTA:
+        if (nombra_archivo or es_tecnica) and categoria in _CATEGORIAS_NO_APLICAN_CON_RUTA:
             continue
         if any(p in t for p in patrones):
             return _decision(categoria, destino, modo, razon, tarea)
@@ -134,6 +170,8 @@ def _decision(categoria: str, destino: str, modo: str, razon: str, tarea: str) -
         "categoria": categoria,
         "destino": destino,
         "modelo": MODELOS.get(destino, ""),
+        "modelo_id": MODELOS_ID.get(destino, ""),
+        "fallback_local": FALLBACK_LOCAL.get(categoria, "lui"),
         "modo": modo,
         "razon": razon,
         "delegable": destino in MODELOS,
@@ -173,10 +211,15 @@ def delegar(tarea: str, *, decision: dict | None = None, timeout: int = 900,
         return {**decision, "status": "SIN_AGY",
                 "response": "Falta el CLI agy en ~/.local/bin/agy", "usage": {}}
 
-    cmd = [str(AGY_BIN), "-p", tarea, "--model", decision["modelo"],
+    cmd = [str(AGY_BIN), "-p", tarea,
+           "--model", decision.get("modelo_id") or MODELOS_ID.get(decision["destino"], ""),
            "--output-format", "json"]
     if decision["modo"]:
         cmd += ["--mode", decision["modo"]]
+    if decision["modo"] == "plan":
+        # En modo plan el agente propone pero no escribe el repo. Sin esto, en
+        # print mode se cuelga esperando un permiso que nadie va a aprobar.
+        cmd += ["--dangerously-skip-permissions"]
 
     entorno = dict(os.environ)
     entorno["PATH"] = f"{Path.home()/'.local'/'bin'}:{entorno.get('PATH','')}"

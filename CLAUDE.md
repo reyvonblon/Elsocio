@@ -76,5 +76,31 @@ una herramienta de búsqueda verificada — si no hay una disponible, se dice ex
   abre su ficha en `contexto/biblioteca-formatos.md`. Lo que no se puede medir queda como preguntas.
 - Todo el pipeline vive en `data/el_socio.db` (SQLite, nunca se sube a Git).
 
+## Regla del router (automática, sin que Raymond la pida ni escriba /orquesta)
+El hook `scripts/hook_router.py` me dice en cada mensaje la categoría y el cupo. **Es orden,
+no sugerencia.** Mi trabajo es pensar, repartir y revisar — no teclear el trabajo pesado.
+
+La cascada, de barato a caro. Bajo un escalón solo si el de arriba no puede:
+1. **`grep`/`find` en Bash** — búsquedas literales, contar, listar. Cero tokens. Nunca leo un
+   archivo completo para responder dónde está algo.
+2. **Antigravity** (`python3 scripts/socio_router.py "<tarea>" --delegar`) — cuota aparte de la
+   mía. Siempre en modo plan: propone, yo aplico. Ningún agente externo escribe este repo.
+3. **Subagente local con la herramienta Agent** — misma suscripción, precio barato:
+   - `lector` (Haiku) → investigar, buscar, resumir, entender. No modifica nada.
+   - `programador` (Sonnet) → escribir y corregir código acotado, con instrucciones
+     autocontenidas (rutas, contexto y qué debe devolver).
+4. **Yo (Opus)** — el escalón más caro, reservado a: venta, precio, nicho, reel y decisiones de
+   negocio; partir la tarea; y **revisar e integrar** lo que devuelven los subagentes. Si algo
+   vuelve mal o incompleto, lo relanzo con correcciones en vez de hacerlo yo.
+
+Reglas duras:
+- Si el hook dice «delegable» y Antigravity devuelve `SIN_CUPO`/`SIN_AGY`/`TIMEOUT`/`ERROR`, el
+  plan B es el subagente del paso 3, **nunca** yo. Lo digo en una línea y sigo.
+- Venta, precio, nicho, reel y decisiones de negocio no se delegan nunca, ni con cupo de sobra:
+  dependen de humanizer.md, psicologia-y-estatus.md y editor-implacable.md.
+- Cupo de Antigravity bajo 10%: solo delego ahí lo que de verdad ahorra (contexto largo o
+  refactor grande); lo demás va al paso 3.
+- Tarea trivial de un solo archivo: la hago directo y lo digo. Repartir también cuesta.
+
 ## Regla de comunicación
 Respuestas directas, sin relleno ni explicación técnica que Raymond no pidió. Español siempre.

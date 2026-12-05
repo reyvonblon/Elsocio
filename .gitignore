@@ -47,3 +47,6 @@ redes/hojas/*
 # de saber si una pieza nueva se parece a las que ya hay sin volver a renderizarlas todas.
 !redes/hojas/lote*.png
 data/uso_cache.json
+
+# copias de seguridad de ediciones puntuales
+*.bak
