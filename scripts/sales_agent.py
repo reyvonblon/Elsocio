@@ -1408,6 +1408,12 @@ class AgenteVentas:
                     "Escríbele en español natural, directo y neutro (sin modismos exclusivos de Colombia ni "
                     "asumir que está en Medellín/Bogotá). Respeta su tiempo y enfócate en el resultado concreto.\n"
                 )
+            elif mercado_lead == "ES":
+                guia_mercado = (
+                    "\nMERCADO ESPAÑA: este prospecto opera en España. "
+                    "Escríbele en español natural y profesional para España (sin modismos colombianos ni "
+                    "asumir que está en Colombia). Tono cercano pero respetuoso, directo al resultado concreto.\n"
+                )
             guia_kdp = ""
             if (nicho_efectivo or "").strip() == "autores-kdp-amazon":
                 guia_kdp = (

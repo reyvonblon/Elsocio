@@ -5,7 +5,8 @@
   "claude_code": {
     "unidad": "tokens",
     "ventana_horas": 5,
-    "techo": 6150977
+    "techo": 5448304,
+    "reinicio": "04:30"
   },
   "antigravity": {
     "unidad": "plan",
@@ -27,13 +28,15 @@
     "techo": 1.5
   },
   "claude_semana": {
-    "techo": 76620534,
+    "techo": 74742533,
     "unidad": "tokens",
-    "ventana_horas": 168
+    "ventana_horas": 168,
+    "reinicio": "viernes 13:00"
   },
   "_calibrado_claude_semana_techo": "22.202.435 tokens medidos = 29.0% segun la app → techo 76.560.120",
   "_calibrado": {
-    "claude_code": "2026-12-05 01:48 · 3.260.018 tok medidos = 53.0% segun la app → techo 6.150.977",
-    "claude_semana": "2026-12-05 01:48 · 22.219.955 tok medidos = 29.0% segun la app → techo 76.620.534"
-  }
+    "claude_code": "2026-12-05 02:04 · 3.377.949 tok medidos = 62.0% segun la app → techo 5.448.304",
+    "claude_semana": "2026-12-05 02:04 · 22.422.760 tok medidos = 30.0% segun la app → techo 74.742.533"
+  },
+  "_reinicios": "Horas de reinicio que muestra la app de Claude. El cupo de 5 h NO es una ventana rodante: se restablece a una hora fija. Si la app muestra otra, se cambia aqui."
 }

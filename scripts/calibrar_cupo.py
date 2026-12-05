@@ -45,11 +45,35 @@ def _escribir(p: Path, datos: dict) -> None:
     p.write_text(json.dumps(datos, ensure_ascii=False, indent=2) + "\n")
 
 
+def _guardar_lectura(horas: int, pct: float, por_modelo: dict) -> None:
+    """Cada lectura real se guarda con el desglose por modelo: es lo que permite
+    despejar después cuánto pesa Opus de más y dejar de errar siempre igual."""
+    opus = sum(v for k, v in por_modelo.items() if "opus" in k.lower())
+    resto = sum(v for k, v in por_modelo.items() if "opus" not in k.lower())
+    lecturas = []
+    ruta = uso_agentes.LECTURAS_PATH
+    try:
+        lecturas = json.loads(ruta.read_text())
+    except (OSError, json.JSONDecodeError):
+        pass
+    lecturas.append({"cuando": datetime.now().strftime("%Y-%m-%d %H:%M"),
+                     "ventana": horas, "pct": pct, "opus": opus, "resto": resto})
+    lecturas = lecturas[-40:]  # con las últimas sobra; el plan cambia con el tiempo
+    ruta.parent.mkdir(parents=True, exist_ok=True)
+    ruta.write_text(json.dumps(lecturas, ensure_ascii=False, indent=1) + "\n")
+
+
 def _calibrar_claude(clave: str, horas: int, usado_pct: float) -> str:
     """Con el % de la app y los tokens medidos se despeja el techo de verdad."""
-    medido = uso_agentes.ventana_rodante(horas)["total"]
+    v = uso_agentes.ventana_rodante(horas)
+    medido = v["total"]
     if usado_pct <= 0:
         return f"{clave}: 0% usado, no hay con qué despejar el techo (se deja igual)."
+    _guardar_lectura(horas, usado_pct, v["por_modelo"])
+    ajuste = uso_agentes.ajustar_modelo(horas)
+    if ajuste:
+        return (f"{clave}: {ajuste['lecturas']} lecturas → techo {ajuste['techo']:,} tok "
+                f"y Opus pesa ×{ajuste['peso_opus']} frente a Sonnet")
     techo = int(medido / (usado_pct / 100))
     presu = _leer(PRESUPUESTO)
     presu.setdefault(clave, {})["techo"] = techo

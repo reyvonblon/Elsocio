@@ -44,4 +44,8 @@ medspa estetica en espanol Orlando contacto | Clínica Estética USA Hispano
 aire acondicionado plomeria Miami espanol contacto | Servicios Hogar USA Hispano
 clinica quiropractica hispana Dallas citas contacto | Clínica USA Hispano
 taller mecanica automotriz Los Angeles espanol contacto | Taller Automotriz USA Hispano
+clinica dental odontologia Madrid citas contacto | Clínica Dental España
+clinica estetica medicina Barcelona citas contacto | Clínica Estética España
+taller mecanico automovil Valencia citas contacto | Taller Automotriz España
+clinica fisioterapia osteopatia Sevilla contacto | Clínica Fisioterapia España
 ```

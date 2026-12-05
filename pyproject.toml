@@ -1,0 +1,29 @@
+# El Socio no se instala como paquete: corre desde `scripts/` con el Python del
+# sistema, en la Mac (3.9.6, macOS Monterey Intel) y en Termux en el Galaxy S5.
+# Este archivo existe para dejar escrito, en un solo sitio, QUÉ necesita de verdad —
+# antes había que adivinarlo leyendo los imports — y para que `doctor.py` y el CI lean
+# la misma lista.
+#
+# Regla de la casa: el núcleo (BD, panel, correo, sync, router) es 100% stdlib y debe
+# seguir siéndolo. Las dos dependencias de abajo son SOLO para producir medios, y
+# quien las usa ya degrada con gracia si no están.
+
+[project]
+name = "el-socio"
+version = "2026.12.5"
+description = "Oficina autónoma de El Socio: cerebro, panel, prospección y contenido"
+requires-python = ">=3.9"
+dependencies = [
+    "Pillow>=9.0",     # scripts/reel_visual.py — composición de cuadros del reel
+    "edge-tts>=6.1",   # scripts/voice_engine.py — locución; cae a `say` si falta
+]
+
+[project.optional-dependencies]
+# Nada que instalar: los tests son `unittest` de la stdlib, a propósito, para que
+# corran igual en Termux sin pip.
+dev = []
+
+[tool.elsocio.binarios]
+# Lo que NO se instala con pip y aun así hace falta. `doctor.py` verifica esta lista.
+requeridos = ["ffmpeg", "ffprobe"]
+opcionales = ["node", "cloudflared"]

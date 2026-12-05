@@ -9,6 +9,9 @@
 <meta name="theme-color" content="#0a0a0a">
 <link rel="apple-touch-icon" href="assets/icono-180.png">
 <link rel="icon" href="assets/icono-180.png">
+<!-- Manifiesto propio: instalado en el S5 abre el CUPO, no el monitor, y a pantalla
+     completa (el del monitor arranca en /monitor.html). -->
+<link rel="manifest" href="/assets/uso.webmanifest">
 <style>
   :root{
     --bg:#0a0a0a; --card:#1c1c1e; --card2:#242427; --border:#2a2a2d;
@@ -62,6 +65,13 @@
   .corte{ display:flex; justify-content:space-between; font-size:12px; padding:6px 0;
           border-top:1px solid var(--border); color:var(--muted); }
   a{ color:var(--muted); font-size:12px; }
+  #pantalla{ position:fixed; right:14px; bottom:calc(14px + env(safe-area-inset-bottom));
+             width:46px; height:46px; border-radius:50%; border:1px solid var(--border);
+             background:rgba(28,28,30,.92); backdrop-filter:blur(8px); color:var(--muted);
+             font-size:19px; line-height:1; display:flex; align-items:center;
+             justify-content:center; cursor:pointer; z-index:50; }
+  #pantalla:active{ background:var(--card2); }
+  :fullscreen body, body:fullscreen{ background:var(--bg); }
 </style>
 </head>
 <body>
@@ -69,10 +79,12 @@
   <div class="sub" id="pie">cargando…</div>
   <div id="cuerpo"></div>
   <div style="margin-top:20px"><a href="/monitor.html">← Monitor</a></div>
+  <button id="pantalla" aria-label="Pantalla completa" title="Pantalla completa">⛶</button>
 
 <script>
 const COLOR = { claude_code:'var(--lui)', claude_semana:'#ff9f0a',
-                antigravity:'var(--agy)', api_propia:'var(--api)' };
+                antigravity_5h:'#32d74b', antigravity:'var(--agy)',
+                api_propia:'var(--api)' };
 const miles = n => Math.round(n||0).toLocaleString('es-CO');
 const corto = n => {               // 3.222.228 → "3,2M"; legible de un vistazo
   n = n||0;
@@ -85,7 +97,7 @@ const valor = (a) => a.unidad === 'usd' ? usd(a.usado) : corto(a.usado);
 const tope  = (a) => a.unidad === 'usd' ? usd(a.tope)  : corto(a.tope);
 
 function anillosSVG(anillos){
-  const R = [58, 46, 34, 22], ANCHO = 10;
+  const R = [59, 47, 35, 23], ANCHO = 10;
   let aros = '';
   anillos.forEach((a, i) => {
     const r = R[i], c = 2 * Math.PI * r;
@@ -111,9 +123,11 @@ function pintar(d){
     h += `<div><div class="lin"><span class="punto" style="background:${COLOR[x.bolsillo]}"></span>
           <span class="nom">${x.corto}</span>
           <span class="pct" style="color:${COLOR[x.bolsillo]}">${Math.round(x.queda)}%</span></div>
-          <div class="det">${x.unidad === 'pct'
-              ? 'libre' + (x.reset ? ' · vuelve ' + x.reset : '')
-              : 'usaste ' + valor(x) + ' de ' + tope(x)}</div></div>`;
+          <div class="det">${
+              x.unidad === 'pct' ? 'libre · vuelve ' + (x.reset || 'pronto')
+            : x.anclado ? 'leído a las ' + (x.leido||'').slice(11)
+                          + (x.sumado > 0 ? ' +' + x.sumado + '% medido' : '')
+            : 'usaste ' + valor(x) + ' de ' + tope(x)}</div></div>`;
   });
   h += '</div></div>';
 
@@ -131,8 +145,20 @@ function pintar(d){
              Si paramos ahora, vuelve completo a las <b>${p.lleno_a}</b>.`;
   h += `<div class="card"><div class="frase">${frase}</div>
         <div class="barra"><span style="width:${Math.max(2, cc.queda)}%;background:${COLOR.claude_code}"></span></div>
-        <div class="nota">El cupo no se reinicia a una hora fija: es una ventana de 5 horas que
-        va corriendo, así que lo que gastaste hace 5 horas se te devuelve solo.</div></div>`;
+        <div class="nota">${p.reinicio_fijo
+          ? 'El cupo de 5 horas se restablece completo a esa hora, no poco a poco.'
+          : 'Es una ventana que va corriendo: lo gastado hace 5 horas se devuelve solo.'}</div></div>`;
+
+  // ---- ¿Hace cuánto se leyó el número de Claude? ----
+  const leido = (cc.leido || '').slice(11);
+  if (cc.anclado){
+    const edadMin = Math.round((Date.now() - new Date(cc.leido.replace(' ','T')).getTime())/60000);
+    if (edadMin > 60)
+      h += `<div class="card"><div class="frase" style="font-size:13px">
+            El número de Claude es de las <b>${leido}</b> (hace ${Math.round(edadMin/60)} h).
+            Anthropic no lo deja leer por fuera: míralo en la app y actualízalo con
+            <span class="mono">calibrar_cupo.py --claude-5h N --claude-semana N</span>.</div></div>`;
+  }
 
   // ---- Qué hacer ----
   if (d.consejos && d.consejos.length){
@@ -199,7 +225,7 @@ function pintar(d){
 
   document.getElementById('cuerpo').innerHTML = h;
   document.getElementById('pie').textContent =
-    `${d.generado} · anillos contra topes de contexto/presupuesto_agentes.json`;
+    `${d.generado} · Antigravity en vivo · Claude anclado a tu última lectura`;
 }
 
 async function cargar(){
@@ -214,6 +240,52 @@ async function cargar(){
 }
 cargar();
 setInterval(cargar, 60000);
+
+// --- Pantalla completa + pantalla despierta ---------------------------------
+// Esto es un tablero: si el celular se bloquea a los 30 s no sirve de nada. El
+// wake lock solo se puede pedir con la página visible, así que se vuelve a pedir
+// al regresar de segundo plano.
+const btn = document.getElementById('pantalla');
+let bloqueo = null;
+
+async function mantenerDespierto(){
+  try{
+    if ('wakeLock' in navigator && document.visibilityState === 'visible')
+      bloqueo = await navigator.wakeLock.request('screen');
+  }catch(e){ /* el navegador puede negarlo: no es motivo para romper nada */ }
+}
+
+function enPantallaCompleta(){
+  return document.fullscreenElement || document.webkitFullscreenElement;
+}
+
+btn.addEventListener('click', async () => {
+  try{
+    if (enPantallaCompleta()){
+      await (document.exitFullscreen?.() || document.webkitExitFullscreen?.());
+    } else {
+      const el = document.documentElement;
+      await (el.requestFullscreen?.() || el.webkitRequestFullscreen?.());
+      mantenerDespierto();
+    }
+  }catch(e){
+    // iOS en Safari no deja pantalla completa por API: se instala desde Compartir.
+    btn.title = 'Tu navegador no lo permite: instálalo en la pantalla de inicio';
+  }
+});
+
+document.addEventListener('fullscreenchange', () => {
+  btn.textContent = enPantallaCompleta() ? '⤡' : '⛶';
+});
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && enPantallaCompleta()) mantenerDespierto();
+});
+// Instalada como app ya arranca a pantalla completa: ahí el botón sobra.
+if (window.matchMedia('(display-mode: fullscreen)').matches ||
+    window.matchMedia('(display-mode: standalone)').matches){
+  btn.hidden = true;
+  mantenerDespierto();
+}
 </script>
 </body>
 </html>

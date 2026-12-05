@@ -42,4 +42,8 @@ panaderia reposteria latina Houston contacto | Panaderías USA Hispano
 restaurante comida latina Orlando contacto | Restaurantes USA Hispano
 restaurante mexicano colombiano Dallas contacto | Restaurantes USA Hispano
 restaurante latino Nueva York Queens contacto | Restaurantes USA Hispano
+restaurante cocina autor reservas Madrid contacto | Restaurantes España
+restaurante gastronomico grupo Barcelona contacto | Restaurantes España
+hamburgueseria gourmet restaurante Valencia contacto | Restaurantes España
+restaurante tapas terraza Sevilla contacto | Restaurantes España
 ```

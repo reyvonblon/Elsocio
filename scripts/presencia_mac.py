@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 import socket
+import time
 from pathlib import Path
 
 MAC_LAN_IP = os.environ.get("MAC_LAN_IP", "192.168.1.44")
@@ -19,9 +20,16 @@ def corriendo_en_s5() -> bool:
     return Path("/data/data/com.termux").exists()
 
 
-def mac_esta_activa(timeout: float = 1.5) -> bool:
-    try:
-        with socket.create_connection((MAC_LAN_IP, MAC_PANEL_PORT), timeout=timeout):
-            return True
-    except OSError:
-        return False
+def mac_esta_activa(timeout: float = 1.5, intentos: int = 3, pausa: float = 0.8) -> bool:
+    """Un "no" aquí despierta al S5 y arranca el relevo. Un microcorte de WiFi de dos
+    segundos no es motivo para eso: se reintenta antes de declarar la Mac caída. Un
+    "sí" se devuelve al primer intento, así que el camino normal no se hace más lento.
+    Solo el fallo cuesta (~1,5 s x 3 + 2 pausas ≈ 6 s en el peor caso)."""
+    for n in range(max(1, intentos)):
+        try:
+            with socket.create_connection((MAC_LAN_IP, MAC_PANEL_PORT), timeout=timeout):
+                return True
+        except OSError:
+            if n < max(1, intentos) - 1:
+                time.sleep(pausa)
+    return False

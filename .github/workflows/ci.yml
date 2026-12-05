@@ -1,0 +1,38 @@
+# Lo que antes solo corría cuando a alguien se le ocurría. Ahora corre en cada push.
+#
+# El núcleo de El Socio es stdlib a propósito (tiene que correr en Termux, sin pip),
+# así que la parte de Python no instala nada: es `unittest` pelado. Python 3.9 porque
+# es lo que tiene la Mac (Monterey Intel) y lo que tiene el S5; si el CI pasara en
+# 3.12 y la Mac no, el CI estaría mintiendo.
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  python:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.9"
+      - name: Tests (stdlib, sin dependencias)
+        run: python3 -m unittest discover -s scripts -p "test_*.py" -v
+      - name: Ningún secreto en el repo
+        run: python3 scripts/revisar_secretos.py
+
+  lint-video:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: redes/video-logo/package-lock.json
+      - run: npm ci
+        working-directory: redes/video-logo
+      - run: npm run lint
+        working-directory: redes/video-logo

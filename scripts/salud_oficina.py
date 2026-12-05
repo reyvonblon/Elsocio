@@ -25,6 +25,16 @@ from pathlib import Path
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 STATE_FILE = PROJECT_ROOT / "data" / "salud_oficina_state.json"
 CEREBRO_ERR_LOG = PROJECT_ROOT / "data" / "cerebro.err.log"
+
+# Estos dos los escribe launchd/Termux redirigiendo stdout: no pasan por
+# `log_socio`, así que no tienen rotación y crecen para siempre. En el S5 eso llena
+# el disco del respaldo justo cuando nadie está mirando.
+LOGS_SIN_ROTACION = (
+    PROJECT_ROOT / "data" / "cerebro.log",
+    PROJECT_ROOT / "data" / "panelserver.err.log",
+)
+MAX_LOG_BYTES = 5 * 1024 * 1024
+CONSERVAR_LINEAS = 500
 LATIDO_FILE = PROJECT_ROOT / "data" / "lui_latido.json"
 COOLDOWN_SEG = 3600
 
@@ -33,7 +43,11 @@ if str(PROJECT_ROOT / "scripts") not in sys.path:
 
 import alertas_lui  # noqa: E402
 import database  # noqa: E402
+import log_socio  # noqa: E402
 import oficina_estado  # noqa: E402
+
+
+log = log_socio.obtener_logger("salud_oficina")
 
 
 def _cargar_estado() -> dict:
@@ -41,7 +55,8 @@ def _cargar_estado() -> dict:
         return {}
     try:
         return json.loads(STATE_FILE.read_text(encoding="utf-8"))
-    except Exception:
+    except (OSError, json.JSONDecodeError):
+        log.exception("salud_oficina_state.json ilegible, arrancando en blanco")
         return {}
 
 
@@ -50,7 +65,9 @@ def _guardar_estado(datos: dict) -> None:
         STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
         STATE_FILE.write_text(json.dumps(datos, indent=2), encoding="utf-8")
     except OSError:
-        pass
+        # Importa: si esto falla, el cooldown de avisos no se guarda y Raymond recibe
+        # la misma alerta cada 15 min. Hay que verlo, no tragarlo.
+        log.exception("no se pudo guardar salud_oficina_state.json")
 
 
 def _avisar_inmediato(clave: str, titulo: str, mensaje: str) -> bool:
@@ -87,7 +104,8 @@ def _revisar_errores_cerebro(estado: dict) -> str | None:
         lineas = [ln.strip() for ln in nuevo.splitlines() if ln.strip()]
         ultima = lineas[-1][:160] if lineas else ""
         return ultima or None
-    except Exception:
+    except (OSError, ValueError):
+        log.exception("no se pudo leer cerebro.err.log")
         return None
 
 
@@ -130,9 +148,15 @@ def revisar() -> dict[str, object]:
                     timeout_seg=60,
                 )
         except Exception:
-            pass
+            log.exception("no se pudo evaluar el último latido")
 
-    # 3. Espacio libre
+    # 3. Espacio libre — primero se le corta la cola a los logs que no rotan, para no
+    # avisar de "poco espacio" cuando el culpable es un log de 300 MB que nadie lee.
+    truncados = [str(r.name) for r in LOGS_SIN_ROTACION
+                 if log_socio.truncar_si_grande(r, MAX_LOG_BYTES, CONSERVAR_LINEAS)]
+    if truncados:
+        log.info("logs truncados por tamaño: %s", ", ".join(truncados))
+
     uso = shutil.disk_usage(PROJECT_ROOT)
     mb_libres = int(uso.free / (1024 * 1024))
     if mb_libres < 400:
@@ -214,7 +238,8 @@ def revisar() -> dict[str, object]:
             "actualizado": time.strftime("%Y-%m-%d %H:%M:%S"),
         }, ensure_ascii=False)})
     except Exception:
-        pass
+        # Sin esto el panel muestra batería de horas atrás y nadie sabe por qué.
+        log.exception("no se pudo guardar salud_s5_json")
 
     return {
         "ok": len(alertas) == 0,

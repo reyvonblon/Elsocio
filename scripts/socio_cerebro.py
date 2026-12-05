@@ -61,34 +61,50 @@ import panel_mensajes  # noqa: E402
 import presencia_mac  # noqa: E402
 import renovar_token_ig  # noqa: E402
 import sync_s5  # noqa: E402
+import log_socio  # noqa: E402
 import voice_engine  # noqa: E402
+
+
+# Un id por ejecución: todas las líneas de este latido quedan hiladas en el log, así
+# que se puede ver la historia completa de UN latido con `grep <id>`. Antes los errores
+# se tragaban (`except Exception: pass`) y no quedaba ni el nombre del paso que falló.
+LATIDO_ID = log_socio.nuevo_latido_id()
+log = log_socio.obtener_logger("socio_cerebro", latido_id=LATIDO_ID)
 
 
 def _escribir_latido(datos: dict) -> None:
     """Guarda el estado vivo del latido en `data/lui_latido.json` sin inflar `agent_log`."""
+    datos = {**datos, "latido_id": LATIDO_ID}
+    tmp = None
     try:
         LATIDO_PATH.parent.mkdir(parents=True, exist_ok=True)
         contenido = json.dumps(datos, ensure_ascii=False, indent=2)
         fd, tmp = tempfile.mkstemp(prefix=".lui_latido_", suffix=".tmp", dir=str(LATIDO_PATH.parent))
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as fh:
-                fh.write(contenido)
-            os.replace(tmp, LATIDO_PATH)
-        except Exception:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(contenido)
+        os.replace(tmp, LATIDO_PATH)
+    except Exception:
+        # Sigue sin tumbar el latido (escribir el estado no es el trabajo), pero ahora
+        # el disco lleno o el permiso malo dejan rastro en vez de desaparecer.
+        log.exception("no se pudo escribir lui_latido.json")
+        if tmp:
             try:
                 os.unlink(tmp)
             except OSError:
                 pass
-    except Exception:
-        pass
 
 
 def _ejecutar_seguro(fn, *args, **kwargs) -> dict[str, object]:
+    """Aísla cada frente: que falle el render no debe impedir que salgan los correos.
+    Pero el stack trace se guarda: sin él, "error: list index out of range" en el panel
+    no alcanza para arreglar nada."""
+    nombre = getattr(fn, "__name__", str(fn))
     try:
         res = fn(*args, **kwargs)
         return res if isinstance(res, dict) else {"resultado": res}
     except Exception as exc:
-        return {"error": str(exc)[:300]}
+        log.exception("falló %s", nombre)
+        return {"error": str(exc)[:300], "paso": nombre, "latido_id": LATIDO_ID}
 
 
 

@@ -20,3 +20,5 @@ Reglas que se comprueban antes de crear un reel:
 | 5 | 2026-11-28 | caso | empresa | problema-solucion | primera | polemica | zoom | rapido | marca | ecommerce-catalogo-visual | 28 | Tu catálogo no necesita más fotos. |
 | 6 | 2026-11-28 | errores | local | problema-solucion | segunda | numero | objeto | medio | marca | catalogo-mayorista-digital | 29 | Tres cosas hacen que pierdas el pedido en el mensaje, no en la visita. |
 | 7 | 2026-12-01 | primera | empresa | cronologica | tercera | en-accion | zoom | pausado | contraste | autores-autopublicados-amazon | 34 | Publica su libro a medianoche y nadie lo encuentra. |
+| 8 | 2026-12-03 | pregunta | local | resultado-primero | primera | polemica | datos | rapido | giro | herramientas-internas-pymes | 41 | No creo que tu empresa necesite un sistema. |
+| 9 | 2026-12-04 | b2b | independiente | pregunta-respuesta | segunda | pregunta | partido | medio | resumen | contenido-reels-marcas | 42 | ¿Por qué tus últimos reels no se parecen entre ellos? |

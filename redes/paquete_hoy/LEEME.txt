@@ -1,39 +1,16 @@
-Paquete de El Socio listo para subir a mano — 8 pieza(s).
+Paquete de El Socio listo para subir a mano — 4 pieza(s).
 Súbelas en Instagram tal cual (Reel / Post / Historia / Carrusel según el nombre).
 El pie de publicación (caption) de cada una está debajo de su nombre de archivo.
 
-# 23 reel_1.mp4
-      Caption: Cuarenta y ocho horas es lo que tarda una empresa mediana en responderle a alguien que pidió información.
-Para entonces esa persona ya le escribió a otros dos, y el negocio se lo llevó el que contestó primero.
-Si tienes un canal de entrada que nadie mira los fines de semana, cuéntamelo por mensaje directo.
+# 38 post_1.png
+      Caption: El día que esa persona falte, se cae. No necesitas un sistema grande: necesitas que una sola tarea deje de hacerse a mano.
 
-# 24 reel_2.mp4
-      Caption: Catorce notas de voz, y el lote entero salió corto.
-No fue culpa del taller: nunca le mandé una hoja con las medidas.
-Si mandas a confeccionar por audio, escríbeme y te muestro cómo se ve una ficha que no deja nada a la imaginación.
+# 40 post_2.png
+      Caption: Nadie te va a avisar que perdiste el cliente. Simplemente deja de escribir.
 
-# 25 reel_3.mp4
-      Caption: A las once y media de la noche alguien preguntó por una cita.
-Lo leíste el lunes. Ya había reservado en otro lado.
-No te faltan clientes: te falta quién conteste. Escríbeme y te muestro cómo se ve contestando y agendando solo.
+# 47 post_3.png
+      Caption: Un negocio que resuelve todo solo, tarde o temprano deja algo sin resolver.
+Un socio no reemplaza lo que haces bien. Se encarga de lo que no te alcanza a hacer.
 
-# 26 historia_1.png
-      Caption: Responde esta historia con tu caso
-
-# 27 reel_4.mp4
-      Caption: Dos carpinteros, la misma madera y el mismo taller. Uno rehace puertas y el otro entrega el día que dijo.
-La diferencia no está en la mano: está en que el segundo enseña lo que va a entregar antes de cortar.
-¿Cuántas rehiciste este año?
-
-# 28 reel_5.mp4
-      Caption: Le armé el catálogo a una tienda con las fotos que ya tenía.
-El problema no era la cámara: era que cada producto estaba sobre un fondo distinto.
-Mismo inventario, otro catálogo. Si el tuyo se ve así, escríbeme.
-
-# 29 reel_6.mp4
-      Caption: El pedido no se pierde en la visita. Se pierde en el mensaje.
-Archivo del año pasado, respuesta tarde y el pedido armado a mano: las tres salen de lo mismo.
-Un catálogo que se actualiza desde tu propia lista no envejece.
-
-# 30 historia_2.png
+# 48 historia_1.png
       Caption: Responde esta historia con tu caso

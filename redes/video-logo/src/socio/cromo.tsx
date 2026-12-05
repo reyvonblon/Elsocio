@@ -221,11 +221,12 @@ export const LUGAR: Record<Composicion, {
     soporte: { ancho: 836, objeto: { left: "50%", top: 320, translate: "-50% 0" } },
   },
   apilado: {
-    // Todo colgando de un mismo margen izquierdo seguro, sin meterse en los botones derechos.
+    // Colgando del mismo margen izquierdo seguro, pero centrado en el alto que le toca —
+    // colgarlo del top fijo (605) dejaba la pieza pegada arriba y todo lo de abajo en negro.
     ancho: 820,
-    objeto: { left: 80, top: 605 },
+    objeto: { left: 80, top: 1000, translate: "0 -50%" },
     sub: { left: 80, right: 176, top: 278 },
-    escala: 1.02, origen: "left top",
+    escala: 1.22, origen: "left center",
     alto: 790,
     soporte: { ancho: 820, objeto: { left: 80, top: 320 } },
   },
@@ -240,10 +241,11 @@ export const LUGAR: Record<Composicion, {
     soporte: { ancho: 820, objeto: { left: 76, top: 330 } },
   },
   apaisado: {
+    // escala 1.0 dejaba el comparativo flotando chico en medio de un lienzo vacío.
     ancho: 860,
     objeto: { left: "50%", top: 990, translate: "-50% -50%" },
     sub: { left: 82, right: 176, top: 278 },
-    escala: 1.0, origen: "center center",
+    escala: 1.35, origen: "center center",
     alto: 840,
     soporte: { ancho: 836, objeto: { left: "50%", top: 880, translate: "-50% -50%" } },
   },
@@ -291,10 +293,10 @@ export const TarjetaCierre: React.FC<{
   const dentro = (() => {
     if (tipo === "pregunta-flotando") {
       return (
-        <div style={{ textAlign: "center", display: "flex", flexDirection: "column", alignItems: "center", gap: 54, padding: sobrePapel ? 0 : "0 100px", maxWidth: 840 }}>
-          <div style={{ ...titular(76), lineHeight: 1.08 }}>{remate}</div>
-          <div style={{ display: "flex", alignItems: "center", gap: 24 }}>
-            <LogoEnPiel piel={sobrePapel ? piel : { ...piel, soporteClaro: false }} alto={88} />
+        <div style={{ textAlign: "center", display: "flex", flexDirection: "column", alignItems: "center", gap: 72, padding: sobrePapel ? 0 : "0 100px", maxWidth: 840 }}>
+          <div style={{ ...titular(84), lineHeight: 1.08 }}>{remate}</div>
+          <div style={{ display: "flex", alignItems: "center", gap: 28 }}>
+            <LogoEnPiel piel={sobrePapel ? piel : { ...piel, soporteClaro: false }} alto={130} />
             {arroba}
           </div>
         </div>
@@ -303,10 +305,10 @@ export const TarjetaCierre: React.FC<{
 
     if (tipo === "resumen" || tipo === "giro") {
       return (
-        <div style={{ textAlign: "center", display: "flex", flexDirection: "column", alignItems: "center", gap: 40, padding: sobrePapel ? 0 : "0 100px", maxWidth: 840 }}>
-          <div style={{ width: 120, height: 6, backgroundColor: ac }} />
-          <div style={{ ...titular(62, Math.min(800, piel.pesoTitular)), lineHeight: 1.16, maxWidth: 800 }}>{remate}</div>
-          <LogoEnPiel piel={sobrePapel ? piel : { ...piel, soporteClaro: false }} alto={144} />
+        <div style={{ textAlign: "center", display: "flex", flexDirection: "column", alignItems: "center", gap: 56, padding: sobrePapel ? 0 : "0 100px", maxWidth: 840 }}>
+          <div style={{ width: 140, height: 7, backgroundColor: ac }} />
+          <div style={{ ...titular(68, Math.min(800, piel.pesoTitular)), lineHeight: 1.16, maxWidth: 800 }}>{remate}</div>
+          <LogoEnPiel piel={sobrePapel ? piel : { ...piel, soporteClaro: false }} alto={210} />
           {arroba}
         </div>
       );
@@ -314,10 +316,10 @@ export const TarjetaCierre: React.FC<{
 
     if (tipo === "contraste") {
       return (
-        <div style={{ textAlign: "center", display: "flex", flexDirection: "column", alignItems: "center", gap: 32, padding: sobrePapel ? 0 : "0 100px", maxWidth: 840 }}>
-          <div style={{ fontFamily: piel.fuenteUI, fontSize: 34, letterSpacing: "0.12em", color: tintaSuave }}>{remate}</div>
-          <div style={{ ...titular(110, Math.max(piel.pesoTitular, 700)), lineHeight: 0.96, textTransform: "uppercase" }}>EL SOCIO</div>
-          <div style={{ width: 200, height: 8, backgroundColor: ac }} />
+        <div style={{ textAlign: "center", display: "flex", flexDirection: "column", alignItems: "center", gap: 44, padding: sobrePapel ? 0 : "0 100px", maxWidth: 840 }}>
+          <div style={{ fontFamily: piel.fuenteUI, fontSize: 36, letterSpacing: "0.12em", color: tintaSuave }}>{remate}</div>
+          <div style={{ ...titular(124, Math.max(piel.pesoTitular, 700)), lineHeight: 0.96, textTransform: "uppercase" }}>EL SOCIO</div>
+          <div style={{ width: 220, height: 9, backgroundColor: ac }} />
           {arroba}
         </div>
       );
@@ -326,10 +328,10 @@ export const TarjetaCierre: React.FC<{
     // "marca"
     return (
       <div style={{ textAlign: "center", display: "flex", flexDirection: "column", alignItems: "center", padding: sobrePapel ? 0 : "0 100px" }}>
-        <LogoEnPiel piel={sobrePapel ? piel : { ...piel, soporteClaro: false }} alto={260} />
-        <div style={{ ...titular(92, Math.max(piel.pesoTitular, 700)), marginTop: 24, textTransform: "uppercase" }}>EL SOCIO</div>
-        <div style={{ margin: "16px auto 0", width: 160, height: 6, backgroundColor: ac }} />
-        <div style={{ marginTop: 32 }}>{arroba}</div>
+        <LogoEnPiel piel={sobrePapel ? piel : { ...piel, soporteClaro: false }} alto={320} />
+        <div style={{ ...titular(100, Math.max(piel.pesoTitular, 700)), marginTop: 32, textTransform: "uppercase" }}>EL SOCIO</div>
+        <div style={{ margin: "20px auto 0", width: 180, height: 7, backgroundColor: ac }} />
+        <div style={{ marginTop: 40 }}>{arroba}</div>
       </div>
     );
   })();

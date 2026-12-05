@@ -35,6 +35,11 @@ PRESUPUESTO_PATH = PROJECT_ROOT / "contexto" / "presupuesto_agentes.json"
 # no deja consultar su cuota por fuera y casi todo su gasto ocurre dentro del IDE, así
 # que para ese plan el número declarado manda y el panel dice de cuándo es.
 DECLARADO_PATH = PROJECT_ROOT / "data" / "cupo_declarado.json"
+# Cada vez que Raymond mira la app y dice el %, se guarda aquí junto con los tokens
+# medidos en esa ventana. Con dos lecturas o más se despeja cuánto pesa Opus frente
+# a Sonnet y cuál es el techo real: el panel se afina solo en vez de errar siempre
+# igual. Antes sumaba Opus y Sonnet por igual y se desfasaba 8 puntos en media hora.
+LECTURAS_PATH = PROJECT_ROOT / "data" / "lecturas_cupo.json"
 # Claude Code guarda un JSONL por sesión, con el `usage` real de cada respuesta.
 SESIONES_DIR = (Path.home() / ".claude" / "projects"
                 / "-Users-raymondvonblon-Desktop-Proyectos-IA-El-Socio")
@@ -258,6 +263,41 @@ def _reset_legible(iso: str) -> str:
     return "en menos de 1 h"
 
 
+def lecturas() -> list[dict]:
+    try:
+        return json.loads(LECTURAS_PATH.read_text())
+    except (OSError, json.JSONDecodeError):
+        return []
+
+
+def ancla(ventana_horas: int) -> dict | None:
+    """La última vez que Raymond MIRÓ la app, con los tokens medidos en ese momento.
+
+    Por qué un ancla y no un cálculo: se intentó despejar el techo y el peso de Opus
+    por mínimos cuadrados y el sistema salió imposible. Entre las 01:46 y las 02:04
+    Sonnet no se movió y Opus subió 118k tokens, pero la app saltó de 53% a 62%. Esos
+    9 puntos no están en el disco: el límite de 5 h es de la CUENTA y cuenta también
+    lo que se gasta fuera de Claude Code (la app, la web), que no deja transcript aquí.
+
+    Así que el panel no adivina el porcentaje: parte del último número real y le suma
+    solo lo que sí puede ver, diciendo de cuándo es el ancla.
+    """
+    datos = [l for l in lecturas() if l.get("ventana") == ventana_horas]
+    if not datos:
+        return None
+    ultima = datos[-1]
+    return {"pct": float(ultima["pct"]),
+            "medido": float(ultima.get("opus", 0)) + float(ultima.get("resto", 0)),
+            "cuando": ultima.get("cuando", "")}
+
+
+def total_ponderado(por_modelo: dict, peso_opus: float) -> float:
+    """Opus cuesta más cupo que Sonnet; sumarlos por igual es lo que desfasaba el panel."""
+    opus = sum(v for k, v in por_modelo.items() if "opus" in k.lower())
+    resto = sum(v for k, v in por_modelo.items() if "opus" not in k.lower())
+    return opus * peso_opus + resto
+
+
 def declarado() -> dict:
     try:
         return json.loads(DECLARADO_PATH.read_text())
@@ -265,19 +305,22 @@ def declarado() -> dict:
         return {}
 
 
-def anillo_antigravity(cupo: dict | None = None) -> dict:
-    """Antigravity: el límite que muerde es el SEMANAL de Gemini, no el de 5 h."""
+def anillo_antigravity(cupo: dict | None = None, *, cubeta: str = "gemini-weekly",
+                       bolsillo: str = "antigravity", corto: str = "Antigravity semana",
+                       horas: int = 168) -> dict:
+    """Un medidor de Antigravity, en vivo desde `agy usage`. El que suele morder es
+    el semanal de Gemini; el de 5 h se vacía y se recupera varias veces al día."""
     cupo = cupo if cupo is not None else cupo_antigravity()
-    semanal = next((c for c in cupo["cubetas"]
-                    if c["id"] == "gemini-weekly"), None)
-    queda = float(semanal["queda"]) if semanal else 0.0
-    return {"bolsillo": "antigravity", "etiqueta": "Antigravity · semana (Gemini)",
-            "corto": "Antigravity", "unidad": "pct", "usado": round(100 - queda, 1),
-            "tope": 100, "porcentaje": round(100 - queda, 1), "queda": round(queda, 1),
-            "porcentaje_dibujo": round(queda, 1), "restante": queda, "horas": 168,
-            "reset": _reset_legible(semanal["reset"]) if semanal else "",
-            "sin_tope": not semanal, "pasado": False, "cobra": False,
-            "en_vivo": bool(semanal)}
+    b = next((c for c in cupo["cubetas"] if c["id"] == cubeta), None)
+    queda = float(b["queda"]) if b else 0.0
+    return {"bolsillo": bolsillo, "corto": corto,
+            "etiqueta": f"Antigravity · {'semana' if horas > 24 else '5 h'} (Gemini)",
+            "unidad": "pct", "usado": round(100 - queda, 1), "tope": 100,
+            "porcentaje": round(100 - queda, 1), "queda": round(queda, 1),
+            "porcentaje_dibujo": round(queda, 1), "restante": queda, "horas": horas,
+            "reset": _reset_legible(b["reset"]) if b else "",
+            "sin_tope": not b, "pasado": False, "cobra": False, "en_vivo": bool(b),
+            "anclado": False}
 
 
 def _presupuestos() -> dict:
@@ -290,6 +333,26 @@ def _presupuestos() -> dict:
         return {}
 
 
+def _aplicar_ancla(anillo: dict, ventana_horas: int, medido_ahora: float) -> dict:
+    """Convierte un anillo medido en uno anclado a la última lectura real."""
+    a = ancla(ventana_horas)
+    if not a or anillo["tope"] <= 0:
+        anillo["anclado"] = False
+        return anillo
+    gastado_desde = max(0.0, medido_ahora - a["medido"])
+    pct = min(100.0, a["pct"] + gastado_desde / anillo["tope"] * 100)
+    anillo.update({
+        "porcentaje": round(pct, 1),
+        "queda": round(max(0.0, 100 - pct), 1),
+        "porcentaje_dibujo": round(max(0.0, 100 - pct), 1),
+        "anclado": True,
+        "leido": a["cuando"],
+        "pct_leido": a["pct"],
+        "sumado": round(gastado_desde / anillo["tope"] * 100, 1),
+    })
+    return anillo
+
+
 def _anillos(bolsillos: list[dict], ventana: dict | None = None) -> list[dict]:
     """Un anillo por bolsillo, estilo anillos de actividad: cuánto del cupo va gastado."""
     presu = _presupuestos()
@@ -300,7 +363,7 @@ def _anillos(bolsillos: list[dict], ventana: dict | None = None) -> list[dict]:
         horas = int(cfg.get("ventana_horas") or 24)
         tope = float(cfg.get("techo") or 0)
         if b["bolsillo"] == "claude_code" and ventana is not None:
-            usado = float(ventana["total"])  # ventana rodante real de 5 h
+            usado = float(ventana["total"])
         elif unidad == "plan":
             usado = float(consumo_plan_antigravity(horas)["total"])
         elif unidad == "usd":
@@ -534,15 +597,16 @@ def anillo_semana() -> dict:
     de la ventana de 5 h. Son dos límites distintos y confundirlos despista."""
     cfg = _presupuestos().get("claude_semana") or {}
     techo = float(cfg.get("techo") or 0)
-    usado = float(_cacheado("ventana168h", 900,
-                            lambda: ventana_rodante(168), en_disco=True)["total"])
+    v = _cacheado("ventana168h", 900, lambda: ventana_rodante(168), en_disco=True)
+    usado = float(v["total"])
     pct = round(usado / techo * 100, 1) if techo > 0 else 0.0
-    return {"bolsillo": "claude_semana", "etiqueta": "Claude · semana", "corto": "Semana",
+    base = {"bolsillo": "claude_semana", "etiqueta": "Claude · semana", "corto": "Claude semana",
             "unidad": "tokens", "usado": usado, "tope": techo,
             "porcentaje": pct, "queda": round(max(0.0, 100.0 - pct), 1),
             "porcentaje_dibujo": round(max(0.0, 100.0 - pct), 1),
             "restante": max(0.0, techo - usado), "horas": 168,
             "sin_tope": techo <= 0, "pasado": pct > 100, "cobra": False}
+    return _aplicar_ancla(base, 168, usado)
 
 
 def proyeccion(ventana: dict) -> dict:
@@ -579,12 +643,25 @@ def proyeccion(ventana: dict) -> dict:
         lleno_a = serie[-1][0] + horas * 3600
 
     agota_a = ahora + (restante / ritmo_h * 3600) if ritmo_h > 0 and restante > 0 else None
+    # La app dice la hora EXACTA de reinicio (ej. 4:30 a.m.) y manda sobre cualquier
+    # cálculo de ventana rodante: el límite de 5 h se restablece a hora fija.
+    fijo = str(cfg.get("reinicio") or "").strip()
+    if fijo and ":" in fijo:
+        try:
+            hh, mm = (int(x) for x in fijo.split(":")[:2])
+            hoy = datetime.now().replace(hour=hh, minute=mm, second=0, microsecond=0)
+            if hoy.timestamp() <= ahora:
+                hoy = hoy + timedelta(days=1)
+            lleno_a = hoy.timestamp()
+        except ValueError:
+            pass
     return {
         "gastado": int(gastado), "techo": int(techo), "restante": int(restante),
         "ritmo_hora": int(ritmo_h),
         "agota_a": _hhmm(agota_a) if agota_a else None,
         "minutos_restantes": int(restante / ritmo_h * 60) if ritmo_h > 0 else None,
         "mitad_a": _hhmm(mitad_a) if mitad_a else None,
+        "reinicio_fijo": bool(fijo),
         "lleno_a": _hhmm(lleno_a) if lleno_a else None,
         "parado": ritmo_h <= 0,
     }
@@ -599,6 +676,7 @@ def consejos(ventana: dict, proy: dict, bolsillos: list[dict], anillos: list[dic
     pct_opus = round(opus / total * 100)
     claude_a = next((a for a in anillos if a["bolsillo"] == "claude_code"), None)
     agy_a = next((a for a in anillos if a["bolsillo"] == "antigravity"), None)
+    api_a = next((b for b in bolsillos if b["bolsillo"] == "api_propia"), None)
 
     if claude_a and claude_a["queda"] <= 25:
         out.append(f"Te queda poco cupo ({claude_a['queda']:.0f}%). Si no es urgente, "
@@ -655,10 +733,16 @@ def resumen(dias: int = 7) -> dict:
     ventana = _cacheado("ventana5h", 90, lambda: ventana_rodante(5))
     cortes = _cacheado("cortes", 1800, cortes_de_cupo)
     anil = _anillos(bolsillos, ventana)
+    for a in anil:
+        if a["bolsillo"] == "claude_code":
+            _aplicar_ancla(a, 5, float(ventana["total"]))
     anil.insert(1, anillo_semana())
     cupo_agy = _cacheado("cupo_agy", 120, cupo_antigravity, en_disco=True)
-    anil = [anillo_antigravity(cupo_agy) if a["bolsillo"] == "antigravity" else a
-            for a in anil]
+    anil = [a for a in anil if a["bolsillo"] in ("claude_code", "claude_semana")]
+    anil.append(anillo_antigravity(cupo_agy, cubeta="gemini-5h",
+                                   bolsillo="antigravity_5h",
+                                   corto="Antigravity 5 h", horas=5))
+    anil.append(anillo_antigravity(cupo_agy))
     proy = proyeccion(ventana)
     total = sum(b["total_tokens"] for b in bolsillos) or 1
     for b in bolsillos:

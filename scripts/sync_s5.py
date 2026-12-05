@@ -13,12 +13,20 @@ Dos movimientos, ambos iniciados por la Mac:
     fresca (máx. 15 min vieja) para que, si la Mac se apaga de repente, el S5 no
     tenga que adivinar ni perder nada al tomar el control.
 
-`sqlite3 .backup` en ambos lados: nunca copia un archivo a medio escribir.
+`sqlite3.Connection.backup()` en ambos lados: nunca copia un archivo a medio
+escribir, y nunca reemplaza el archivo de la base. Con WAL activo, un `mv` o un
+`os.replace` sobre `el_socio.db` en caliente deja los `-wal`/`-shm` del dueño
+anterior apuntando a una base que ya no existe: eso es corrupción, no relevo. Por
+eso la restauración es SIEMPRE transaccional (`src.backup(dst)` sobre la conexión
+viva) y siempre precedida de `PRAGMA quick_check` sobre la copia recibida: si la
+copia llegó rota, se aborta sin tocar la base sana.
 """
 
 from __future__ import annotations
 
+import base64
 import os
+import sqlite3
 import subprocess
 from pathlib import Path
 
@@ -31,6 +39,7 @@ S5_DB_REL = "el_socio/data/el_socio.db"
 S5_DB_TMP_REL = "el_socio/data/_sync_tmp.db"
 TIMEOUT_CORTO = 8
 TIMEOUT_COPIA = 30
+TIMEOUT_DB = 30.0
 
 
 def _listo() -> bool:
@@ -50,6 +59,13 @@ def _ssh_cmd(comando_remoto: str) -> list[str]:
     ]
 
 
+def _comando_python_remoto(codigo: str) -> str:
+    """Empaqueta `codigo` en base64 para correrlo con `python3 -c` sin pelear con las
+    comillas de SQL/JSON al pasar por SSH + shell remoto."""
+    cod_b64 = base64.b64encode(codigo.encode("utf-8")).decode("ascii")
+    return f"python3 -c \"import base64;exec(base64.b64decode('{cod_b64}'))\""
+
+
 def _scp(origen: str, destino: str, *, timeout: int) -> bool:
     cmd = [
         "scp", "-i", str(SSH_KEY), "-P", str(S5_SSH_PORT),
@@ -66,21 +82,35 @@ def _scp(origen: str, destino: str, *, timeout: int) -> bool:
 
 # `agent_log` solo se escribe cuando hay llamada a la IA: un ciclo de solo-envíos o
 # solo-render no lo toca. Se combina con otras tablas que SÍ se tocan casi siempre,
-# para no confundir "sin llamadas a la IA" con "sin actividad".
+# para no confundir "sin llamadas a la IA" con "sin actividad". Incluye también
+# `settings.salud_s5_json` (bateria/disco del S5, escrito cada 15 min por
+# `salud_oficina.py` SIN tocar ninguna otra tabla): sin esta línea, un S5 que solo
+# reporta salud (sin leads/correos/contenido nuevo) nunca se veía "más reciente" y la
+# Mac jamás adoptaba ese dato — el panel mostraba batería de horas atrás.
 _SQL_ULTIMA_ACTIVIDAD = (
     "SELECT MAX(x) FROM ("
     "SELECT MAX(fecha) AS x FROM agent_log "
     "UNION ALL SELECT MAX(created_at) FROM outbox "
     "UNION ALL SELECT MAX(updated_at) FROM leads "
-    "UNION ALL SELECT MAX(updated_at) FROM content_queue"
+    "UNION ALL SELECT MAX(updated_at) FROM content_queue "
+    "UNION ALL SELECT json_extract(value, '$.actualizado') FROM settings WHERE key = 'salud_s5_json'"
     ");"
 )
 
-
+# Termux (el S5) no trae el binario `sqlite3` (solo la librería que usa Python), así
+# que las operaciones remotas corren vía `python3 -c` en vez del CLI — el CLI directo
+# fallaba en silencio (ok, pero "sin datos") y la Mac NUNCA llegó a adoptar la base del
+# S5 por esta vía desde que se armó el respaldo.
 def _max_fecha_remota() -> str:
+    codigo = (
+        "import sqlite3\n"
+        f"c = sqlite3.connect('{S5_DB_REL}')\n"
+        f"r = c.execute({_SQL_ULTIMA_ACTIVIDAD!r}).fetchone()\n"
+        "print(r[0] or '')\n"
+    )
     try:
         r = subprocess.run(
-            _ssh_cmd(f'sqlite3 {S5_DB_REL} "{_SQL_ULTIMA_ACTIVIDAD}"'),
+            _ssh_cmd(_comando_python_remoto(codigo)),
             capture_output=True, text=True, timeout=TIMEOUT_CORTO,
         )
         return (r.stdout or "").strip() if r.returncode == 0 else ""
@@ -89,14 +119,67 @@ def _max_fecha_remota() -> str:
 
 
 def _max_fecha_local(db_path: Path) -> str:
+    """Igual que la remota, pero con el `sqlite3` de Python. El binario CLI no está
+    garantizado en ningún lado (Termux no lo trae) y usar dos motores distintos para la
+    misma pregunta es cómo se cuelan los silencios: antes devolvía "" y la Mac creía
+    estar atrasada."""
     try:
-        r = subprocess.run(
-            ["sqlite3", str(db_path), _SQL_ULTIMA_ACTIVIDAD],
-            capture_output=True, text=True, timeout=TIMEOUT_CORTO,
-        )
-        return (r.stdout or "").strip() if r.returncode == 0 else ""
-    except (OSError, subprocess.SubprocessError):
+        conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=TIMEOUT_DB)
+    except sqlite3.Error:
         return ""
+    try:
+        fila = conn.execute(_SQL_ULTIMA_ACTIVIDAD).fetchone()
+        return str(fila[0] or "") if fila else ""
+    except sqlite3.Error:
+        return ""
+    finally:
+        conn.close()
+
+
+def integridad_ok(db_path: Path) -> bool:
+    """`PRAGMA quick_check` sobre una copia recibida. Portero antes de restaurar:
+    pisar la base sana con una copia truncada por un scp a medias es la única forma
+    real de perder los leads."""
+    if not Path(db_path).is_file() or Path(db_path).stat().st_size == 0:
+        return False
+    try:
+        conn = sqlite3.connect(str(db_path), timeout=TIMEOUT_DB)
+    except sqlite3.Error:
+        return False
+    try:
+        fila = conn.execute("PRAGMA quick_check").fetchone()
+        return bool(fila) and str(fila[0]).lower() == "ok"
+    except sqlite3.Error:
+        return False
+    finally:
+        conn.close()
+
+
+def restaurar_en_caliente(origen: Path, destino: Path) -> tuple[bool, str]:
+    """Copia `origen` DENTRO de `destino` sin reemplazar el archivo destino.
+
+    No usa `replace`/`mv` a propósito: con WAL, cambiar el archivo por debajo de las
+    conexiones abiertas (`panel_server.py` está leyendo siempre) corrompe la base.
+    `src.backup(dst)` hace la escritura en una transacción del propio SQLite."""
+    if not integridad_ok(origen):
+        return False, "copia_recibida_corrupta"
+    try:
+        src = sqlite3.connect(f"file:{origen}?mode=ro", uri=True, timeout=TIMEOUT_DB)
+    except sqlite3.Error as e:
+        return False, f"no_abre_copia: {e}"
+    try:
+        dst = sqlite3.connect(str(destino), timeout=TIMEOUT_DB)
+        try:
+            dst.execute("PRAGMA busy_timeout=10000")
+            src.backup(dst)
+            dst.commit()
+        finally:
+            dst.close()
+    except sqlite3.Error as e:
+        return False, f"restauracion_falló: {e}"
+    finally:
+        src.close()
+    return True, "restaurada"
 
 
 def adoptar_lo_mas_reciente(db_path: Path) -> dict[str, object]:
@@ -110,20 +193,41 @@ def adoptar_lo_mas_reciente(db_path: Path) -> dict[str, object]:
     if local and remota <= local:
         return {"ok": True, "motivo": "mac_al_dia"}
 
+    codigo_backup = (
+        "import sqlite3\n"
+        f"src = sqlite3.connect('{S5_DB_REL}')\n"
+        f"dst = sqlite3.connect('{S5_DB_TMP_REL}')\n"
+        "src.backup(dst)\n"
+        "dst.close()\n"
+        "src.close()\n"
+    )
     r = subprocess.run(
-        _ssh_cmd(f'sqlite3 {S5_DB_REL} ".backup {S5_DB_TMP_REL}"'),
+        _ssh_cmd(_comando_python_remoto(codigo_backup)),
         capture_output=True, text=True, timeout=TIMEOUT_COPIA,
     )
     if r.returncode != 0:
         return {"ok": False, "motivo": f"backup_remoto_falló: {(r.stderr or '')[:200]}"}
 
     tmp_local = db_path.with_suffix(".tmp_pull")
-    if not _scp(f"{_ssh_destino()}:{S5_DB_TMP_REL}", str(tmp_local), timeout=TIMEOUT_COPIA):
-        return {"ok": False, "motivo": "scp_de_bajada_falló"}
-
-    tmp_local.replace(db_path)
-    subprocess.run(_ssh_cmd(f"rm -f {S5_DB_TMP_REL}"), capture_output=True, timeout=TIMEOUT_CORTO)
+    try:
+        if not _scp(f"{_ssh_destino()}:{S5_DB_TMP_REL}", str(tmp_local), timeout=TIMEOUT_COPIA):
+            return {"ok": False, "motivo": "scp_de_bajada_falló"}
+        ok, motivo = restaurar_en_caliente(tmp_local, db_path)
+        if not ok:
+            # La base local NO se tocó: se sigue trabajando con la sana.
+            return {"ok": False, "motivo": motivo}
+    finally:
+        tmp_local.unlink(missing_ok=True)
+        _limpiar_tmp_remoto()
     return {"ok": True, "motivo": "adoptada_base_del_s5", "fecha_remota": remota, "fecha_local_previa": local}
+
+
+def _limpiar_tmp_remoto() -> None:
+    try:
+        subprocess.run(_ssh_cmd(f"rm -f {S5_DB_TMP_REL}"),
+                       capture_output=True, timeout=TIMEOUT_CORTO)
+    except (OSError, subprocess.SubprocessError):
+        pass
 
 
 def empujar_a_s5(db_path: Path) -> dict[str, object]:
@@ -133,22 +237,78 @@ def empujar_a_s5(db_path: Path) -> dict[str, object]:
 
     tmp_local = db_path.with_suffix(".tmp_push")
     try:
-        r = subprocess.run(
-            ["sqlite3", str(db_path), f".backup '{tmp_local}'"],
-            capture_output=True, text=True, timeout=TIMEOUT_COPIA,
-        )
-        if r.returncode != 0:
-            return {"ok": False, "motivo": f"backup_local_falló: {(r.stderr or '')[:200]}"}
+        ok, motivo = respaldar_a_archivo(db_path, tmp_local)
+        if not ok:
+            return {"ok": False, "motivo": f"backup_local_falló: {motivo}"}
 
         if not _scp(str(tmp_local), f"{_ssh_destino()}:{S5_DB_TMP_REL}", timeout=TIMEOUT_COPIA):
             return {"ok": False, "motivo": "scp_de_subida_falló_o_s5_apagado"}
     finally:
         tmp_local.unlink(missing_ok=True)
 
+    # Antes esto era `mv tmp el_socio.db`. Con WAL eso le dejaba al S5 un `-wal`
+    # huérfano de la base anterior: la siguiente apertura mezclaba dos bases. Ahora el
+    # S5 valida la copia y la restaura dentro de su propio archivo, transaccionalmente.
     r2 = subprocess.run(
-        _ssh_cmd(f"mv {S5_DB_TMP_REL} {S5_DB_REL}"),
-        capture_output=True, text=True, timeout=TIMEOUT_CORTO,
+        _ssh_cmd(_comando_python_remoto(_CODIGO_RESTAURAR_REMOTO)),
+        capture_output=True, text=True, timeout=TIMEOUT_COPIA,
     )
-    if r2.returncode != 0:
-        return {"ok": False, "motivo": f"mv_remoto_falló: {(r2.stderr or '')[:200]}"}
+    salida = (r2.stdout or "").strip().splitlines()
+    veredicto = salida[-1] if salida else ""
+    if r2.returncode != 0 or veredicto != "OK":
+        return {"ok": False,
+                "motivo": f"restauracion_remota_falló: {veredicto or (r2.stderr or '')[:200]}"}
     return {"ok": True, "motivo": "s5_actualizado"}
+
+
+def respaldar_a_archivo(db_path: Path, destino: Path) -> tuple[bool, str]:
+    """Backup consistente con el `sqlite3` de Python (no el binario CLI, que en Termux
+    no existe y en la Mac podría no estar en el PATH del launchd)."""
+    try:
+        src = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=TIMEOUT_DB)
+    except sqlite3.Error as e:
+        return False, str(e)
+    try:
+        dst = sqlite3.connect(str(destino), timeout=TIMEOUT_DB)
+        try:
+            src.backup(dst)
+        finally:
+            dst.close()
+    except sqlite3.Error as e:
+        Path(destino).unlink(missing_ok=True)
+        return False, str(e)
+    finally:
+        src.close()
+    return True, "ok"
+
+
+# Corre EN EL S5 (Termux, sin CLI `sqlite3`). Mismo contrato que
+# `integridad_ok` + `restaurar_en_caliente`, pero escrito plano porque viaja por SSH.
+# Corre EN EL S5 (Termux, sin CLI `sqlite3`). Mismo contrato que `integridad_ok` +
+# `restaurar_en_caliente`, pero escrito plano porque viaja por SSH en base64.
+_CODIGO_RESTAURAR_REMOTO = f"""
+import os, sqlite3, sys
+tmp = {S5_DB_TMP_REL!r}
+real = {S5_DB_REL!r}
+try:
+    if not os.path.isfile(tmp) or os.path.getsize(tmp) == 0:
+        print('TMP_VACIO'); sys.exit(0)
+    c = sqlite3.connect(tmp, timeout=30.0)
+    estado = (c.execute('PRAGMA quick_check').fetchone() or [''])[0]
+    c.close()
+    if str(estado).lower() != 'ok':
+        print('COPIA_CORRUPTA'); sys.exit(0)
+    src = sqlite3.connect('file:' + tmp + '?mode=ro', uri=True, timeout=30.0)
+    dst = sqlite3.connect(real, timeout=30.0)
+    dst.execute('PRAGMA busy_timeout=10000')
+    src.backup(dst)
+    dst.commit(); dst.close(); src.close()
+    print('OK')
+except Exception as e:
+    print('ERROR:' + str(e)[:150])
+finally:
+    try:
+        os.remove(tmp)
+    except OSError:
+        pass
+"""

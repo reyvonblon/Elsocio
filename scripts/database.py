@@ -215,15 +215,46 @@ def _migrar_columnas(conn: sqlite3.Connection) -> None:
                 conn.execute(f"ALTER TABLE {tabla} ADD COLUMN {nombre} {definicion}")
 
 
+# El S5 y la Mac escriben la misma base por turnos, y el panel la lee mientras el
+# cerebro late. Sin WAL, cualquier lectura larga del panel bloquea la escritura del
+# latido y el latido muere con "database is locked". WAL + busy_timeout es lo que
+# convierte esa pelea en una espera de milisegundos.
+_PRAGMAS = (
+    "PRAGMA journal_mode=WAL",
+    "PRAGMA synchronous=NORMAL",
+    "PRAGMA busy_timeout=10000",
+    "PRAGMA foreign_keys=ON",
+)
+
+TIMEOUT_DB = 30.0
+
+
+def _aplicar_pragmas(conn: sqlite3.Connection) -> None:
+    for pragma in _PRAGMAS:
+        try:
+            conn.execute(pragma)
+        except sqlite3.DatabaseError:
+            # journal_mode=WAL falla en algunos sistemas de archivos de red; el resto
+            # de la app funciona igual, no vale la pena tumbarla por esto.
+            pass
+
+
+def conectar(ruta: Path | str = None) -> sqlite3.Connection:
+    """Conexión con los PRAGMAS de la casa. Úsala también desde otros scripts."""
+    conn = sqlite3.connect(ruta or DB_PATH, timeout=TIMEOUT_DB)
+    _aplicar_pragmas(conn)
+    return conn
+
+
 def init_db() -> None:
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-    with sqlite3.connect(DB_PATH) as conn:
+    with conectar() as conn:
         conn.executescript(SCHEMA)
         _migrar_columnas(conn)
 
 
 def _conn() -> sqlite3.Connection:
-    conn = sqlite3.connect(DB_PATH)
+    conn = conectar()
     conn.row_factory = sqlite3.Row
     return conn
 

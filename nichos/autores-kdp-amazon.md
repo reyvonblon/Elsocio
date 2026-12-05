@@ -74,4 +74,10 @@ coach hispano "autor del libro" Amazon Los Angeles | Autores USA Hispano
 "autora del libro" espanol Amazon Dallas contacto | Autores USA Hispano
 "autor del libro" espanol Amazon Chicago contacto | Autores USA Hispano
 "soy autor" libro espanol Amazon Phoenix contacto | Autores USA Hispano
+"autor del libro" Amazon contacto Madrid | Autores España
+"mi libro" "disponible en Amazon" Barcelona contacto | Autores España
+"autora del libro" Amazon Valencia contacto | Autores España
+"soy autor" libro publicado Amazon Sevilla contacto | Autores España
+coach "autor del libro" Amazon Espana contacto | Autores España
+psicologo "autor del libro" Amazon Madrid Barcelona | Autores España
 ```

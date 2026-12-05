@@ -80,6 +80,14 @@ Usa `scripts/kdp_book_pipeline.py build` sobre el `.docx` original en español p
    - Izquierda: contraportada traducida + bio corta + recuadro libre (`2.0" × 1.2"`) abajo a la derecha para el código de barras de KDP.
 3. **Inspección visual obligatoria** con `view_file` de cada portada y pliego (especialmente en alemán, que suele ser el idioma más largo) para confirmar `0` choques de texto y degradados sin costuras.
 
+### Paso 5 — Estrategia de subida y lanzamiento en KDP (nuevos idiomas)
+1. **Guardar como Borrador:** subir manuscritos (PDF 300 DPI con fuentes incrustadas para tapa blanda; EPUB/KPF para Kindle), portadas, HTML de descripción y las 7 casillas de palabras clave (≤50 bytes) en borrador hasta publicar sincronizado.
+2. **Categorías (3 casillas KDP):** 1 categoría principal + 1 subcategoría afín + 1 subcategoría ultra-nicho real (baja competencia y 100% relevante) para apuntar al sello **#1 Best Seller**.
+3. **Ventana de lanzamiento (`$0.99 USD`):** abrir el eBook a `$0.99` (regalía 35%) las primeras 48–72 h mientras se activa la **Tribu Propia** (contactos del autor en los países destino para compras y reseñas verificadas). Al Día 4 subir al tramo de **70% regalías** (`$2.99`–`$9.99`) y encender Amazon Ads.
+4. **KDP Select (Kindle Unlimited):** activar solo si el eBook será **exclusivo de Amazon** por 90 días (habilita KENP y *Countdown Deals*).
+5. **Libro Inteligente (embudo):** incluir QR limpio (en papel) y enlace clicable (en Kindle) hacia el servicio, mentoría o WhatsApp del autor.
+6. **Prácticas viejas prohibidas:** nunca repetir palabras a la fuerza en la descripción (*keyword stuffing*), nunca subir `.docx` directo a tapa blanda ni quemar pauta en likes de Fan Page.
+
 ---
 
 ## 3. Checklist obligatorio antes de entregar al cliente

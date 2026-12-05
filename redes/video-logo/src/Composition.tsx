@@ -16,6 +16,7 @@ import { LogoSaludo } from "./LogoSaludo";
 import { ReelVertical, duracionEnFrames, reelVerticalSchema } from "./ReelVertical";
 import { ReelMundo, duracionReelMundo, reelMundoSchema } from "./ReelMundo";
 import { ReelAuto } from "./ReelAuto";
+import { ReelSuspenso, duracionSuspenso } from "./ReelSuspenso";
 import { duracionReel, reelSchema } from "./comun";
 
 export const MyComposition = () => {
@@ -277,6 +278,19 @@ export const MyComposition = () => {
         fps={30}
         width={1080}
         height={1080}
+      />
+      <Composition
+        id="ReelSuspenso"
+        component={ReelSuspenso}
+        durationInFrames={duracionSuspenso({ capitulo: "cap02" })}
+        fps={30}
+        calculateMetadata={({ props }) => ({ durationInFrames: duracionSuspenso(props) })}
+        width={1080}
+        height={1920}
+        defaultProps={{
+          capitulo: "cap02",
+          arroba: "@808.flix",
+        }}
       />
     </>
   );

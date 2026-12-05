@@ -94,6 +94,15 @@ def avisar_al_celular(mensaje: str, *, titulo: str = "El Socio", es_fallo: bool 
     `es_fallo=False` cambia el icono y el tono, pero NO baja la prioridad: una venta
     merece vibrar tanto como una caída.
     """
+    import os
+
+    if (
+        "unittest" in sys.modules
+        or "pytest" in sys.modules
+        or os.environ.get("PYTEST_CURRENT_TEST")
+    ) and os.environ.get("EL_SOCIO_FORZAR_NOTIFICACION") != "1":
+        return False
+
     ok_push = False
     topic = _leer_topic()
     if topic:

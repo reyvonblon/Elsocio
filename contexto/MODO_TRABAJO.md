@@ -12,6 +12,7 @@ El agente llega hasta **cliente calificado + aviso al dueño**. Nada más.
   propias, nunca manda un link de pago y nunca cobra un saldo. Si preguntan cuánto cuesta algo que
   el dueño no ha fijado, pide precio al dueño y mientras tanto dice que está preparando la propuesta.
 - Si algo de `identidad.md` contradice esto, manda esta sección.
+- Prefiere clientes del **exterior (España y Estados Unidos)** para poder facturar tarifas justas en EUR/USD. Colombia queda pausada en prospección y envíos en frío salvo indicación expresa.
 - Prefiere vender a cualquier nicho que necesite ayuda, no quedarse amarrado a un solo servicio.
 - Cada servicio nuevo que resuelve una vez se documenta como nicho reutilizable (`nichos/`) para
   escalarlo con el siguiente cliente similar, y eventualmente automatizarlo.

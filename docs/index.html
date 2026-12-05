@@ -295,7 +295,8 @@
       }),
     }).catch(function () {});
 
-    const url = "https://wa.me/" + WHATSAPP_NUMBER + "?text=" + encodeURIComponent(text);
+    const whatsappText = "Hola El Socio, te escribo desde la web:\n\n" + text;
+    const url = "https://wa.me/" + WHATSAPP_NUMBER + "?text=" + encodeURIComponent(whatsappText);
     window.open(url, "_blank", "noopener");
   });
 </script>

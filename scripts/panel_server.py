@@ -37,6 +37,12 @@ PANEL_ROOT = (PROJECT_ROOT / "panel").resolve()
 ENV_FILE = PROJECT_ROOT / ".env"
 
 _COOKIE_AUTH = "elsocio_auth"
+# Por donde entra `cloudflared`: solo a estas conexiones se les cree la cabecera
+# de IP reenviada. Cualquier otra, la IP es la del socket.
+_PROXY_CONFIABLE = frozenset({"127.0.0.1", "::1", "::ffff:127.0.0.1"})
+
+# POST que CAMBIAN algo. Los de solo lectura y /login quedan fuera a propósito.
+_POST_MUTADORES = frozenset({"/accion", "/api/accion", "/api/preguntar"})
 _SESION_SEGUNDOS = 30 * 24 * 3600  # 30 días en el celular
 _VENTANA_INTENTOS_SEG = 900        # 15 min
 _MAX_INTENTOS_FALLIDOS = 5
@@ -410,13 +416,58 @@ class ManejadorPanel(BaseHTTPRequestHandler):
             pass
 
     def _ip_cliente(self) -> str:
-        cf_ip = (self.headers.get("CF-Connecting-IP") or "").strip()
-        if cf_ip:
-            return cf_ip
-        xff = (self.headers.get("X-Forwarded-For") or "").strip()
-        if xff:
-            return xff.split(",", 1)[0].strip()
-        return (self.client_address[0] if self.client_address else "") or "local"
+        """IP real del cliente, para el bloqueo por intentos fallidos de PIN.
+
+        `CF-Connecting-IP` y `X-Forwarded-For` son cabeceras que cualquiera puede
+        escribir. Si se les cree siempre, un atacante en la LAN manda una IP inventada
+        distinta en cada intento y el bloqueo de "demasiados intentos" nunca muerde:
+        se puede probar el PIN de 4 dígitos sin límite. Solo se les cree cuando la
+        conexión entra por loopback, que es por donde llega `cloudflared`; una
+        conexión directa por LAN usa la IP del socket, que no se puede falsear."""
+        directo = (self.client_address[0] if self.client_address else "") or ""
+        if directo in _PROXY_CONFIABLE:
+            cf_ip = (self.headers.get("CF-Connecting-IP") or "").strip()
+            if cf_ip:
+                return cf_ip
+            xff = (self.headers.get("X-Forwarded-For") or "").strip()
+            if xff:
+                return xff.split(",", 1)[0].strip()
+        return directo or "local"
+
+    # ---------------------------------------------------------------- CSRF
+    # El panel vive detrás de un PIN y de una cookie de sesión. La cookie es
+    # `SameSite=Lax`, que NO protege un POST con formulario desde otro sitio en
+    # navegadores viejos (y el S5 usa uno viejo). Sin esto, una página cualquiera
+    # podía hacer POST a /accion con la cookie de Raymond y pausar leads o disparar
+    # acciones del panel. Las llamadas con `Authorization: Bearer <PIN>` quedan
+    # exentas: un sitio ajeno no puede poner esa cabecera, y es como llaman los
+    # scripts propios.
+    def _origen_mismo_sitio(self) -> bool:
+        if (self.headers.get("Sec-Fetch-Site") or "").strip().lower() == "same-origin":
+            return True
+        host = (self.headers.get("Host") or "").strip().lower()
+        crudo = (self.headers.get("Origin") or "").strip()
+        if not crudo:
+            crudo = (self.headers.get("Referer") or "").strip()
+        if not crudo or not host:
+            # Sin Origin ni Referer no hay forma de saber de dónde viene: se rechaza.
+            # Un navegador siempre manda al menos uno en un POST de formulario.
+            return False
+        if crudo.lower() == "null":
+            return False
+        try:
+            neto = urllib.parse.urlparse(crudo).netloc.lower()
+        except ValueError:
+            return False
+        return bool(neto) and neto == host
+
+    def _csrf_ok(self) -> bool:
+        auth = (self.headers.get("Authorization") or "").strip()
+        if auth.lower().startswith("bearer "):
+            pin = leer_panel_pin()
+            if pin and hmac.compare_digest(auth[7:].strip(), pin):
+                return True
+        return self._origen_mismo_sitio()
 
     def _es_https(self) -> bool:
         proto = (self.headers.get("X-Forwarded-Proto") or "").strip().lower()
@@ -753,6 +804,13 @@ class ManejadorPanel(BaseHTTPRequestHandler):
 
         if not self._esta_autenticado():
             self._rechazar_sin_auth(ruta, es_pagina=False)
+            return
+
+        if ruta in _POST_MUTADORES and not self._csrf_ok():
+            if ruta.startswith("/api/"):
+                self._responder_json({"error": "origen no permitido"}, 403)
+            else:
+                self.send_error(403, "origen no permitido")
             return
 
         if ruta == "/api/preguntar":

@@ -280,7 +280,7 @@ export const PIEL: Record<Formato, Piel> = {
     filtroObjeto: "grayscale(0.78) brightness(1.1) contrast(0.92)",
     movimiento: "traza",
     subtitulo: "barra",
-    esquina: "rotulo",
+    esquina: "ninguna",
   },
 
   // 6. El mito. El mismo trazo técnico, pero es una CORRECCIÓN: tinta roja encima de algo que
