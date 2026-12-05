@@ -75,6 +75,20 @@
 - **El motor ya sabe dibujar una habitación (2026-11-30, §20).** `socio/habitacion.tsx`: el mismo cuarto vacío y amoblado, perspectiva de un punto con los muebles puestos en coordenadas de PLANTA. Sustituye a `AntesDespues`, que eran cuatro rectángulos de colores — el mismo fallo de §18 bis en la pieza de al lado. Tres lecciones: un volumen translúcido es una caja de cristal (tapa 0,88 · frente ×0,72 · costado ×0,46, que TAPEN), el cuarto se apaga para que los muebles resalten, y menos cosas que se lean. Y con ello **tres fallos de maquetación** que solo se disparan con `visual: objeto` sobre piel sin soporte propio (5 de 8 formatos): la etiqueta se iba del cuadro con el objeto, el objeto pisaba el subtítulo (que no se puede bajar: a 400 px está la botonera de IG) y una palabra gigante se salía por la izquierda. `PIEZA` recibe ahora el ancho que le queda, como el resto de vistas.
 
 ## En prueba / Pendiente
+- **MIDIENDO HASTA EL 12-DIC. Raymond decidió NO mover presupuesto hasta ver si los cambios del
+  4/5-dic sirven de algo.** Nada de tocar cuotas, topes ni fuentes de prospección en esa semana:
+  si entran leads por una vía nueva o cambia el cupo, no se puede saber qué funcionó. Línea base
+  exacta contra la que comparar:
+  · **Contenido** — 4-dic: 0,4061 USD, 4 piezas, **0,1015 USD/pieza**, 8 llamadas, 5 bloqueos.
+    Esperado con el arreglo: 0,05-0,07 USD/pieza y 4-5 piezas. Consulta:
+    `select date(fecha),round(sum(costo_usd),4),sum(herramienta='content_brain_pieza') from agent_log
+     where herramienta like 'content_brain%' group by 1;`
+  · **Correo** — 5-dic 01:00: ES **7** leads, USA **15**, cola en frío **17**. Antes: ES 0, USA 8,
+    cola 3. Lo que hay que ver: si el latido sigue llenando ES/USA solo, y si alguien RESPONDE
+    (hasta hoy, 0 respuestas de los 3 contactados de USA).
+  · **Instagram** — alcance de cuenta 4 (4-dic, captura de tarde), 7 seguidores desde el 29-nov,
+    0 comentarios en 30 piezas. Lo único que movería la aguja es que suban los SEGUIDORES; el
+    alcance sin seguidores ya se demostró que no compone.
 - **Instagram no está penalizado: el pico se acabó y la cuenta no tiene público (medido, 5-dic).**
   Raymond confirmó el "Estado de la cuenta" **limpio**, así que no hay castigo de Meta, y eso cambia
   la lectura: no fue una caída, fue **un pico de exposición inicial que terminó**. `account_metrics`
