@@ -95,6 +95,20 @@
   autores por corrida y pausa de 2-4 s entre autores. En la corrida medida esa guarda **rechazó 59
   webs ajenas**: sin ella el motor le habría escrito a 59 desconocidos diciéndoles "vi que tu libro
   X está en Amazon", que no es un correo perdido sino quedar como un estafador.
+- **Instagram también se probó, y falla por lo MISMO (04-dic, medido con el token bueno).**
+  `business_discovery` de la API oficial SÍ funciona y entrega `website` y `biography` de
+  cuentas ajenas (probado con @natgeo y @marianrojasestape, que devuelve su linktr.ee). Lo que
+  NO se puede es el puente del nombre a la cuenta: Amazon da "Claudia Martínez", no su @usuario.
+  Adivinando variantes (`nombreapellido`, `nombre.apellido`, …) de 4 autores reales: 2 sin
+  cuenta hallable y **2 "encontrados" que eran OTRA PERSONA** —@sara_navarro resultó ser de
+  SirocoArtLab y @claudia.martinez una embajadora de Fashion Nova—. O sea que el método acierta
+  cuando el nombre es común, que es justo cuando la respuesta está mal. **Tres vías medidas
+  (buscador web, Amazon directo, Instagram) y las tres se rompen en el mismo punto: identificar
+  a la PERSONA correcta.** No es un problema de herramienta, es que un nombre no identifica a
+  nadie. Conclusión para decidir con Raymond: este nicho tiene buena señal de compra y buen
+  precio, pero **el correo frío automático no tiene vía fiable de contacto**; lo que no exige
+  adivinar identidades es el camino inverso (que el autor llegue solo: contenido y búsqueda).
+
 - **Pendiente, y es lo que decide si el nicho vive:** subir la tasa de correo hallado. Hoy es
   baja de verdad. Rutas sin probar: un buscador que sí respete frase exacta (Bing y el endpoint
   `html.duckduckgo.com` SÍ encontraron la frase exacta; lo que falta es parsear sus resultados, que
