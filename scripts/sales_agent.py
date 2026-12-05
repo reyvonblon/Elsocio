@@ -1104,14 +1104,14 @@ class AgenteVentas:
         if self.dry_run:
             self.acciones.append(f"[dry-run] aviso al dueño: {titulo}")
             return True, "Aviso validado (dry-run: no se notificó)."
-        autopilot_dispatcher.notify_mac_desktop(titulo, resumen)
+        autopilot_dispatcher.avisar_a_raymond(titulo, resumen)
         if self.lead:
             nota = f"{(self.lead.get('notes') or '')} | AVISO {titulo}: {resumen}".strip(" |")
             database.update_lead_stage(self.lead["id"], self.lead.get("stage", "conversando"), notes=nota[:2000])
         self._log("avisar_al_dueno", argumentos=json.dumps(args, ensure_ascii=False),
-                  resultado="notificado en el Mac")
+                  resultado="notificado en el Mac y en el celular")
         self.acciones.append(f"aviso al dueño: {titulo}")
-        return True, "Raymond ya está avisado en su Mac."
+        return True, "Raymond ya está avisado en su Mac y en su celular."
 
     def _tool_pedir_precio_al_dueno(self, args: dict) -> tuple[bool, str]:
         if not self.lead:
@@ -1126,7 +1126,7 @@ class AgenteVentas:
         nota = f"{(self.lead.get('notes') or '')} | PRECIO PENDIENTE -> {resumen}".strip(" |")
         database.update_lead_stage(self.lead["id"], "esperando_precio_dueno", notes=nota[:2000])
         self.lead["stage"] = "esperando_precio_dueno"
-        autopilot_dispatcher.notify_mac_desktop("Cotizar para un lead", encargo[:170])
+        autopilot_dispatcher.avisar_a_raymond("💰 Cotizar para un lead", encargo[:170])
         cuando = (datetime.now() + timedelta(days=1)).replace(hour=9, minute=0, second=0, microsecond=0)
         autopilot_dispatcher.create_calendar_event(
             f"Cotizar: {self.lead.get('company') or self.lead.get('email')}", resumen, cuando,

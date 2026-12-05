@@ -771,6 +771,26 @@ def _extract_text_snippet(msg: email.message.Message) -> str:
     return _strip_quoted_reply(plain_text or html_text)[:400]
 
 
+def avisar_a_raymond(title: str, message: str, *, es_fallo: bool = False) -> bool:
+    """Avisa por TODOS los canales: globo en el Mac si está prendido, y celular siempre.
+
+    `notify_mac_desktop` por sí solo no es un aviso, es un globo que se desvanece: arranca
+    con `if sys.platform != "darwin": return False`, así que con el Mac apagado —un viaje,
+    la noche— no avisa a nadie. Hasta el 04-dic-2026 los únicos avisos que llegaban al
+    celular eran los FALLOS; un lead respondiendo "sí, me interesa" solo pintaba ese globo.
+    """
+    mac = notify_mac_desktop(title, message)
+    celular = False
+    try:
+        import notificar  # import perezoso: notificar.py hace red
+
+        celular = bool(notificar.avisar_al_celular(
+            message, titulo=title, es_fallo=es_fallo))
+    except Exception:
+        celular = False
+    return mac or celular
+
+
 def notify_mac_desktop(title: str, message: str) -> bool:
     if sys.platform != "darwin" or os.environ.get("ELSOCIO_QUIET") == "1":
         return False
@@ -1154,9 +1174,14 @@ def sync_imap_replies(max_messages: int = 40, *, dry_run: bool = False) -> dict[
                             "id": str(updated_lead["id"]), "name": updated_lead["name"],
                             "company": updated_lead["company"], "email": sender_email, "snippet": snippet[:180],
                         })
-                        notify_mac_desktop(
+                        avisar_a_raymond(
                             f"🔥 Lead caliente: {updated_lead['company'] or updated_lead['name']}",
-                            "Respondió interesado. Revisa el calendario para el seguimiento.",
+                            # Sin el correo del lead: un topic de ntfy.sh no tiene
+                            # contraseña, cualquiera que adivine el nombre lo lee. El
+                            # aviso solo tiene que decir QUE alguien quiere comprar y
+                            # quién; el correo y el resto están en el panel, detrás del
+                            # PIN. Igual por eso el topic lleva sufijo aleatorio.
+                            f"Respondió interesado: \"{snippet[:140]}\"",
                         )
                         tomorrow_9am = (datetime.now() + timedelta(days=1)).replace(hour=9, minute=0, second=0, microsecond=0)
                         create_calendar_event(
@@ -1408,7 +1433,7 @@ def sync_landing_messages(max_messages: int = 40) -> dict[str, object]:
                     except Exception:
                         pass
 
-                    notify_mac_desktop(
+                    avisar_a_raymond(
                         "💬 Nuevo cliente desde la landing de El Socio",
                         resumen_panel[:180],
                     )

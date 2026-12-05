@@ -42,7 +42,7 @@ def _leer_topic() -> str:
     return _leer_env("NTFY_TOPIC")
 
 
-def _enviar_correo_alerta(mensaje: str, titulo: str) -> bool:
+def _enviar_correo_alerta(mensaje: str, titulo: str, *, es_fallo: bool = True) -> bool:
     """Respaldo cuando no hay forma de instalar la app de ntfy (ej. iCloud sin pagar
     bloqueó la App Store): un correo normal a RAYMOND_EMAIL, por el mismo SMTP que ya
     usa El Socio para vender. No necesita instalar nada — el Mail del celular ya existe."""
@@ -56,17 +56,27 @@ def _enviar_correo_alerta(mensaje: str, titulo: str) -> bool:
         if not cfg.get("SMTP_HOST") or not cfg.get("SMTP_USER"):
             return False
         autopilot_dispatcher.send_smtp_email(
-            cfg, destino, f"🔴 {titulo}", mensaje, include_signature=False,
+            cfg, destino, f"{'🔴' if es_fallo else '🔥'} {titulo}", mensaje,
+            include_signature=False,
         )
         return True
     except Exception:
         return False
 
 
-def notificar_fallo(mensaje: str, *, titulo: str = "El Socio — falló algo") -> bool:
-    """Avisa al celular por los dos canales que haya configurados: push (ntfy) y correo
-    (RAYMOND_EMAIL). Ninguno de los dos requiere instalar nada nuevo si ya se envía uno
-    de los dos; el correo es el respaldo cuando no se puede instalar la app de ntfy."""
+def avisar_al_celular(mensaje: str, *, titulo: str = "El Socio", es_fallo: bool = True,
+                     tags: str = "") -> bool:
+    """Avisa AL CELULAR por los dos canales configurados: push (ntfy, vibra) y correo.
+
+    Este canal existía solo para fallos, y por eso lo importante no llegaba: un lead que
+    responde interesado, un cliente que escribe por la landing o una cotización pendiente
+    avisaban ÚNICAMENTE con un globo en el Mac (`notify_mac_desktop`, que además arranca
+    con `if sys.platform != "darwin": return False`). Con el Mac apagado —un viaje, la
+    noche— nadie se enteraba de la única cosa que importa: que alguien quiere comprar.
+
+    `es_fallo=False` cambia el icono y el tono, pero NO baja la prioridad: una venta
+    merece vibrar tanto como una caída.
+    """
     ok_push = False
     topic = _leer_topic()
     if topic:
@@ -78,8 +88,11 @@ def notificar_fallo(mensaje: str, *, titulo: str = "El Socio — falló algo") -
                 method="POST",
                 headers={
                     "Title": titulo.encode("ascii", "ignore").decode("ascii") or "El Socio",
+                    # 4 = high: es la prioridad que hace vibrar el celular y sonar aunque
+                    # la pantalla esté bloqueada. 5 (max/urgent) se reserva para nada:
+                    # si todo es urgente, se silencia la app y se pierde el canal.
                     "Priority": "high",
-                    "Tags": "warning",
+                    "Tags": tags or ("warning" if es_fallo else "fire"),
                 },
             )
             urllib.request.urlopen(req, timeout=5)
@@ -87,8 +100,21 @@ def notificar_fallo(mensaje: str, *, titulo: str = "El Socio — falló algo") -
         except Exception:
             ok_push = False  # una notificación caída nunca debe tumbar el flujo real del agente
 
-    ok_correo = _enviar_correo_alerta(mensaje, titulo)
+    ok_correo = _enviar_correo_alerta(mensaje, titulo, es_fallo=es_fallo)
     return ok_push or ok_correo
+
+
+def notificar_fallo(mensaje: str, *, titulo: str = "El Socio — falló algo") -> bool:
+    """Avisa al celular de que algo se rompió. Nombre conservado: lo llaman 6 módulos."""
+    return avisar_al_celular(mensaje, titulo=titulo, es_fallo=True)
+
+
+def notificar_oportunidad(mensaje: str, *, titulo: str = "El Socio — alguien quiere comprar") -> bool:
+    """Avisa al celular de algo BUENO: un lead interesado, un cliente nuevo, una cotización.
+
+    Es la mitad que faltaba. Sin esto, irse de viaje significaba no enterarse de una venta.
+    """
+    return avisar_al_celular(mensaje, titulo=titulo, es_fallo=False, tags="fire")
 
 
 def main(argv: list[str] | None = None) -> int:
