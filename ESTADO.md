@@ -1,5 +1,28 @@
 # ESTADO
 ## Base aprobada
+- **El cerebro de contenido dejó de quemar medio presupuesto en lo que se tira (2026-12-04, medido
+  contra `agent_log`, sin gastar una llamada nueva).** Antes: 0,32-0,41 USD/día para 2-4 piezas de
+  una cuota de 5 (**0,10-0,18 USD por pieza**). Tres fugas medidas, tres arreglos, **ninguna guarda
+  debilitada** (las de 2 bloques y §19 siguen igual): (1) **20.092 chars (~5.500 tokens) idénticos
+  viajaban SIN caché en cada llamada** —nichos 16.886 + aprendizaje de mercado + señales— a 2,00
+  USD/MTok: 0,0099 por llamada, 0,069 el 4-dic (17 % del día). Ahora van en el tramo `system`
+  cacheado con UN solo punto de corte (`construir_contexto_estable` + `_bloques_system`): el
+  mensaje de cada tanda bajó de 24.395 a 4.301 chars y el neto es **−0,026 a −0,056 USD por
+  corrida** según las llamadas. (2) **El modelo escribía a ciegas entre tandas**: las piezas
+  aceptadas se encolan al FINAL de la corrida, así que la tanda 2 pedía su guion sin saber qué
+  gancho, escena o nicho había quemado la tanda 1 — **4 de las 6 llamadas del 4-dic murieron por
+  repetición (0,145 USD) y el segundo reel del día no se escribió nunca**. Ahora el estado vivo de
+  la corrida viaja en cada prompt y el reintento dice el rechazo exacto, las escenas libres y los
+  ganchos recién quemados (`_recordatorio_de_estado`); y cuando se agotan las 4 escenas se le DICE
+  que la guarda ya permite repetir (si no, gastaba la llamada creyéndolas todas prohibidas).
+  (3) **Una tanda cortada en `max_tokens` se perdía entera**: 8 cortes desde el 25-nov, **0,89
+  USD, 0 piezas**, y el camino sin bloque `tool_use` ni se registraba (invisible en el panel).
+  Ahora el corte se anota siempre y lo que no cupo vuelve a la cola **partido en dos** —una tanda
+  más chica sí cabe—, con dos topes para que el rescate no cueste más que la pérdida: una tanda de
+  UNA pieza no se reparte (volver a pedir lo mismo es una moneda al aire a 0,06 USD el tiro) y lo
+  que nació de un rescate no se vuelve a partir. Más una **segunda ronda, una sola vez**, por lo
+  que faltó — y solo si la corrida logró al menos una pieza: si no salió NI UNA, el problema no es
+  la ceguera y pagar otra ronda es gasto doble. 446 pruebas en verde.
 - **SSH remoto al S5 desde cualquier internet (2026-12-04), probado en vivo:** dominio gratis
   `elsocio.dpdns.org` (DigitalPlat) → nameservers a Cloudflare → túnel `cloudflared` (`s5-ssh`)
   en tmux del S5, sobrevive reinicio (`~/.termux/boot/start-oficina.sh`). Desde la Mac: `ssh
@@ -30,6 +53,17 @@
 - **El motor ya sabe dibujar una habitación (2026-11-30, §20).** `socio/habitacion.tsx`: el mismo cuarto vacío y amoblado, perspectiva de un punto con los muebles puestos en coordenadas de PLANTA. Sustituye a `AntesDespues`, que eran cuatro rectángulos de colores — el mismo fallo de §18 bis en la pieza de al lado. Tres lecciones: un volumen translúcido es una caja de cristal (tapa 0,88 · frente ×0,72 · costado ×0,46, que TAPEN), el cuarto se apaga para que los muebles resalten, y menos cosas que se lean. Y con ello **tres fallos de maquetación** que solo se disparan con `visual: objeto` sobre piel sin soporte propio (5 de 8 formatos): la etiqueta se iba del cuadro con el objeto, el objeto pisaba el subtítulo (que no se puede bajar: a 400 px está la botonera de IG) y una palabra gigante se salía por la izquierda. `PIEZA` recibe ahora el ancho que le queda, como el resto de vistas.
 
 ## En prueba / Pendiente
+- **Decisión de Raymond: 4 escenas para una cuota de 5 piezas/día.** `content_manager.ESCENAS`
+  tiene 4 y la guarda prohíbe repetir escena entre piezas del MISMO día de cualquier tipo. El
+  4-dic salieron 4 piezas y ocuparon exactamente las 4 (`contraste`, `agenda`, `espacio3d`,
+  `flujo`): la quinta solo pasa por la puerta de salida de la guarda ("si ya se usaron las 4, se
+  deja repetir"), que ya se le explica al modelo pero sigue siendo un parche. Las dos salidas
+  reales son **añadir una 5ª escena al motor** (toca el motor de video, fuera de alcance hoy) o
+  **bajar la cuota a 4 piezas/día**. Sin elegir una, el día seguirá cerrando en 4.
+- **El arreglo del cerebro está medido contra la base, NO probado contra la API real.** Lo que se
+  puede verificar sin gastar está verificado (446 pruebas, conteos de chars y tokens contra
+  `agent_log`); el costo por pieza real se sabrá en la corrida del 5-dic. Antes: 0,1015 USD/pieza
+  el 4-dic. Esperado: 0,05-0,07 con 4-5 piezas.
 - **168 prospectos en cola y los 12 nichos encendidos otra vez (04-dic-2026, decisión de
   Raymond: "vender como sea, al nicho que sea").** El hallazgo que lo destrabó: de los 161
   leads en `no_interesado`, **115 (el 71%) no eran rechazos sino descartes del propio filtro**

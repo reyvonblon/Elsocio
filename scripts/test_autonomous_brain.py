@@ -1211,9 +1211,134 @@ class TestMixDiarioStoriesYReservaVentas(BaseAutonoma):
         self.assertFalse(res["ok"])
         self.assertEqual(res["creadas"], 0)
         self.assertIn("cortada", res["motivo"])
-        # Una sola llamada por tanda (2 reels + 3 ligeras + 1 ligera): la cortada se abandona
-        # en vez de gastar su reintento encima de una respuesta truncada.
-        self.assertEqual(api.call_count, 4, "una tanda cortada no se reintenta encima de sí misma")
+        # Ninguna llamada se monta ENCIMA de la respuesta truncada: cada intento arranca con
+        # su propia conversación de un solo mensaje (el 01-dic ese apilado costó 0,0424 USD
+        # extra por un contexto inservible).
+        for llamada in api.call_args_list:
+            self.assertEqual(len(llamada.args[1]["messages"]), 1,
+                             "una tanda cortada no se reintenta encima de sí misma")
+        # 4 tandas (2 reels + 3 ligeras + 1 ligera) y UN rescate por tanda partible: la tanda
+        # de 3 ligeras se parte en 1+2 y vuelve más chica, porque una tanda más chica sí cabe.
+        # Las de una sola pieza no se reparten (volver a pedir lo mismo es una moneda al aire a
+        # 0,06 USD el tiro) y lo que ya nació de un rescate no se vuelve a partir.
+        self.assertEqual(api.call_count, 6, "un rescate por tanda partible, y ni uno más")
+
+    def test_lo_que_no_cambia_entre_tandas_viaja_cacheado_y_no_en_cada_mensaje(self) -> None:
+        """2026-12-04, medido en `agent_log`: el mensaje de usuario pesaba 25.224 chars y 20.092
+        de esos (nichos + aprendizaje de mercado + señales) eran IDÉNTICOS en las 7 llamadas del
+        día — ~5.500 tokens repagados a 2,00 USD/MTok en cada reintento (0,0099 USD por llamada,
+        0,069 del día). Cacheados cuestan 0,20 y la escritura se paga una vez por corrida."""
+        estable = content_brain.construir_contexto_estable()
+        self.assertIn("Nichos activos", estable)
+        self.assertIn("Aprendizaje real de mercado", estable)
+
+        vivo = content_brain.construir_contexto_creativo(
+            formatos_lote=["video"], planes=[], incluir_estable=False)
+        self.assertNotIn("Nichos activos", vivo)
+        self.assertNotIn("Aprendizaje real de mercado", vivo)
+        self.assertLess(len(vivo), len(estable) // 3,
+                        "el mensaje de cada tanda tiene que quedarse solo con lo vivo")
+
+        # Un ÚNICO punto de corte, en el último bloque: cachea todo el prefijo de una vez, así
+        # que la corrida paga una escritura de caché en vez de dos.
+        bloques = content_brain._bloques_system("PROMPT", estable)
+        self.assertEqual([b.get("cache_control") for b in bloques],
+                         [None, {"type": "ephemeral"}])
+        self.assertEqual([b["text"] for b in bloques], ["PROMPT", estable])
+
+    def test_la_tanda_siguiente_sabe_que_gancho_y_escena_quemo_la_anterior(self) -> None:
+        """2026-12-04: las piezas aceptadas se encolan al FINAL de la corrida, así que la tanda 2
+        pedía su guion sin saber nada de la tanda 1 y repetía gancho o escena. 4 de las 6
+        llamadas del día murieron así (0,145 USD) y el segundo reel no se escribió nunca."""
+        vivo = content_brain.construir_contexto_creativo(
+            formatos_lote=["historia"], planes=[],
+            ganchos_extra={"Tu taller corta la tela al revés."},
+            escenas_ocupadas={"contraste", "agenda"},
+            nichos_video_extra={"fichas-tecnicas-ropa"},
+            incluir_estable=False)
+        self.assertIn("Tu taller corta la tela al revés.", vivo)
+        self.assertIn("flujo", vivo)
+        self.assertIn("espacio3d", vivo)
+        self.assertIn("fichas-tecnicas-ropa", vivo)
+
+        # Y cuando se agotan las cuatro escenas hay que DECIRLO: la guarda deja repetir a
+        # propósito (`_validar_propuesta`), y si el modelo no lo sabe gasta la llamada en nada.
+        lleno = content_brain.construir_contexto_creativo(
+            formatos_lote=["historia"], planes=[],
+            escenas_ocupadas=set(content_manager.ESCENAS), incluir_estable=False)
+        self.assertIn("SÍ puedes reutilizar", lleno)
+
+        # El reintento tampoco puede ser genérico: dice lo que está quemado AHORA.
+        recordatorio = content_brain._recordatorio_de_estado(
+            {"contraste"}, {"Un gancho ya usado."}, {"modelado-3d-espacios"}, ["video"])
+        self.assertIn("flujo", recordatorio)
+        self.assertIn("Un gancho ya usado.", recordatorio)
+        self.assertIn("modelado-3d-espacios", recordatorio)
+
+    def test_una_tanda_cortada_se_parte_y_rescata_las_piezas_que_si_caben(self) -> None:
+        """Los 8 cortes en `max_tokens` desde el 25-nov costaron 0,89 USD y dejaron 0 piezas, y
+        el camino sin bloque `tool_use` ni se registraba. Lo que no cupo vuelve partido."""
+        cortada = {
+            "stop_reason": "max_tokens",
+            "content": [{"type": "text", "text": "a medio escribir"}],
+            "usage": {"input_tokens": 4500, "output_tokens": 4000},
+        }
+        ligeras = [
+            {"tipo": "historia", "nicho": "automatizacion-agencias-estudios",
+             "gancho": "Tu equipo copia reportes a mano cada lunes.",
+             "bloques": ["Ese trabajo repetido lo hace un sistema mientras vendes."],
+             "cierre": "Responde esta historia con tu caso", "caption": "Responde con tu caso",
+             "escena": "flujo", "etiquetas": ["MANUAL", "SOLO"], "planos": "[]"},
+            {"tipo": "post", "nicho": "general",
+             "gancho": "El cuello de botella de tu negocio es resolverlo todo tú solo.",
+             "bloques": [], "cierre": "Cuéntanos tu problema", "caption": "Delega la ejecución.",
+             "escena": "contraste", "etiquetas": ["SOLO", "CON SOCIO"], "planos": "[]"},
+            {"tipo": "carrusel", "nicho": "ecommerce-catalogo-visual",
+             "gancho": "Buen producto con foto floja parece barato.",
+             "bloques": ["Tu catálogo arranca con fotos tomadas con el celular sobre la mesa.",
+                         "El comprador compara, duda y se va a otra tienda.",
+                         "Con un catálogo visual parejo nadie duda de lo que vendes."],
+             "cierre": "Escríbenos tu caso por mensaje directo",
+             "caption": "Guárdalo para tu próximo catálogo.",
+             "escena": "espacio3d", "etiquetas": ["FOTO FLOJA", "PAREJO"], "planos": "[]"},
+        ]
+        def respuesta(piezas: list[dict]) -> dict:
+            return {"stop_reason": "tool_use",
+                    "content": [{"type": "tool_use", "id": "p", "name": "proponer_plan_diario",
+                                 "input": {"piezas": piezas}}],
+                    "usage": {"input_tokens": 4500, "output_tokens": 600}}
+
+        cfg = {"ANTHROPIC_API_KEY": "clave-falsa", "SALES_AGENT_MAX_DAILY_USD": "0.50",
+               "CONTENT_DAILY_VIDEOS": "0", "CONTENT_DAILY_POSTS": "1",
+               "CONTENT_DAILY_STORIES": "1", "CONTENT_DAILY_CAROUSELS": "1"}
+        # La tanda de 3 se corta; partida en 1 + 2, las dos mitades sí caben.
+        lados = [cortada, respuesta(ligeras[:1]), respuesta(ligeras[1:])]
+        with mock.patch.object(sales_agent, "llamar_api", side_effect=lados) as api:
+            res = content_brain.CerebroContenido(cfg).planear_y_crear_lote_diario(renderizar=False)
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(res["creadas"], 3, "una tanda cortada ya no se pierde entera")
+        self.assertEqual(api.call_count, 3)
+        # Y el corte sin bloque `tool_use` queda ANOTADO: antes era invisible en el panel.
+        cortes = [f for f in database.recent_agent_log(limit=40)
+                  if "cortada sin tool_use" in str(f.get("resultado") or "")]
+        self.assertEqual(len(cortes), 1, "un corte pagado tiene que verse en el log")
+
+    def test_la_segunda_ronda_no_corre_si_la_corrida_no_logro_ni_una_pieza(self) -> None:
+        """La segunda ronda existe para lo que falló por escribir a ciegas (4-dic: el día
+        terminó en 4 de 5 piezas con 4 llamadas del cupo sin usar). Si NO salió ni una pieza,
+        el problema es otro y pagar otra ronda es gasto doble."""
+        vacia = {"stop_reason": "tool_use",
+                 "content": [{"type": "tool_use", "id": "p", "name": "proponer_plan_diario",
+                              "input": {"piezas": [{"tipo": "historia", "gancho": ""}]}}],
+                 "usage": {"input_tokens": 4500, "output_tokens": 200}}
+        cfg = {"ANTHROPIC_API_KEY": "clave-falsa", "SALES_AGENT_MAX_DAILY_USD": "0.50",
+               "CONTENT_DAILY_VIDEOS": "0", "CONTENT_DAILY_POSTS": "1",
+               "CONTENT_DAILY_STORIES": "1", "CONTENT_DAILY_CAROUSELS": "0"}
+        with mock.patch.object(sales_agent, "llamar_api", return_value=vacia) as api:
+            res = content_brain.CerebroContenido(cfg).planear_y_crear_lote_diario(renderizar=False)
+        self.assertFalse(res["ok"])
+        self.assertEqual(api.call_count, content_brain.MAX_INTENTOS_POR_TANDA,
+                         "sin ni una pieza, no hay segunda ronda que pagar")
 
     def test_un_reel_desbordado_no_le_quita_el_turno_a_las_demas_piezas(self) -> None:
         """01-dic: los dos reels se desbordaron, se comieron el cupo compartido de llamadas y
