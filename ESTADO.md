@@ -55,9 +55,45 @@
   únicos leads del nicho eran **El Comercio, Xataka y una app**: el buscador traía medios que
   *escriben sobre* libros. Se bloquearon los medios y las queries pasaron de "autor libro contacto"
   a frases que solo aparecen en la web de un autor ("autor del libro" + "disponible en Amazon").
-- **Decisión pendiente, con contradicción real:** la ficha KDP apunta a España, México y Argentina,
-  pero `BLOCKED_DOMAIN_SUFFIXES` bloquea `.es`, `.mx`, `.ar` — esos autores **no pueden entrar**. No
-  se tocó porque afecta a todos los nichos. Hoy el nicho vive de autores `.com`/`.co` y USA hispano.
+- **Los autores ya se descubren DESDE AMAZON, no desde un buscador (04-dic-2026).**
+  `prospect_hunter.descubrir_autores_amazon()` + `--amazon`: Amazon da el nombre y el título real
+  del libro, el buscador da su web, la web da el correo y MX confirma que puede recibirlo. Si falta
+  un dato real, el autor se descarta. **Medido en vivo:** `amazon.com/s` devuelve **503** a
+  cualquier petición sin navegador, pero **`amazon.es` responde 200** con resultados reales — por eso
+  España va primero, y no por gusto: es el único mercado donde hoy se pueden descubrir autores solos
+  y en volumen. Pide cabeceras de navegador (`sec-fetch-*`, `Accept-Language` de España); con las del
+  hunter devuelve 503. Tres filtros: ordena por fecha (`date-desc-rank`, un libro reciente casi
+  siempre es autopublicado), descarta ~38 autores de editorial grande (Dispenza, Tracy, Rojas Estapé)
+  que no son cliente porque ya tienen quien les traduzca, y exige **título en español** (la búsqueda
+  mezcla inglés y portugués aunque se le pida es_ES). Es la PRIMERA fuente del reponedor cuando KDP
+  está activo, no la última. Probado: devuelve autores-coach reales con método propio.
+- **El cuello de botella NO es encontrar autores, es encontrar su CORREO (medido 04-dic).**
+  Amazon da nombre y título; el correo nunca está ahí y hay que buscar su web aparte. Primera
+  corrida real: **23 autores hallados, 1 solo con correo — y ese 1 era un falso positivo**
+  (una fundación que menciona el tema del libro pasó por autora del libro). Dos causas medidas:
+  (1) muchos autores autopublicados **no tienen web propia** indexada; (2) `search_duckduckgo_urls`
+  **no respeta las comillas de frase exacta** y, peor, al pasar de ~70 peticiones en pocos minutos
+  el buscador contesta con su página `anomaly / challenge` y desde ahí devuelve resultados
+  degradados y sin relación — `zara.com` para "Sara Navarro", `claude.com` para "Claudia Martínez".
+  Esa basura es lo que hacía pasar webs ajenas por webs del autor. **Arreglado:** `_web_es_del_autor`
+  exige probar la PERSONA (nombre completo, los dos apellidos juntos, o el dominio armado con su
+  nombre) y **el título solo ya no basta**; una consulta por autor en vez de tres, tope de 10
+  autores por corrida y pausa de 2-4 s entre autores. En la corrida medida esa guarda **rechazó 59
+  webs ajenas**: sin ella el motor le habría escrito a 59 desconocidos diciéndoles "vi que tu libro
+  X está en Amazon", que no es un correo perdido sino quedar como un estafador.
+- **Pendiente, y es lo que decide si el nicho vive:** subir la tasa de correo hallado. Hoy es
+  baja de verdad. Rutas sin probar: un buscador que sí respete frase exacta (Bing y el endpoint
+  `html.duckduckgo.com` SÍ encontraron la frase exacta; lo que falta es parsear sus resultados, que
+  el extractor actual no saca), e Instagram, que la propia ficha señala como el canal donde los
+  autores anuncian el lanzamiento. **No se tocó el volumen de correo para compensar:** es mejor
+  mandar 3 correos a autores verificados que 10 a gente que no escribió ningún libro.
+
+- **Mercado `ES` y prioridad por bolsillo (04-dic, decisión de Raymond).** `database.MERCADOS_VALIDOS`
+  pasa a `("CO","USA","ES")` y el reparto por mercado ya no está escrito a mano. `.es` y `.mx` salieron
+  de `BLOCKED_DOMAIN_SUFFIXES`: la ficha pedía autores de España y México y el buscador los tiraba por
+  su dominio — una contradicción silenciosa. Orden de prioridad: **España, luego EE. UU. hispano**,
+  porque el servicio se cobra en dólares y ahí el precio no es el obstáculo. `.gob.mx`/`.edu.mx` siguen
+  fuera, y los medios españoles (elpais, abc, elmundo, expansion) siguen bloqueados por nombre.
 - **Dominio propio para enviar: aplazado por decisión de Raymond (04-dic), no por descuido.** Sin
   presupuesto ahora. Ruta descartada por falsa: Brevo/Resend dan SMTP gratis con dominio verificado
   pero **prohíben en sus términos el correo frío a listas no suscritas**, y `elsocio.dpdns.org` es un

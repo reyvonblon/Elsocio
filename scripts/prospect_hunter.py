@@ -15,11 +15,14 @@ import base64
 import gzip
 import html
 import json
+import random
 import re
 import sqlite3
 import ssl
 import subprocess
 import sys
+import time
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -80,9 +83,15 @@ BLOCKED_DOMAINS = {
     "colsanitas.com", "compensar.com", "avianca.com", "latam.com",
 }
 
+# `.es` y `.mx` salieron de esta lista el 04-dic-2026: el nicho de autores KDP apunta
+# justo a España y México, y el servicio se cobra en dólares, así que ahí está la
+# capacidad de pago. Mientras estuvieron bloqueados, la ficha pedía esos autores y el
+# buscador los tiraba a la basura por su dominio — una contradicción silenciosa.
+# El resto sigue fuera: son países donde no se vende o idiomas que no se hablan.
 BLOCKED_DOMAIN_SUFFIXES = (
     ".gov.co", ".gob.co", ".edu.co", ".mil.co", ".edu", ".gov",
-    ".es", ".mx", ".ar", ".cl", ".pe", ".ve", ".uy", ".py", ".bo", ".ec",
+    ".gob.mx", ".edu.mx",
+    ".ar", ".cl", ".pe", ".ve", ".uy", ".py", ".bo", ".ec",
     ".cr", ".pa", ".gt", ".do", ".br", ".pt", ".fr", ".de", ".it", ".uk",
     ".ru", ".cn", ".jp", ".in", ".au", ".ca",
 )
@@ -1967,6 +1976,340 @@ def rescatar_personas_de_descartados(
     }
 
 
+# ------------------------------------------------------------------ autores de Amazon
+#
+# Los autores autopublicados NO están en los buscadores como "autor libro contacto":
+# eso devuelve medios que ESCRIBEN sobre libros (el 04-dic-2026 los 4 únicos leads del
+# nicho KDP eran El Comercio, Xataka y una app). Están en Amazon, que es justamente
+# donde ya demostraron la señal de compra: pagaron por publicar.
+#
+# amazon.com responde 503 a cualquier petición sin navegador. amazon.es SÍ responde 200
+# y sirve resultados reales — y es el mercado que interesa, porque el servicio se cobra
+# en dólares y un autor en España o EE. UU. puede pagarlo sin pensarlo. De Amazon se
+# saca el NOMBRE y el TÍTULO; el correo nunca está ahí, así que el nombre se lleva al
+# buscador para encontrar su web y de ahí el correo, que es el camino que el hunter ya
+# sabía recorrer.
+
+AMAZON_HOST_POR_MERCADO = {"ES": "www.amazon.es", "USA": "www.amazon.com"}
+
+# Categorías de no ficción donde vive el autor-coach: escribió el libro como carta de
+# presentación de lo que vende, así que tiene web y un negocio detrás que puede pagar.
+AMAZON_BUSQUEDAS: tuple[tuple[str, str], ...] = (
+    ("libro habitos desarrollo personal", "ES"),
+    ("libro coaching metodo propio", "ES"),
+    ("libro mindfulness meditacion", "ES"),
+    ("libro liderazgo empresas", "ES"),
+    ("libro finanzas personales", "ES"),
+    ("libro emprendimiento negocio", "ES"),
+    ("libro nutricion salud bienestar", "ES"),
+    ("libro crianza familia educacion", "ES"),
+    ("libro psicologia terapia emocional", "ES"),
+    ("libro productividad gestion tiempo", "ES"),
+    ("libro espiritualidad autoconocimiento", "ES"),
+    ("libro ventas negociacion", "ES"),
+)
+
+# Un autor con editorial grande detrás no es cliente: ya tiene quien le traduzca. Estos
+# son los nombres que la búsqueda de no ficción en español devuelve una y otra vez.
+AMAZON_AUTORES_FAMOSOS = {
+    "joe dispenza", "brian tracy", "robert kiyosaki", "napoleon hill", "dale carnegie",
+    "james clear", "robin sharma", "paulo coelho", "deepak chopra", "eckhart tolle",
+    "wayne dyer", "louise hay", "simon sinek", "daniel goleman", "stephen covey",
+    "tony robbins", "mark manson", "jordan peterson", "yuval noah harari", "walter riso",
+    "elsa punset", "rafael santandreu", "marian rojas estape", "marian rojas estapé",
+    "albert espinosa", "sergio fernandez", "sergio fernández", "mario alonso puig",
+    "daniel kahneman", "malcolm gladwell", "cal newport", "ryan holiday", "seneca",
+    "marco aurelio", "miguel ruiz", "don miguel ruiz", "bronnie ware", "bob proctor",
+}
+
+# Texto que delata que la "tarjeta" no es un libro de autor hispano autopublicado.
+_AMZ_RUIDO_RE = re.compile(
+    r"edici[oó]n\s+en\s+ingl[eé]s|edici[oó]n\s+kindle|vendido\s+por|patrocinado|"
+    r"audible|audiolibro|versi[oó]n\s+para|tapa\s+(?:dura|blanda)\s*$|"
+    r"^(?:de|by)$|^varios\s+autores$|^an[oó]nimo$|^colectivo",
+    re.IGNORECASE,
+)
+
+# El libro tiene que estar EN ESPAÑOL: es el idioma de origen del servicio. La búsqueda
+# de Amazon mezcla inglés y portugués aunque se le pida es_ES, así que el título decide.
+_AMZ_PALABRAS_ES = (
+    " de ", " la ", " el ", " los ", " las ", " para ", " con ", " que ", " una ", " un ",
+    " tu ", " mi ", " del ", " al ", " por ", " sin ", " como ", " más ", " y ", " en ",
+)
+_AMZ_PALABRAS_NO_ES = (
+    " the ", " your ", " with ", " how ", " what ", " you ", " to ", " and ", " of ", " for ",
+    " not ", " off ", " today ", " study ", " guide ", " self ", " working ",
+    " não ", " que agradece ", " segredo ", " com ", " dos ", " uma ", " você ",
+)
+
+
+def _amz_titulo_en_espanol(titulo: str) -> bool:
+    txt = f" {(titulo or '').lower()} "
+    if any(p in txt for p in _AMZ_PALABRAS_NO_ES):
+        return False
+    if any(c in txt for c in "ñáéíóúü¿¡"):
+        return True
+    return any(p in txt for p in _AMZ_PALABRAS_ES)
+
+
+_AMZ_TARJETA_RE = re.compile(r'data-asin="([A-Z0-9]{10})"')
+_AMZ_TITULO_RE = re.compile(r'<h2[^>]*aria-label="([^"]{6,180})"')
+_AMZ_AUTOR_RE = re.compile(
+    r'<span[^>]*>\s*(?:de|by)\s*</span>\s*<(?:a|span)[^>]*>\s*([^<]{3,60}?)\s*</',
+    re.IGNORECASE,
+)
+
+
+def _amz_nombre_valido(nombre: str) -> bool:
+    """¿Es el nombre de una persona a la que se le puede escribir?"""
+    limpio = re.sub(r"\s+", " ", (nombre or "").strip())
+    if not 5 <= len(limpio) <= 48:
+        return False
+    if _AMZ_RUIDO_RE.search(limpio):
+        return False
+    if limpio.lower() in AMAZON_AUTORES_FAMOSOS:
+        return False
+    # Nombre y apellido de verdad, no una marca ni una inicial sola ("A.M. A.M.").
+    palabras = [p for p in limpio.split(" ") if len(p) > 1 and not p.endswith(".")]
+    if len(palabras) < 2:
+        return False
+    if any(ch.isdigit() for ch in limpio):
+        return False
+    return bool(re.match(r"^[A-ZÁÉÍÓÚÑÜ][\wÁÉÍÓÚÑÜáéíóúñü'’\-\. ]+$", limpio))
+
+
+def amazon_buscar_autores(query: str, *, mercado: str = "ES", max_items: int = 14,
+                          recientes: bool = True) -> list[dict[str, str]]:
+    """Autores y títulos reales de la búsqueda de libros Kindle en español de Amazon.
+
+    `recientes=True` ordena por fecha: un libro publicado hace poco tiene muchas más
+    probabilidades de ser autopublicado que un éxito de catálogo con editorial detrás.
+    """
+    host = AMAZON_HOST_POR_MERCADO.get(mercado, "www.amazon.es")
+    params = {"k": query, "i": "digital-text"}
+    if recientes:
+        params["s"] = "date-desc-rank"
+    url = f"https://{host}/s?" + urllib.parse.urlencode(params)
+    # Amazon exige cabeceras de navegador real; con las del hunter devuelve 503.
+    cabeceras = {
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        "Accept-Language": "es-ES,es;q=0.9" if mercado == "ES" else "es-US,es;q=0.9,en;q=0.6",
+        "sec-ch-ua-platform": '"macOS"',
+        "sec-fetch-dest": "document",
+        "sec-fetch-mode": "navigate",
+        "sec-fetch-site": "none",
+        "upgrade-insecure-requests": "1",
+    }
+    estado, doc = _fetch_url(url, timeout=25, max_bytes=2_000_000, extra_headers=cabeceras)
+    if estado != 200 or not doc:
+        return []
+
+    salida: list[dict[str, str]] = []
+    vistos: set[str] = set()
+    trozos = _AMZ_TARJETA_RE.split(doc)
+    # split deja [previo, asin, cuerpo, asin, cuerpo, ...]
+    for i in range(1, len(trozos) - 1, 2):
+        asin, cuerpo = trozos[i], trozos[i + 1]
+        mt, ma = _AMZ_TITULO_RE.search(cuerpo), _AMZ_AUTOR_RE.search(cuerpo)
+        if not mt or not ma:
+            continue
+        titulo = html.unescape(mt.group(1)).strip()
+        autor = html.unescape(ma.group(1)).strip()
+        if not _amz_nombre_valido(autor) or _AMZ_RUIDO_RE.search(titulo):
+            continue
+        if not _amz_titulo_en_espanol(titulo):
+            continue
+        clave = autor.lower()
+        if clave in vistos:
+            continue
+        vistos.add(clave)
+        salida.append({"autor": autor, "titulo": titulo, "asin": asin,
+                       "mercado": mercado, "categoria": query})
+        if len(salida) >= max_items:
+            break
+    return salida
+
+
+def _texto_plano_sin_acentos(texto: str) -> str:
+    """Minúsculas sin acentos, para comparar nombres sin que una tilde decida."""
+    desarmado = unicodedata.normalize("NFKD", texto or "")
+    return "".join(c for c in desarmado if not unicodedata.combining(c)).lower()
+
+
+def _web_es_del_autor(raw_html: str, autor: str, titulo: str, dominio: str = "") -> bool:
+    """¿Esta web es REALMENTE de este autor? Sin esto, el motor miente.
+
+    El buscador, preguntado por el nombre de un autor, devuelve con frecuencia cosas sin
+    ninguna relación (zoominfo, directorios de empresas, un periódico). Si se acepta el
+    primer sitio con correo, el motor le escribe a un desconocido diciéndole "vi que tu
+    libro X está en Amazon": no es solo un correo perdido, es quedar como un estafador
+    delante de alguien que nunca escribió ese libro. Así que hace falta una prueba: el
+    sitio debe nombrar al autor (su apellido completo no basta por sí solo si es común,
+    de ahí el nombre entero o el dominio) o nombrar el título del libro.
+    """
+    texto = _texto_plano_sin_acentos(re.sub(r"<[^>]+>", " ", raw_html or ""))
+    if not texto:
+        return False
+
+    nombre_plano = _texto_plano_sin_acentos(autor)
+    if nombre_plano and nombre_plano in texto:
+        return True
+
+    # El dominio construido con su nombre también es prueba (marcelarios.es).
+    compacto = re.sub(r"[^a-z]", "", nombre_plano)
+    dom_compacto = re.sub(r"[^a-z]", "", _texto_plano_sin_acentos(dominio or ""))
+    if len(compacto) >= 8 and compacto in dom_compacto:
+        return True
+
+    # Los apellidos juntos también valen: "Gisella Meneses Olmos" puede aparecer como
+    # "Meneses Olmos" en su propia web.
+    partes = [p for p in nombre_plano.split() if len(p) > 3]
+    if len(partes) >= 2 and all(p in texto for p in partes[-2:]):
+        return True
+
+    # El título SOLO no basta, y esto no es teoría: en la corrida del 04-dic-2026 una
+    # fundación que menciona el tema del libro pasó por autora de ese libro. Una web que
+    # cite el título sin nombrar a quien lo escribió puede ser una librería, una reseña o
+    # una página del mismo tema. Si no se puede probar la PERSONA, no se le escribe.
+    return False
+
+
+def _buscar_web_de_autor(autor: str, titulo: str) -> list[str]:
+    """Candidatos a web propia del autor. Su correo nunca está en Amazon."""
+    # UNA consulta por autor, no tres. En la corrida del 04-dic-2026, tres consultas por
+    # cada uno de 23 autores fueron 69 peticiones en pocos minutos y el buscador respondió
+    # con su página de "anomaly / challenge": a partir de ahí devolvía resultados
+    # degradados y sin relación (zara.com para "Sara Navarro"), que es lo que hacía
+    # aparecer webs ajenas como si fueran del autor.
+    try:
+        return search_duckduckgo_urls(f'"{autor}" autor libro', max_results=6)
+    except Exception:
+        return []
+
+
+def descubrir_autores_amazon(
+    *, needed: int = 6, mercados: tuple[str, ...] = ("ES",), max_categorias: int = 3,
+    max_autores_por_corrida: int = 10, dry_run: bool = False,
+) -> dict[str, object]:
+    """Descubre autores autopublicados reales partiendo de Amazon, no de un buscador.
+
+    Camino: Amazon da nombre + título (y la prueba de que ya pagaron por publicar) ->
+    el buscador da su web -> la web da el correo -> MX confirma que puede recibirlo.
+    Si en cualquier paso no hay dato real, el autor se descarta: no se inventa nada.
+    """
+    database.init_db()
+    conocidos, _ = _read_db_state_readonly()
+    try:
+        cursor = int(database.get_settings().get("amazon_query_cursor", "0"))
+    except (ValueError, AttributeError):
+        cursor = 0
+
+    candidatos: list[dict[str, str]] = []
+    categorias_usadas = 0
+    busquedas = [b for b in AMAZON_BUSQUEDAS if b[1] in mercados] or list(AMAZON_BUSQUEDAS)
+    for paso in range(len(busquedas)):
+        if categorias_usadas >= max_categorias or len(candidatos) >= needed * 4:
+            break
+        query, mercado = busquedas[(cursor + paso) % len(busquedas)]
+        encontrados = amazon_buscar_autores(query, mercado=mercado)
+        categorias_usadas += 1
+        if encontrados:
+            candidatos.extend(encontrados)
+        time.sleep(random.uniform(1.5, 3.0))
+    database.update_settings(
+        {"amazon_query_cursor": str((cursor + max(1, categorias_usadas)) % max(1, len(busquedas)))})
+
+    items: list[dict[str, str]] = []
+    autores_vistos: set[str] = set()
+    sin_web = sin_correo = mx_malo = no_es_del_autor = 0
+    for cand in candidatos:
+        if len(items) >= needed or len(autores_vistos) >= max_autores_por_corrida:
+            break
+        autor = cand["autor"]
+        if autor.lower() in autores_vistos:
+            continue
+        autores_vistos.add(autor.lower())
+
+        time.sleep(random.uniform(2.0, 4.0))
+        dominios_vistos: set[str] = set()
+        raices = _extract_candidate_roots(
+            _buscar_web_de_autor(autor, cand["titulo"]), dominios_vistos, max_results=4)
+        if not raices:
+            sin_web += 1
+            continue
+
+        ficha = None
+        for raiz in raices:
+            dom = _domain_of(raiz)
+            if not dom or _is_blocked_domain(dom) or dom in conocidos:
+                continue
+            # Antes de gastar nada: ¿este sitio es de ESTE autor? Si no se puede probar,
+            # se descarta. Escribirle a un desconocido citando un libro que no escribió
+            # es peor que no escribirle.
+            try:
+                estado_web, html_web = _fetch_url(raiz, timeout=10)
+            except Exception:
+                continue
+            if estado_web != 200 or not _web_es_del_autor(html_web, autor, cand["titulo"], dom):
+                no_es_del_autor += 1
+                continue
+            try:
+                ficha = scrape_site_contact(raiz, "Autores Autopublicados", "autores-kdp-amazon")
+            except Exception:
+                ficha = None
+            if ficha and (ficha.get("correo") or "").strip():
+                break
+            ficha = None
+        if not ficha:
+            sin_correo += 1
+            continue
+
+        correo = (ficha.get("correo") or "").strip().lower()
+        if correo in conocidos:
+            continue
+        if not verify_domain_mx(correo):
+            mx_malo += 1
+            continue
+
+        # El dossier lleva lo que hace vendible a este lead: su libro existe, se llama
+        # así, está en Amazon y por ahora solo en español.
+        dossier = (
+            f"AUTOR AUTOPUBLICADO (hallado en Amazon, no en un buscador).\n"
+            f"Libro: «{cand['titulo']}» — ASIN {cand['asin']}, edición Kindle en español.\n"
+            f"Ficha: https://{AMAZON_HOST_POR_MERCADO.get(cand['mercado'], 'www.amazon.es')}"
+            f"/dp/{cand['asin']}\n"
+            f"Categoría donde apareció: {cand['categoria']}.\n"
+            f"Señal de compra: ya pagó por publicar y el libro está vivo, por ahora solo "
+            f"en español.\n"
+            f"{ficha.get('dossier', '')}"
+        ).strip()
+        items.append({
+            "nombre": ficha.get("nombre") or autor,
+            "empresa": ficha.get("empresa") or autor,
+            "correo": correo,
+            "whatsapp": ficha.get("whatsapp", ""),
+            "nicho": "autores-kdp-amazon",
+            "servicio": "traduccion-libro-4-idiomas",
+            "website": ficha.get("website", ""),
+            "dossier": dossier,
+            "mercado": cand["mercado"],
+        })
+        conocidos.add(correo)
+        time.sleep(random.uniform(1.0, 2.2))
+    # Pausa entre autores aunque no se haya guardado ninguno: lo que limita esta fuente
+    # es el buscador, no Amazon.
+
+    guardados = 0 if dry_run else guardar_prospectos(items)
+    return {
+        "candidatos_amazon": len(candidatos), "categorias_consultadas": categorias_usadas,
+        "autores_evaluados": len(autores_vistos), "sin_web": sin_web,
+        "sin_correo": sin_correo, "mx_malo": mx_malo,
+        "web_no_era_del_autor": no_es_del_autor,
+        "listos": len(items), "guardados": guardados,
+        "items": items if dry_run else [],
+    }
+
+
 def guardar_prospectos(items: list[dict[str, str]]) -> int:
     """Mete en la cola lo descubierto. Corrido a mano, el buscador solo imprimía:
     encontraba prospectos reales y los tiraba a la basura al terminar."""
@@ -2002,6 +2345,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--osm", action="store_true",
                         help="Descubre por OpenStreetMap (negocios por categoría y ciudad) "
                              "y busca a la persona dentro de su sitio.")
+    parser.add_argument("--amazon", action="store_true",
+                        help="Descubre AUTORES autopublicados partiendo de Amazon (nombre y "
+                             "titulo real del libro), luego busca su web y su correo.")
+    parser.add_argument("--mercado", default="ES",
+                        help="Mercado para --amazon: ES (amazon.es, responde) o USA.")
     parser.add_argument("--rescatar-personas", action="store_true",
                         help="Vuelve a las empresas descartadas por publicar solo buzón "
                              "y busca a la persona en su sitio (equipo, nosotros, legal).")
@@ -2016,6 +2364,18 @@ def main(argv: list[str] | None = None) -> int:
         ))
         return 0
 
+
+    if args.amazon:
+        print(json.dumps(
+            descubrir_autores_amazon(
+                needed=max(1, args.needed),
+                mercados=(args.mercado.strip().upper(),),
+                max_categorias=max(1, args.max_queries // 4),
+                dry_run=args.dry_run,
+            ),
+            ensure_ascii=False, indent=2,
+        ))
+        return 0
 
     if args.rescatar_personas:
         print(json.dumps(

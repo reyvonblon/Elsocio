@@ -287,9 +287,20 @@ def count_leads_en_cola() -> int:
         return int(row[0] if row else 0)
 
 
+# Mercados en los que se vende. ES entró el 04-dic-2026 con el giro al nicho de autores
+# KDP: el servicio cuesta en dólares, y lo que para un autor colombiano es una decisión
+# grande, para un autor en España o EE. UU. es una decisión fácil. La capacidad de pago
+# del prospecto es parte de la segmentación, no un detalle.
+MERCADOS_VALIDOS = ("CO", "USA", "ES")
+
+
 def _normalizar_mercado(valor: str | None) -> str:
     limpio = (valor or "").strip().upper()
-    return "USA" if limpio in ("USA", "US", "EEUU", "EE.UU.") else "CO"
+    if limpio in ("USA", "US", "EEUU", "EE.UU.", "EE. UU."):
+        return "USA"
+    if limpio in ("ES", "ESP", "ESPANA", "ESPAÑA"):
+        return "ES"
+    return "CO"
 
 
 def upsert_lead(
@@ -423,7 +434,7 @@ def list_cold_leads_for_agent(limit: int = 5) -> list[dict]:
                 "FROM outbox WHERE status IN ('sent', 'pending') GROUP BY COALESCE(nicho, '')"
             ).fetchall()
         }
-        enviados_hoy_mercado = {"CO": 0, "USA": 0}
+        enviados_hoy_mercado = {m: 0 for m in MERCADOS_VALIDOS}
         for r in conn.execute(
             "SELECT COALESCE(l.mercado, 'CO') AS mercado, COUNT(*) AS n "
             "FROM outbox o LEFT JOIN leads l ON LOWER(TRIM(o.recipient)) = LOWER(TRIM(l.email)) "
@@ -434,7 +445,7 @@ def list_cold_leads_for_agent(limit: int = 5) -> list[dict]:
             mk = _normalizar_mercado(r["mercado"])
             enviados_hoy_mercado[mk] = enviados_hoy_mercado.get(mk, 0) + int(r["n"])
 
-    por_mercado: dict[str, list[dict]] = {"CO": [], "USA": []}
+    por_mercado: dict[str, list[dict]] = {m: [] for m in MERCADOS_VALIDOS}
     for r in rows:
         item = dict(r)
         mk = _normalizar_mercado(item.get("mercado"))
@@ -460,8 +471,8 @@ def list_cold_leads_for_agent(limit: int = 5) -> list[dict]:
 def resumen_mercados() -> dict[str, dict[str, int]]:
     """Métricas lado a lado por mercado (CO vs USA) para decidir qué mercado convierte mejor."""
     res: dict[str, dict[str, int]] = {
-        "CO": {"nuevos": 0, "enviados": 0, "pendientes": 0, "respondieron": 0, "rebotes": 0},
-        "USA": {"nuevos": 0, "enviados": 0, "pendientes": 0, "respondieron": 0, "rebotes": 0},
+        m: {"nuevos": 0, "enviados": 0, "pendientes": 0, "respondieron": 0, "rebotes": 0}
+        for m in MERCADOS_VALIDOS
     }
     with _conn() as conn:
         for r in conn.execute(

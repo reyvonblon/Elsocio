@@ -499,6 +499,23 @@ def ensure_daily_pipeline(*, force: bool = False) -> dict[str, object]:
 
     added_discovered = 0
     added_reengaged = 0
+    added_amazon = 0
+
+    # PRIMERA fuente cuando el nicho activo es el de autores KDP, no la última: los
+    # autores autopublicados no están en los buscadores (ahí solo hay medios que
+    # ESCRIBEN sobre libros), están en Amazon, que además es donde ya demostraron que
+    # pagan por publicar. Si Amazon no da, abajo siguen las fuentes de siempre.
+    try:
+        import prospect_hunter  # noqa: E402
+
+        if a_buscar > 0 and "autores-kdp-amazon" in (database.nichos_activos() or ()):
+            res_amz = prospect_hunter.descubrir_autores_amazon(
+                needed=min(a_buscar, 4), mercados=("ES",), max_categorias=2)
+            added_amazon = int(res_amz.get("guardados") or 0)
+            a_buscar -= added_amazon
+            deficit -= added_amazon
+    except Exception:
+        pass
 
     try:
         import prospect_hunter  # noqa: E402
@@ -569,6 +586,7 @@ def ensure_daily_pipeline(*, force: bool = False) -> dict[str, object]:
     return {
         "daily_limit": daily_limit, "sent_today": sent_today,
         "added_discovered": added_discovered, "added_reengaged": added_reengaged,
+        "added_amazon": added_amazon,
         "added_rescate": added_rescate, "added_osm": added_osm,
         "remaining_deficit": max(0, deficit),
         "en_cola": database.count_leads_en_cola(),

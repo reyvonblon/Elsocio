@@ -124,6 +124,185 @@ class BaseAutonoma(unittest.TestCase):
 
 
 # ----------------------------------------- 1. Nichos sin precios y Landing
+class TestAutoresDeAmazon(unittest.TestCase):
+    """El descubrimiento de autores parte de Amazon, que es donde están de verdad.
+
+    Un buscador web preguntado por "autor libro contacto" devuelve medios que ESCRIBEN
+    sobre libros: el 04-dic-2026 los 4 únicos leads del nicho KDP eran El Comercio,
+    Xataka y una app. En Amazon, en cambio, el autor ya demostró que paga por publicar.
+    Estas pruebas usan HTML fijo: no tocan la red.
+    """
+
+    # Estructura real de una tarjeta de resultado de amazon.es (diciembre 2026).
+    def _tarjeta(self, asin: str, titulo: str, autor: str) -> str:
+        return (
+            f'data-asin="{asin}"'
+            f'<h2 aria-label="{titulo}" class="a-size-medium"><span>{titulo}</span></h2></a> '
+            f'<div class="a-row a-size-base a-color-secondary"><div class="a-row">'
+            f'<span class="a-size-base">de </span>'
+            f'<span class="a-size-base">{autor}</span>'
+            f'<span class="a-letter-space"></span>'
+        )
+
+    def _doc(self, filas) -> str:
+        return "<html><body>" + "".join(
+            self._tarjeta(a, t, au) for a, t, au in filas) + 'data-asin="ZZZZZZZZZZ"</body></html>'
+
+    def test_extrae_autor_y_titulo_reales(self) -> None:
+        doc = self._doc([
+            ("B0AAAAAAAA", "Construye hábitos inquebrantables: crea rutinas", "René Torres Jugo"),
+            ("B0BBBBBBBB", "Tu fuerza te pertenece: autoestima y hábitos", "Daniel Mayoral Moreno"),
+        ])
+        with mock.patch.object(prospect_hunter, "_fetch_url", return_value=(200, doc)):
+            res = prospect_hunter.amazon_buscar_autores("libro habitos", mercado="ES")
+        self.assertEqual([r["autor"] for r in res],
+                         ["René Torres Jugo", "Daniel Mayoral Moreno"])
+        self.assertEqual(res[0]["asin"], "B0AAAAAAAA")
+        self.assertIn("hábitos inquebrantables", res[0]["titulo"])
+        self.assertEqual(res[0]["mercado"], "ES")
+
+    def test_descarta_autores_de_editorial_grande(self) -> None:
+        """Un autor con editorial detrás ya tiene quien le traduzca: no es cliente."""
+        doc = self._doc([
+            ("B0CCCCCCCC", "Deja de ser tú: la mente crea la realidad", "Joe Dispenza"),
+            ("B0DDDDDDDD", "El poder de merecer: un método de cuatro pasos", "Claudia Martínez"),
+        ])
+        with mock.patch.object(prospect_hunter, "_fetch_url", return_value=(200, doc)):
+            res = prospect_hunter.amazon_buscar_autores("libro coaching", mercado="ES")
+        self.assertEqual([r["autor"] for r in res], ["Claudia Martínez"])
+
+    def test_exige_titulo_en_espanol(self) -> None:
+        """La búsqueda mezcla inglés y portugués aunque se le pida es_ES."""
+        doc = self._doc([
+            ("B0EEEEEEEE", "The Habit Trap: Start the New Year off right", "Markham Heid"),
+            ("B0FFFFFFFF", "Quem Agradece Não Reclama: o segredo do mindset", "Michel Helal"),
+            ("B0GGGGGGGG", "Empieza ahora: principios para recuperar tu tiempo", "Carlos Margheritti"),
+        ])
+        with mock.patch.object(prospect_hunter, "_fetch_url", return_value=(200, doc)):
+            res = prospect_hunter.amazon_buscar_autores("libro productividad", mercado="ES")
+        self.assertEqual([r["autor"] for r in res], ["Carlos Margheritti"])
+
+    def test_descarta_lo_que_no_es_nombre_de_persona(self) -> None:
+        for basura in ("Vendido por:", "A.M. A.M.", "Edición en Inglés", "X", "Varios autores",
+                       "Autor 123", "de"):
+            with self.subTest(basura=basura):
+                self.assertFalse(prospect_hunter._amz_nombre_valido(basura))
+        for bueno in ("Marcelo Cruz", "César García-Rincón de Castro", "Laura Falces"):
+            with self.subTest(bueno=bueno):
+                self.assertTrue(prospect_hunter._amz_nombre_valido(bueno))
+
+    def test_amazon_caido_no_rompe_nada(self) -> None:
+        """amazon.com devuelve 503 a cualquier petición sin navegador: no es excepción."""
+        with mock.patch.object(prospect_hunter, "_fetch_url", return_value=(503, "")):
+            self.assertEqual(prospect_hunter.amazon_buscar_autores("x", mercado="USA"), [])
+
+    def test_sin_correo_real_el_autor_no_entra(self) -> None:
+        """Cero datos inventados: sin web o sin correo verificado, el autor se descarta."""
+        doc = self._doc([("B0HHHHHHHH", "El método de la claridad: guía para tu vida",
+                          "Gisella Meneses Olmos")])
+        with mock.patch.object(prospect_hunter, "_fetch_url", return_value=(200, doc)), \
+             mock.patch.object(prospect_hunter, "search_duckduckgo_urls", return_value=[]), \
+             mock.patch.object(prospect_hunter, "guardar_prospectos") as guardar, \
+             mock.patch.object(prospect_hunter.time, "sleep"):
+            res = prospect_hunter.descubrir_autores_amazon(
+                needed=2, mercados=("ES",), max_categorias=1, dry_run=True)
+        self.assertEqual(res["listos"], 0)
+        self.assertEqual(res["sin_web"], 1)
+        guardar.assert_not_called()
+
+    def test_el_dossier_lleva_el_libro_para_que_el_correo_sea_concreto(self) -> None:
+        doc = self._doc([("B0IIIIIIII", "Volver a empezar: hábitos para la vida", "Marcela Ríos")])
+        ficha = {"nombre": "Marcela Ríos", "empresa": "Marcela Ríos", "correo": "hola@marcelarios.es",
+                 "website": "https://marcelarios.es", "dossier": "Coach de hábitos.", "whatsapp": ""}
+        with mock.patch.object(prospect_hunter, "_fetch_url", return_value=(200, doc)), \
+             mock.patch.object(prospect_hunter, "search_duckduckgo_urls",
+                               return_value=["https://marcelarios.es/"]), \
+             mock.patch.object(prospect_hunter, "scrape_site_contact", return_value=ficha), \
+             mock.patch.object(prospect_hunter, "verify_domain_mx", return_value=True), \
+             mock.patch.object(prospect_hunter.time, "sleep"):
+            res = prospect_hunter.descubrir_autores_amazon(
+                needed=1, mercados=("ES",), max_categorias=1, dry_run=True)
+        self.assertEqual(res["listos"], 1)
+        item = res["items"][0]
+        self.assertEqual(item["correo"], "hola@marcelarios.es")
+        self.assertEqual(item["nicho"], "autores-kdp-amazon")
+        self.assertEqual(item["mercado"], "ES")
+        # Sin el título real, el correo en frío vuelve a ser genérico.
+        self.assertIn("Volver a empezar", item["dossier"])
+        self.assertIn("B0IIIIIIII", item["dossier"])
+        self.assertIn("solo en español", item["dossier"])
+
+    def test_no_le_escribe_a_un_desconocido_citando_un_libro_que_no_escribio(self) -> None:
+        """La web hallada debe ser PROBABLEMENTE del autor, o el autor se descarta.
+
+        Preguntado por el nombre de un autor real, el buscador devolvió zoominfo,
+        corporationwiki y un periódico. Sin esta prueba el motor tomaba el primer sitio
+        con correo y le escribía "vi que tu libro X está en Amazon" a alguien que nunca
+        escribió ese libro: no es un correo perdido, es quedar como un estafador.
+        """
+        ph = prospect_hunter
+        titulo = "Empieza ahora: principios para recuperar tu tiempo"
+        self.assertTrue(ph._web_es_del_autor(
+            "<html><h1>Carlos Margheritti</h1><p>Autor. Contacto</p></html>",
+            "Carlos Margheritti", titulo, "carlosm.es"))
+        # El dominio armado con su nombre también es prueba.
+        self.assertTrue(ph._web_es_del_autor(
+            "<html>Bienvenido a mi sitio</html>", "Marcela Rios", titulo, "marcelarios.es"))
+        # Los apellidos juntos bastan: en su propia web puede firmar solo así.
+        self.assertTrue(ph._web_es_del_autor(
+            "<html>Blog de Meneses Olmos, psicologa</html>",
+            "Gisella Meneses Olmos", titulo, "gmo.es"))
+        # El título SOLO no basta, y no es teoría: en la corrida del 04-dic-2026 una
+        # fundación que menciona el tema del libro pasó por autora de ese libro. Una web
+        # que cite el título sin nombrar a quien lo escribió puede ser una librería, una
+        # reseña o una página del mismo tema.
+        for basura in ("<html>ZoomInfo company directory. Find contacts.</html>",
+                       "<html>CorporationWiki: buscar empresas</html>",
+                       "<html>Publimetro: noticias de hoy</html>",
+                       "<html>Fundacion Kairos: Empieza ahora es nuestro lema</html>",
+                       ""):
+            with self.subTest(basura=basura[:28]):
+                self.assertFalse(ph._web_es_del_autor(
+                    basura, "Carlos Margheritti", titulo, "zoominfo.com"))
+
+    def test_una_web_ajena_no_se_convierte_en_lead(self) -> None:
+        """De punta a punta: el buscador devuelve basura y NO sale ningún lead."""
+        ph = prospect_hunter
+        doc = self._doc([("B0JJJJJJJJ", "Empieza ahora: recupera tu tiempo", "Carlos Margheritti")])
+        ficha_ajena = {"nombre": "ZoomInfo", "empresa": "ZoomInfo",
+                       "correo": "sales@empresa-ajena.com", "website": "https://empresa-ajena.com",
+                       "dossier": "", "whatsapp": ""}
+        with mock.patch.object(ph, "_fetch_url", side_effect=lambda url, **kw: (
+                (200, doc) if "amazon" in url else (200, "<html>ZoomInfo directory</html>"))), \
+             mock.patch.object(ph, "search_duckduckgo_urls",
+                               return_value=["https://empresa-ajena.com/"]), \
+             mock.patch.object(ph, "scrape_site_contact", return_value=ficha_ajena) as raspar, \
+             mock.patch.object(ph, "verify_domain_mx", return_value=True), \
+             mock.patch.object(ph.time, "sleep"):
+            res = ph.descubrir_autores_amazon(
+                needed=1, mercados=("ES",), max_categorias=1, dry_run=True)
+        self.assertEqual(res["listos"], 0)
+        self.assertEqual(res["web_no_era_del_autor"], 1)
+        # Ni se gastó el raspado del sitio ajeno.
+        raspar.assert_not_called()
+
+    def test_espana_y_mexico_ya_no_estan_bloqueados(self) -> None:
+        """La ficha pedía esos autores y el buscador los tiraba por su dominio."""
+        for dom in ("marcelarios.es", "autorcoach.mx", "libro.com.mx"):
+            with self.subTest(dom=dom):
+                self.assertFalse(prospect_hunter._is_blocked_domain(dom))
+        # Pero el Estado, las universidades y los medios siguen fuera.
+        for dom in ("sep.gob.mx", "unal.edu.co", "elpais.com", "expansion.com", "xataka.com"):
+            with self.subTest(dom=dom):
+                self.assertTrue(prospect_hunter._is_blocked_domain(dom))
+
+    def test_el_mercado_es_existe_de_verdad(self) -> None:
+        self.assertEqual(database._normalizar_mercado("ES"), "ES")
+        self.assertEqual(database._normalizar_mercado("España"), "ES")
+        self.assertEqual(database._normalizar_mercado("USA"), "USA")
+        self.assertEqual(database._normalizar_mercado(""), "CO")
+        self.assertIn("ES", database.resumen_mercados())
+
 
 class TestNichoSinPreciosYLanding(unittest.TestCase):
     def test_recorta_precios_de_todos_los_nichos_reales(self) -> None:

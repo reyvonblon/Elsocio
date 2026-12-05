@@ -1,7 +1,11 @@
 # Nicho: Autores autopublicados en Amazon KDP (traducción a 4 idiomas + portada)
 
 ## Cliente ideal
-- Autores que YA publicaron su libro en Amazon (Kindle o tapa blanda) **en español y en un solo idioma**: coaches, terapeutas, formadores, consultores y autores de no ficción que escribieron el libro como carta de presentación de lo que venden. Hispanohablantes de Colombia, México, España, Argentina y Estados Unidos. Tienen web propia o Instagram donde anuncian el libro.
+- Autores que YA publicaron su libro en Amazon (Kindle o tapa blanda) **en español y en un solo idioma**: coaches, terapeutas, formadores, consultores y autores de no ficción que escribieron el libro como carta de presentación de lo que venden. Tienen web propia o Instagram donde anuncian el libro.
+- **Prioridad de mercado, en este orden (04-dic-2026):** España primero, EE. UU. hispano segundo.
+- Para un autor en Madrid o en Miami, contratar esto es una decisión fácil; para un autor en LATAM es una decisión grande. No se descarta a nadie, pero los correos se gastan donde el obstáculo no sea el bolsillo.
+- **España va primero por una razón práctica, no de gusto:** `amazon.es` responde a la máquina y `amazon.com` devuelve 503, así que hoy es el único mercado donde los autores se pueden descubrir solos y en volumen.
+- **Señal extra que conviene mirar:** que tenga un negocio detrás del libro —consultoría, talleres, terapia o formación—. Un autor de novela sin negocio alrededor puede querer el servicio y no tener con qué.
 - Señal de compra que los separa de un curioso: **ya gastaron dinero y meses en publicar**. El libro existe, tiene ISBN y está vivo en Amazon. No hay que convencerlos de escribir nada.
 - El autor ES la empresa: el correo le llega a quien decide y quien paga. En este nicho no existe el buzón `info@` que descartó 144 leads en los otros nichos.
 
