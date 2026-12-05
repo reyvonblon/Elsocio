@@ -254,16 +254,32 @@ def list_all_known_emails() -> set[str]:
 
 
 def leads_descartados_por_buzon(limit: int = 40) -> list[dict]:
-    """Empresas reales que descartamos porque solo publicaban buzón (`info@`, `ventas@`).
+    """Empresas reales descartadas SOLO por publicar buzón (`info@`, `ventas@`), no por otra cosa.
 
-    El dominio y el nicho ya están verificados: volver a ellas a buscar a la persona
-    rinde mucho más que descubrir una empresa nueva desde cero.
+    El dominio y el nicho ya están verificados: volver a ellas a buscar a la persona rinde
+    mucho más que descubrir una empresa nueva desde cero. Son 115 de los 161 descartes
+    (04-dic-2026): el motivo más común con diferencia, y el único que tiene arreglo.
+
+    El filtro por MOTIVO no estaba y por eso la función no servía: tomaba cualquier
+    `no_interesado` ordenado por el más reciente, así que repasaba una y otra vez a los
+    que se habían descartado por NO ENCAJAR —un diario, una clínica, un gremio, la
+    competencia— gastando una visita a su web en gente que ya se había decidido que no es
+    cliente, y sin llegar nunca a los que sí tienen arreglo. Medido: 8 dominios revisados,
+    8 que no debían estar ahí, 0 personas encontradas.
     """
     with _conn() as conn:
         rows = conn.execute(
             "SELECT * FROM leads WHERE stage='no_interesado' "
             "AND email LIKE '%@%' "
             "AND COALESCE(bounced, 0)=0 "
+            "AND COALESCE(website, '') != '' "
+            # Descartado por buzón: eso es lo que se puede arreglar buscando a la persona.
+            "AND (LOWER(COALESCE(notes,'')) LIKE '%buzón de empresa%' "
+            "     OR LOWER(COALESCE(notes,'')) LIKE '%buzon de empresa%') "
+            # Y nunca los que se descartaron por no encajar: esa decisión no se revisa aquí.
+            "AND LOWER(COALESCE(notes,'')) NOT LIKE '%no encaja%' "
+            "AND LOWER(COALESCE(notes,'')) NOT LIKE '%competidor%' "
+            "AND LOWER(COALESCE(notes,'')) NOT LIKE '%no es un autor%' "
             "ORDER BY COALESCE(updated_at, created_at) DESC LIMIT ?",
             (max(1, limit),),
         ).fetchall()

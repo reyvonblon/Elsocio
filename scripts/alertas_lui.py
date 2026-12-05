@@ -16,6 +16,9 @@ from __future__ import annotations
 
 import json
 import os
+import re
+import shutil
+import subprocess
 import sys
 import threading
 import time
@@ -25,14 +28,72 @@ from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 ALERTAS_FILE = PROJECT_ROOT / "data" / "alertas_voz.json"
+ENV_FILE = PROJECT_ROOT / ".env"
 PUENTE_MAC_URL = os.environ.get("PUENTE_MAC_URL", "http://192.168.1.44:8799").rstrip("/")
 COOLDOWN_SEG = 3600
+COOLDOWN_LLAMADA_SEG = 1800  # Máximo 1 llamada de emergencia cada 30 minutos
 _LOCK = threading.Lock()
 
 if str(PROJECT_ROOT / "scripts") not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT / "scripts"))
 
 import notificar  # noqa: E402
+
+
+def _leer_env_var(clave: str) -> str:
+    val = (os.environ.get(clave) or "").strip()
+    if val:
+        return val
+    if ENV_FILE.is_file():
+        try:
+            for linea in ENV_FILE.read_text(encoding="utf-8").splitlines():
+                s = linea.strip()
+                if s.startswith(f"{clave}="):
+                    return s.split("=", 1)[1].strip().strip('"').strip("'")
+        except OSError:
+            pass
+    return ""
+
+
+def _leer_telefono_emergencia() -> str:
+    raw = _leer_env_var("RAYMOND_TELEFONO") or _leer_env_var("WHATSAPP")
+    limpio = re.sub(r"[^\d+]", "", raw or "")
+    return limpio if len(re.sub(r"\D", "", limpio)) >= 7 else ""
+
+
+def llamar_emergencia_raymond(motivo: str = "", *, forzar: bool = False) -> dict[str, object]:
+    """Realiza una llamada telefónica real desde la SIM del S5 usando `termux-telephony-call`."""
+    numero = _leer_telefono_emergencia()
+    if not numero:
+        return {"ok": False, "motivo": "sin_numero_en_env"}
+    if not shutil.which("termux-telephony-call"):
+        return {"ok": False, "motivo": "sin_termux_telephony_call"}
+
+    ahora = time.time()
+    with _LOCK:
+        store = _leer_store()
+        ultima = float(store.get("ultima_llamada_ts") or 0)
+        if not forzar and (ahora - ultima) < COOLDOWN_LLAMADA_SEG:
+            return {"ok": False, "motivo": "cooldown_llamada"}
+        store["ultima_llamada_ts"] = ahora
+        store["ultima_llamada_motivo"] = (motivo or "")[:160]
+        _guardar_store(store)
+
+    try:
+        res = subprocess.run(
+            ["termux-telephony-call", numero],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+        return {
+            "ok": res.returncode == 0,
+            "numero": numero,
+            "stderr": (res.stderr or "")[:160],
+        }
+    except Exception as exc:
+        return {"ok": False, "motivo": str(exc)}
 
 
 def _leer_store() -> dict:
@@ -89,6 +150,7 @@ def crear_alerta(
     mensaje_notif: str = "",
     timeout_seg: int = 60,
     forzar: bool = False,
+    critica: bool = False,
 ) -> dict | None:
     ahora = time.time()
     with _LOCK:
@@ -108,6 +170,7 @@ def crear_alerta(
             "hablada": False,
             "atendida": False,
             "escalada": False,
+            "critica": bool(critica),
         }
         # Conservamos solo las últimas 20 alertas para mantener el archivo diminuto
         store["alertas"] = [a for a in store["alertas"][-19:] if not (a.get("clave") == clave and not a.get("atendida"))]
@@ -159,7 +222,7 @@ def marcar_atendida(alerta_id: str | None = None) -> int:
 
 
 def procesar_escalamientos() -> list[dict]:
-    """Escala a Mac + Celular toda alerta sin respuesta tras `timeout_seg`."""
+    """Escala a Mac + Celular (y llamada telefónica si `critica=True`) toda alerta sin respuesta."""
     por_escalar: list[dict] = []
     ahora = time.time()
     with _LOCK:
@@ -181,7 +244,10 @@ def procesar_escalamientos() -> list[dict]:
         titulo = str(a.get("titulo") or "Lui te necesita")
         cuerpo = f"Lui te llamó en la oficina y no hubo respuesta: {a.get('mensaje_notif') or a.get('mensaje_voz')}"
         env = notificar_mac_y_celular(titulo, cuerpo)
-        resultados.append({"id": a.get("id"), "titulo": titulo, **env})
+        llamada = None
+        if a.get("critica"):
+            llamada = llamar_emergencia_raymond(cuerpo)
+        resultados.append({"id": a.get("id"), "titulo": titulo, "llamada": llamada, **env})
     return resultados
 
 

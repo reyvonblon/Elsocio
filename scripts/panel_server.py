@@ -14,18 +14,34 @@ Seguridad en código:
 from __future__ import annotations
 
 import argparse
+import gzip
+import hashlib
+import hmac
+import html
 import json
 import mimetypes
+import os
 import subprocess
 import sys
+import threading
+import time
 import urllib.parse
 from datetime import datetime
+from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 REDES_ROOT = (PROJECT_ROOT / "redes").resolve()
 PANEL_ROOT = (PROJECT_ROOT / "panel").resolve()
+ENV_FILE = PROJECT_ROOT / ".env"
+
+_COOKIE_AUTH = "elsocio_auth"
+_SESION_SEGUNDOS = 30 * 24 * 3600  # 30 días en el celular
+_VENTANA_INTENTOS_SEG = 900        # 15 min
+_MAX_INTENTOS_FALLIDOS = 5
+_LOCK_INTENTOS = threading.Lock()
+_INTENTOS_FALLIDOS: dict[str, list[float]] = {}
 
 if str(PROJECT_ROOT / "scripts") not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT / "scripts"))
@@ -36,6 +52,135 @@ import ig_publisher  # noqa: E402
 import panel_api  # noqa: E402
 import panel_mensajes  # noqa: E402
 import socio_chat  # noqa: E402
+
+
+def leer_panel_pin() -> str:
+    """Lee PANEL_PIN desde entorno (prioridad) o `.env`. Vacío = sin candado."""
+    if "PANEL_PIN" in os.environ:
+        return (os.environ.get("PANEL_PIN") or "").strip()
+    if not ENV_FILE.is_file():
+        return ""
+    try:
+        for linea in ENV_FILE.read_text(encoding="utf-8").splitlines():
+            limpia = linea.strip()
+            if limpia.startswith("PANEL_PIN="):
+                return limpia.split("=", 1)[1].strip().strip('"').strip("'")
+    except OSError:
+        return ""
+    return ""
+
+
+def _clave_hmac(pin: str) -> bytes:
+    return hashlib.sha256(f"elsocio-panel-v1:{pin}".encode("utf-8")).digest()
+
+
+def crear_cookie_sesion(pin: str, *, ahora: float | None = None) -> str:
+    expira = int((ahora if ahora is not None else time.time()) + _SESION_SEGUNDOS)
+    payload = f"v1.{expira}"
+    firma = hmac.new(_clave_hmac(pin), payload.encode("utf-8"), hashlib.sha256).hexdigest()
+    return f"{payload}.{firma}"
+
+
+def verificar_cookie_sesion(valor: str, pin: str, *, ahora: float | None = None) -> bool:
+    if not valor or not pin:
+        return False
+    partes = valor.split(".")
+    if len(partes) != 3 or partes[0] != "v1":
+        return False
+    try:
+        expira = int(partes[1])
+    except ValueError:
+        return False
+    ts = ahora if ahora is not None else time.time()
+    if expira <= ts:
+        return False
+    esperada = hmac.new(_clave_hmac(pin), f"v1.{expira}".encode("utf-8"), hashlib.sha256).hexdigest()
+    return hmac.compare_digest(partes[2], esperada)
+
+
+def _sanitizar_next(destino: str) -> str:
+    limpio = (destino or "").strip()
+    if not limpio.startswith("/") or limpio.startswith("//") or limpio.startswith("/login"):
+        return "/monitor.html"
+    return limpio
+
+
+def _ip_bloqueada(ip: str, *, ahora: float | None = None) -> bool:
+    ts = ahora if ahora is not None else time.time()
+    with _LOCK_INTENTOS:
+        recientes = [t for t in _INTENTOS_FALLIDOS.get(ip, []) if ts - t < _VENTANA_INTENTOS_SEG]
+        if recientes:
+            _INTENTOS_FALLIDOS[ip] = recientes
+        else:
+            _INTENTOS_FALLIDOS.pop(ip, None)
+        return len(recientes) >= _MAX_INTENTOS_FALLIDOS
+
+
+def _registrar_fallo_login(ip: str, *, ahora: float | None = None) -> None:
+    ts = ahora if ahora is not None else time.time()
+    with _LOCK_INTENTOS:
+        recientes = [t for t in _INTENTOS_FALLIDOS.get(ip, []) if ts - t < _VENTANA_INTENTOS_SEG]
+        recientes.append(ts)
+        _INTENTOS_FALLIDOS[ip] = recientes
+
+
+def _limpiar_fallos_login(ip: str) -> None:
+    with _LOCK_INTENTOS:
+        _INTENTOS_FALLIDOS.pop(ip, None)
+
+
+def _render_login_html(next_path: str, error: str = "") -> bytes:
+    next_safe = html.escape(_sanitizar_next(next_path), quote=True)
+    bloque_err = (
+        f'<div class="err">{html.escape(error)}</div>' if error else ""
+    )
+    pagina = f"""<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<title>El Socio · Acceso</title>
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="El Socio">
+<meta name="theme-color" content="#0a0a0a">
+<link rel="apple-touch-icon" href="/assets/icono-180.png">
+<link rel="icon" href="/assets/icono-180.png">
+<link rel="manifest" href="/assets/manifest.webmanifest">
+<style>
+  *{{box-sizing:border-box;-webkit-tap-highlight-color:transparent}}
+  html,body{{margin:0;min-height:100%;background:#0a0a0a;color:#f8fafc;
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;}}
+  body{{display:flex;align-items:center;justify-content:center;padding:24px;}}
+  .box{{width:100%;max-width:340px;background:#141416;border:1px solid #2a2a2d;
+    border-radius:20px;padding:28px 22px;text-align:center;}}
+  .logo{{width:64px;height:64px;border-radius:16px;margin:0 auto 14px;display:block;}}
+  h1{{margin:0 0 4px;font-size:20px;font-weight:700;}}
+  p{{margin:0 0 20px;font-size:13px;color:#94a3b8;}}
+  input{{width:100%;padding:14px 16px;border-radius:14px;border:1px solid #2a2a2d;
+    background:#1c1c1e;color:#f8fafc;font-size:16px;text-align:center;letter-spacing:2px;
+    outline:none;}}
+  input:focus{{border-color:#9c1c2e;}}
+  button{{margin-top:12px;width:100%;padding:14px;border:0;border-radius:14px;
+    background:#9c1c2e;color:#fff;font-size:15px;font-weight:600;cursor:pointer;}}
+  button:active{{opacity:.85;}}
+  .err{{margin-bottom:14px;padding:10px 12px;border-radius:12px;font-size:13px;
+    background:rgba(192,57,43,.16);border:1px solid rgba(192,57,43,.45);color:#fca5a5;}}
+</style>
+</head>
+<body>
+  <form class="box" method="POST" action="/login">
+    <img src="/assets/icono-180.png" alt="El Socio" class="logo">
+    <h1>El Socio</h1>
+    <p>Ingresa tu clave para ver el panel</p>
+    {bloque_err}
+    <input type="hidden" name="next" value="{next_safe}">
+    <input type="password" name="pin" placeholder="Clave de acceso" autocomplete="current-password" required autofocus>
+    <button type="submit">Entrar</button>
+  </form>
+</body>
+</html>"""
+    return pagina.encode("utf-8")
 
 
 # ffmpeg/ffprobe en este Mac viven en ~/.local/bin, que no esta en el PATH minimo de launchd.
@@ -170,8 +315,11 @@ class ManejadorPanel(BaseHTTPRequestHandler):
             self.send_error(404)
             return
         if archivo.suffix.lower() != ".mp4":
-            self._responder_binario(archivo.read_bytes(),
-                                    mimetypes.guess_type(archivo.name)[0] or "image/png")
+            self._responder_binario(
+                archivo.read_bytes(),
+                mimetypes.guess_type(archivo.name)[0] or "image/png",
+                cache_control="private, max-age=300",
+            )
             return
 
         poster = archivo.with_name(f"{archivo.stem}_poster.jpg")
@@ -186,15 +334,19 @@ class ManejadorPanel(BaseHTTPRequestHandler):
             except Exception:
                 self.send_error(404)  # sin ffmpeg no hay caratula; el resto del panel sigue vivo
                 return
-        self._responder_binario(poster.read_bytes(), "image/jpeg")
+        self._responder_binario(poster.read_bytes(), "image/jpeg", cache_control="private, max-age=300")
 
-    def _responder_binario(self, datos: bytes, mime: str) -> None:
+    def _responder_binario(self, datos: bytes, mime: str, *, cache_control: str = "no-store") -> None:
         self.send_response(200)
         self.send_header("Content-Type", mime)
         self.send_header("Content-Length", str(len(datos)))
-        self.send_header("Cache-Control", "no-store")
+        self.send_header("Cache-Control", cache_control)
+        self._enviar_headers_seguridad()
         self.end_headers()
-        self.wfile.write(datos)
+        try:
+            self.wfile.write(datos)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
 
     def _servir_media(self, parte_id: str, solo_headers: bool = False) -> None:
         cid_txt, _, lamina_txt = parte_id.partition("_")
@@ -205,11 +357,10 @@ class ManejadorPanel(BaseHTTPRequestHandler):
         if not archivo:
             self.send_error(404)
             return
-        datos = archivo.read_bytes()
-        total = len(datos)
+        total = archivo.stat().st_size
         mime = mimetypes.guess_type(archivo.name)[0] or "application/octet-stream"
         rango = (self.headers.get("Range") or "").strip()
-        inicio, fin = 0, total - 1
+        inicio, fin = 0, max(0, total - 1)
         es_parcial = False
         if rango.startswith("bytes=") and total > 0:
             parte = rango[6:].split(",", 1)[0].strip()
@@ -231,30 +382,128 @@ class ManejadorPanel(BaseHTTPRequestHandler):
                     es_parcial = True
                 except ValueError:
                     es_parcial = False
-        tramo = datos[inicio:fin + 1] if es_parcial else datos
+        largo = (fin - inicio + 1) if total > 0 else 0
         self.send_response(206 if es_parcial else 200)
         self.send_header("Content-Type", mime)
         self.send_header("Accept-Ranges", "bytes")
-        self.send_header("Cache-Control", "private, max-age=60")
+        self.send_header("Cache-Control", "private, max-age=300")
         self.send_header("Content-Disposition", f'inline; filename="{archivo.name}"')
         if es_parcial:
             self.send_header("Content-Range", f"bytes {inicio}-{fin}/{total}")
-        self.send_header("Content-Length", str(len(tramo)))
+        self.send_header("Content-Length", str(largo))
         self.end_headers()
-        if solo_headers:
+        if solo_headers or largo <= 0:
             return
         try:
-            self.wfile.write(tramo)
+            restante = largo
+            with archivo.open("rb") as fh:
+                if inicio > 0:
+                    fh.seek(inicio)
+                while restante > 0:
+                    bloque = fh.read(min(65536, restante))
+                    if not bloque:
+                        break
+                    self.wfile.write(bloque)
+                    restante -= len(bloque)
         except (BrokenPipeError, ConnectionResetError):
             pass
+
+    def _ip_cliente(self) -> str:
+        cf_ip = (self.headers.get("CF-Connecting-IP") or "").strip()
+        if cf_ip:
+            return cf_ip
+        xff = (self.headers.get("X-Forwarded-For") or "").strip()
+        if xff:
+            return xff.split(",", 1)[0].strip()
+        return (self.client_address[0] if self.client_address else "") or "local"
+
+    def _es_https(self) -> bool:
+        proto = (self.headers.get("X-Forwarded-Proto") or "").strip().lower()
+        if proto == "https":
+            return True
+        visitor = (self.headers.get("CF-Visitor") or "").lower()
+        return '"https"' in visitor
+
+    def _esta_autenticado(self) -> bool:
+        pin = leer_panel_pin()
+        if not pin:
+            return True
+        auth_hdr = (self.headers.get("Authorization") or "").strip()
+        if auth_hdr.lower().startswith("bearer "):
+            if hmac.compare_digest(auth_hdr[7:].strip(), pin):
+                return True
+        raw_cookie = self.headers.get("Cookie") or ""
+        if raw_cookie:
+            jar = SimpleCookie()
+            try:
+                jar.load(raw_cookie)
+            except Exception:
+                return False
+            morsel = jar.get(_COOKIE_AUTH)
+            if morsel and verificar_cookie_sesion(morsel.value, pin):
+                return True
+        return False
+
+    def _enviar_headers_seguridad(self) -> None:
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+
+    def _rechazar_sin_auth(self, ruta: str, *, es_pagina: bool = False) -> None:
+        if es_pagina:
+            destino = "/login?" + urllib.parse.urlencode({"next": _sanitizar_next(ruta)})
+            self.send_response(302)
+            self.send_header("Location", destino)
+            self.send_header("Content-Length", "0")
+            self.send_header("Cache-Control", "no-store")
+            self._enviar_headers_seguridad()
+            self.end_headers()
+            return
+        if ruta.startswith("/api/"):
+            self._responder_json({"error": "auth_required"}, status=401)
+            return
+        self.send_response(401)
+        self.send_header("Content-Type", "text/plain; charset=utf-8")
+        self.send_header("Content-Length", "12")
+        self.send_header("Cache-Control", "no-store")
+        self._enviar_headers_seguridad()
+        self.end_headers()
+        if self.command != "HEAD":
+            try:
+                self.wfile.write(b"Unauthorized")
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+
+    def _servir_login(self, next_path: str, error: str = "", status: int = 200) -> None:
+        cuerpo = _render_login_html(next_path, error=error)
+        self.send_response(status)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(cuerpo)))
+        self.send_header("Cache-Control", "no-store")
+        self._enviar_headers_seguridad()
+        self.end_headers()
+        self.wfile.write(cuerpo)
 
     def do_HEAD(self) -> None:  # noqa: N802
         parsed = urllib.parse.urlparse(self.path)
         ruta = parsed.path
+        if ruta.startswith("/assets/"):
+            archivo = _archivo_estatico_de_panel(ruta)
+            if not archivo:
+                self.send_error(404)
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", _MIME_ESTATICOS[archivo.suffix.lower()])
+            self.send_header("Content-Length", str(archivo.stat().st_size))
+            self.end_headers()
+            return
+        if not self._esta_autenticado():
+            self._rechazar_sin_auth(ruta, es_pagina=False)
+            return
         if ruta.startswith("/media/"):
             self._servir_media(ruta.removeprefix("/media/").strip("/"), solo_headers=True)
             return
-        if ruta in ("/", "/mensajes.html"):
+        if ruta in ("/", "/mensajes.html", "/monitor.html"):
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Content-Length", "0")
@@ -263,13 +512,52 @@ class ManejadorPanel(BaseHTTPRequestHandler):
             return
         self.send_error(404)
 
-    def _responder_json(self, cuerpo_obj: object, status: int = 200) -> None:
-        cuerpo = json.dumps(cuerpo_obj, ensure_ascii=False, default=str).encode("utf-8")
+    def _comprimir_si_acepta(self, datos: bytes) -> tuple[bytes, bool]:
+        ae = (self.headers.get("Accept-Encoding") or "").lower()
+        if "gzip" in ae and len(datos) >= 512:
+            return gzip.compress(datos, compresslevel=5), True
+        return datos, False
+
+    def _etag_coincide(self, etag: str) -> bool:
+        inm = (self.headers.get("If-None-Match") or "").strip()
+        if not inm or not etag:
+            return False
+        objetivo = etag.removeprefix("W/").strip().strip('"')
+        for parte in inm.split(","):
+            candidato = parte.strip()
+            if candidato == "*":
+                return True
+            if candidato.removeprefix("W/").strip().strip('"') == objetivo:
+                return True
+        return False
+
+    def _responder_304(self, etag: str) -> None:
+        self.send_response(304)
+        self.send_header("ETag", etag)
+        self.send_header("Cache-Control", "no-cache")
+        self.send_header("Content-Length", "0")
+        if not leer_panel_pin():
+            self.send_header("Access-Control-Allow-Origin", "*")
+        self._enviar_headers_seguridad()
+        self.end_headers()
+
+    def _responder_json(self, cuerpo_obj: object, status: int = 200, *, etag: str = "") -> None:
+        crudo = json.dumps(cuerpo_obj, ensure_ascii=False, default=str).encode("utf-8")
+        cuerpo, comprimido = self._comprimir_si_acepta(crudo)
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
+        if comprimido:
+            self.send_header("Content-Encoding", "gzip")
+            self.send_header("Vary", "Accept-Encoding")
         self.send_header("Content-Length", str(len(cuerpo)))
-        self.send_header("Access-Control-Allow-Origin", "*")
-        self.send_header("Cache-Control", "no-store")
+        if not leer_panel_pin():
+            self.send_header("Access-Control-Allow-Origin", "*")
+        if etag:
+            self.send_header("ETag", etag)
+            self.send_header("Cache-Control", "no-cache")
+        else:
+            self.send_header("Cache-Control", "no-store")
+        self._enviar_headers_seguridad()
         self.end_headers()
         try:
             self.wfile.write(cuerpo)
@@ -289,22 +577,73 @@ class ManejadorPanel(BaseHTTPRequestHandler):
         parsed = urllib.parse.urlparse(self.path)
         ruta = parsed.path
 
+        if ruta == "/login":
+            qs = urllib.parse.parse_qs(parsed.query)
+            destino = _sanitizar_next((qs.get("next") or ["/monitor.html"])[0])
+            if self._esta_autenticado():
+                self.send_response(302)
+                self.send_header("Location", destino)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            self._servir_login(destino)
+            return
+
+        if ruta == "/logout":
+            self.send_response(302)
+            self.send_header("Location", "/login")
+            self.send_header("Set-Cookie", f"{_COOKIE_AUTH}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+
+        # Íconos y manifest de PWA son públicos para que iOS/Android instalen la app sin bloquearse
+        if ruta.startswith("/assets/"):
+            archivo = _archivo_estatico_de_panel(ruta)
+            if not archivo:
+                self.send_error(404)
+                return
+            datos = archivo.read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", _MIME_ESTATICOS[archivo.suffix.lower()])
+            self.send_header("Content-Length", str(len(datos)))
+            self.send_header("Cache-Control", "public, max-age=3600")
+            self.end_headers()
+            try:
+                self.wfile.write(datos)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+            return
+
+        if not self._esta_autenticado():
+            es_pagina = ruta in ("/", "/mensajes.html", "/monitor.html")
+            self._rechazar_sin_auth(ruta, es_pagina=es_pagina)
+            return
+
         if ruta in ("/", "/mensajes.html"):
             database.init_db()
             qs = urllib.parse.parse_qs(parsed.query)
             aviso = (qs.get("aviso") or [""])[0][:240]
-            cuerpo = panel_mensajes.render(
+            crudo = panel_mensajes.render(
                 database.list_landing_messages(limit=200),
                 database.list_content(limit=80),
                 estado_motor=panel_mensajes.construir_estado_motor(aviso=aviso),
                 interactivo=True,
             ).encode("utf-8")
+            cuerpo, comprimido = self._comprimir_si_acepta(crudo)
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
+            if comprimido:
+                self.send_header("Content-Encoding", "gzip")
+                self.send_header("Vary", "Accept-Encoding")
             self.send_header("Content-Length", str(len(cuerpo)))
             self.send_header("Cache-Control", "no-store")
+            self._enviar_headers_seguridad()
             self.end_headers()
-            self.wfile.write(cuerpo)
+            try:
+                self.wfile.write(cuerpo)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
             return
 
         if ruta.startswith("/media/"):
@@ -316,29 +655,97 @@ class ManejadorPanel(BaseHTTPRequestHandler):
             return
 
         if ruta == "/api/estado":
-            database.init_db()
-            self._responder_json(panel_api.construir_estado_monitor())
+            qs = urllib.parse.parse_qs(parsed.query)
+            incluir_detalle = (qs.get("completo") or ["0"])[0] == "1"
+            datos, etag = panel_api.construir_estado_monitor_con_etag(incluir_detalle=incluir_detalle)
+            if self._etag_coincide(etag):
+                self._responder_304(etag)
+                return
+            self._responder_json(datos, etag=etag)
             return
 
-        if ruta == "/monitor.html" or ruta.startswith("/assets/"):
+        if ruta == "/api/conversion":
+            qs = urllib.parse.parse_qs(parsed.query)
+            dia = (qs.get("dia") or ["hoy"])[0]
+            self._responder_json(panel_api.construir_conversion_dia(dia))
+            return
+
+        if ruta == "/monitor.html":
             archivo = _archivo_estatico_de_panel(ruta)
             if not archivo:
                 self.send_error(404)
                 return
-            datos = archivo.read_bytes()
+            st = archivo.stat()
+            etag = f'W/"{st.st_mtime_ns:x}-{st.st_size:x}"'
+            if self._etag_coincide(etag):
+                self._responder_304(etag)
+                return
+            cuerpo, comprimido = self._comprimir_si_acepta(archivo.read_bytes())
             self.send_response(200)
             self.send_header("Content-Type", _MIME_ESTATICOS[archivo.suffix.lower()])
-            self.send_header("Content-Length", str(len(datos)))
-            self.send_header("Cache-Control", "no-store")
+            if comprimido:
+                self.send_header("Content-Encoding", "gzip")
+                self.send_header("Vary", "Accept-Encoding")
+            self.send_header("Content-Length", str(len(cuerpo)))
+            self.send_header("ETag", etag)
+            self.send_header("Cache-Control", "no-cache")
+            self._enviar_headers_seguridad()
             self.end_headers()
-            self.wfile.write(datos)
+            try:
+                self.wfile.write(cuerpo)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
             return
 
         self.send_error(404)
 
     def do_POST(self) -> None:  # noqa: N802
-        if self.path == "/api/preguntar":
-            database.init_db()
+        parsed = urllib.parse.urlparse(self.path)
+        ruta = parsed.path
+
+        if ruta == "/login":
+            largo = min(2048, max(0, int(self.headers.get("Content-Length") or "0")))
+            crudo = self.rfile.read(largo).decode("utf-8", errors="replace")
+            pares = urllib.parse.parse_qs(crudo)
+            pin_ingresado = (pares.get("pin") or [""])[0].strip()
+            destino = _sanitizar_next((pares.get("next") or ["/monitor.html"])[0])
+            pin_real = leer_panel_pin()
+            ip = self._ip_cliente()
+
+            if not pin_real:
+                self.send_response(303)
+                self.send_header("Location", destino)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+
+            if _ip_bloqueada(ip):
+                self._servir_login(destino, error="Demasiados intentos. Espera 15 minutos.", status=429)
+                return
+
+            if not pin_ingresado or not hmac.compare_digest(pin_ingresado, pin_real):
+                _registrar_fallo_login(ip)
+                self._servir_login(destino, error="Clave incorrecta.", status=401)
+                return
+
+            _limpiar_fallos_login(ip)
+            token = crear_cookie_sesion(pin_real)
+            cookie = f"{_COOKIE_AUTH}={token}; Path=/; Max-Age={_SESION_SEGUNDOS}; HttpOnly; SameSite=Lax"
+            if self._es_https():
+                cookie += "; Secure"
+            self.send_response(303)
+            self.send_header("Location", destino)
+            self.send_header("Set-Cookie", cookie)
+            self.send_header("Content-Length", "0")
+            self._enviar_headers_seguridad()
+            self.end_headers()
+            return
+
+        if not self._esta_autenticado():
+            self._rechazar_sin_auth(ruta, es_pagina=False)
+            return
+
+        if ruta == "/api/preguntar":
             datos = self._leer_json_post()
             pregunta = str(datos.get("pregunta") or "").strip()
             if not pregunta:
@@ -347,8 +754,7 @@ class ManejadorPanel(BaseHTTPRequestHandler):
             self._responder_json({"respuesta": panel_api.responder_pregunta(pregunta)})
             return
 
-        if self.path == "/api/accion":
-            database.init_db()
+        if ruta == "/api/accion":
             datos = self._leer_json_post()
             accion = str(datos.get("accion") or "")
             if accion in ("pausar_lead", "reactivar_lead"):
@@ -371,7 +777,7 @@ class ManejadorPanel(BaseHTTPRequestHandler):
             self._responder_json({"error": "acción desconocida"}, 404)
             return
 
-        if self.path != "/accion":
+        if ruta != "/accion":
             self.send_error(404)
             return
         largo = min(4096, max(0, int(self.headers.get("Content-Length") or "0")))
@@ -379,11 +785,23 @@ class ManejadorPanel(BaseHTTPRequestHandler):
         pares = urllib.parse.parse_qs(crudo)
         form = {k: (v[0] if v else "") for k, v in pares.items()}
         aviso = ejecutar_accion_panel(form.get("accion", ""), form)
+        panel_api.invalidar_cache_monitor()
         destino = "/mensajes.html?" + urllib.parse.urlencode({"aviso": aviso})
         self.send_response(303)
         self.send_header("Location", destino)
         self.send_header("Content-Length", "0")
         self.end_headers()
+
+
+class ServidorPanel(ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+
+    def handle_error(self, request, client_address) -> None:  # noqa: ANN001
+        exc = sys.exc_info()[1]
+        if isinstance(exc, (ConnectionResetError, BrokenPipeError, TimeoutError)):
+            return  # cierre normal de keep-alive en Safari/Cloudflare
+        super().handle_error(request, client_address)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -398,7 +816,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     database.init_db()
-    servidor = ThreadingHTTPServer((args.host, args.port), ManejadorPanel)
+    servidor = ServidorPanel((args.host, args.port), ManejadorPanel)
     print(f"Panel de El Socio activo en http://{args.host}:{args.port}/mensajes.html")
     try:
         servidor.serve_forever()

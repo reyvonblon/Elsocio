@@ -997,6 +997,9 @@ def publicar_pieza_ig(
                 "video_url": url_publica,
                 "caption": caption_final,
                 "share_to_feed": "true",
+                # El frame 0 cae en plena animación de entrada (opacidad ~0): sin esto IG
+                # usa ese frame negro como portada. 1.2s ya pasó la entrada del primer bloque.
+                "thumb_offset": "1200",
             }
         elif tipo_pieza == "historia":
             # Meta Graph API oficial: STORIES no admite `caption` ni `share_to_feed`.

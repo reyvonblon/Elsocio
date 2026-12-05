@@ -286,6 +286,60 @@ class TestAutoresDeAmazon(unittest.TestCase):
         # Ni se gastó el raspado del sitio ajeno.
         raspar.assert_not_called()
 
+    def test_un_buzon_de_negocio_chico_lo_lee_el_dueno(self) -> None:
+        """`info@` NO descarta a nadie por sí solo: decide el tamaño del negocio.
+
+        La regla vieja ("buzón de empresa, no una persona que decide") es de empresa
+        grande y se le aplicaba a micro-negocios: el 04-dic-2026 había 115 leads
+        descartados así, el 71% de TODOS los descartes, y al revisarlos a mano eran
+        cafés, estudios de diseño y agencias de tres personas. Buscarles "la persona
+        real" no sirvió (0 de 10): esa persona no existe en su web porque el buzón ES
+        la persona.
+        """
+        ph = prospect_hunter
+        chico = "<html>Somos un estudio de diseño. Portafolio. Contacto.</html>"
+        grande = ("<html>Trabaja con nosotros. Nuestras sedes. PQRS. "
+                  "Línea de atención al cliente.</html>")
+
+        # Dominio gratuito = negocio chico, sin discusión: un Gmail no tiene departamento.
+        self.assertTrue(ph.buzon_lo_lee_el_dueno("cafealtoperfil@gmail.com", grande))
+        # Dominio propio + web sin señales de recepción = el dueño lo abre.
+        self.assertTrue(ph.buzon_lo_lee_el_dueno("info@plusdigitalweb.com", chico))
+        self.assertTrue(ph.buzon_lo_lee_el_dueno("tato@tatoestudio.com", chico))
+        # Con señales de empresa con filtro humano, ahí sí se descarta.
+        self.assertFalse(ph.buzon_lo_lee_el_dueno("info@granempresa.com", grande))
+        self.assertFalse(ph.buzon_lo_lee_el_dueno("", chico))
+
+    def test_el_rescate_solo_mira_descartados_por_buzon(self) -> None:
+        """Volver a un lead descartado por NO ENCAJAR es gastar una visita en balde.
+
+        La consulta decía buscar "los descartados por publicar buzón" y en realidad
+        tomaba cualquier `no_interesado` ordenado por el más reciente: repasaba un
+        diario, una clínica y un gremio —ya decididos— y no llegaba nunca a los que sí
+        tenían arreglo. Medido: 8 dominios revisados, 8 que no debían estar ahí.
+        """
+        import sqlite3
+        import tempfile
+
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        db = Path(tmp.name) / "p.db"
+        with mock.patch.object(database, "DB_PATH", db):
+            database.init_db()
+            casos = [
+                ("si@chico.com", "Buzón", "Descartado: buzón de empresa, no una persona.", 1),
+                ("no@diario.com", "Diario", "No encaja: es un medio de noticias.", 0),
+                ("no@rival.com", "Rival", "Es un competidor: vende lo mismo.", 0),
+                ("no@sinweb.com", "Sin web", "Descartado: buzón de empresa.", 0),  # sin website
+            ]
+            for correo, empresa, notas, _ in casos:
+                database.upsert_lead(
+                    name="", company=empresa, email=correo, nicho="x", source="t",
+                    stage="no_interesado", notes=notas,
+                    website="" if empresa == "Sin web" else f"https://{correo.split('@')[1]}")
+            hallados = {f["email"] for f in database.leads_descartados_por_buzon(limit=50)}
+        self.assertEqual(hallados, {"si@chico.com"})
+
     def test_espana_y_mexico_ya_no_estan_bloqueados(self) -> None:
         """La ficha pedía esos autores y el buscador los tiraba por su dominio."""
         for dom in ("marcelarios.es", "autorcoach.mx", "libro.com.mx"):

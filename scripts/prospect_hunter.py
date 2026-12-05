@@ -714,6 +714,40 @@ def nombre_de_pila_desde_email(email_addr: str) -> str:
     return ""
 
 
+# Señales de que detrás de la web hay una empresa con filtro humano en el medio: ahí un
+# `info@` muere en recepción. Sin ellas, el negocio es chico y ese buzón lo abre el dueño.
+_SENAL_EMPRESA_GRANDE_RE = re.compile(
+    r"\b(?:trabaja\s+con\s+nosotros|[uú]nete\s+al\s+equipo|vacantes|convocatoria|"
+    r"nuestras\s+sedes|sucursales|oficinas\s+en|call\s+center|l[ií]nea\s+de\s+atenci[oó]n|"
+    r"atenci[oó]n\s+al\s+cliente|pqrs?|habeas\s+data|junta\s+directiva|"
+    r"nuestro\s+equipo\s+de\s+m[aá]s\s+de|\+\s?\d{2,}\s+(?:empleados|colaboradores))\b",
+    re.IGNORECASE,
+)
+
+
+def buzon_lo_lee_el_dueno(correo: str, raw_html: str = "") -> bool:
+    """¿Este buzón genérico lo abre quien decide? En un negocio chico, sí.
+
+    El filtro viejo descartaba TODO buzón (`info@`, `hola@`, `ventas@`) por "no es una
+    persona que decide". Esa regla es de empresa grande, y se le aplicó a micro-negocios:
+    el 04-dic-2026 había 115 leads descartados así —el 71% de todos los descartes— y al
+    revisarlos a mano eran cosas como `cafealtoperfil@gmail.com` (un Gmail no tiene
+    departamento: ese correo lo lee el dueño), `tato@tatoestudio.com` (Tato ES el dueño) y
+    agencias de tres personas. Buscarles "la persona real" no sirvió —0 de 10— porque esa
+    persona no existe en ninguna parte de su web: el buzón ES la persona.
+
+    Un correo en dominio gratuito (Gmail/Hotmail) es señal fuerte de negocio chico. Si el
+    buzón está en dominio propio, decide la web: sin señales de empresa con recepción
+    (vacantes, sedes, PQRS, línea de atención), el dueño lo lee.
+    """
+    dom = (correo or "").split("@")[-1].strip().lower()
+    if not dom:
+        return False
+    if dom in FREE_MAIL_DOMAINS:
+        return True
+    return not _SENAL_EMPRESA_GRANDE_RE.search(raw_html or "")
+
+
 def _clean_email_candidates(raw_html: str, site_domain: str) -> list[str]:
     text = urllib.parse.unquote(html.unescape(raw_html or "")).replace("%40", "@")
     # Los sitios con JSON embebido traen \u003e / \u0026: sin desescapar, el correo
@@ -1309,13 +1343,17 @@ def scrape_site_contact(url: str, industry: str, nicho: str) -> dict[str, str] |
     if not emails:
         return None
 
-    # Filtro duro: solo personas. Un buzón de empresa (info@, ventas@, hola@) lo lee
-    # una recepcionista o nadie: 18 de los primeros 26 correos fueron a buzones y
-    # respondieron 0. Si el sitio no publica a una persona, el sitio se descarta.
-    emails = [
+    # Se prefiere a una persona, pero un buzón YA NO descarta el sitio por sí solo: en un
+    # negocio chico ese buzón es el dueño (ver `buzon_lo_lee_el_dueno`). Descartarlos a
+    # todos tiró 115 prospectos reales y verificados, el 71% de los descartes del 04-dic.
+    personas = [
         em for em in emails
         if _parece_correo_de_persona(em.split("@", 1)[0], em.split("@")[-1])
     ]
+    if personas:
+        emails = personas
+    else:
+        emails = [em for em in emails if buzon_lo_lee_el_dueno(em, home_html)]
     if not emails:
         return None
 

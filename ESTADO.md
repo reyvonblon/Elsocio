@@ -30,6 +30,34 @@
 - **El motor ya sabe dibujar una habitación (2026-11-30, §20).** `socio/habitacion.tsx`: el mismo cuarto vacío y amoblado, perspectiva de un punto con los muebles puestos en coordenadas de PLANTA. Sustituye a `AntesDespues`, que eran cuatro rectángulos de colores — el mismo fallo de §18 bis en la pieza de al lado. Tres lecciones: un volumen translúcido es una caja de cristal (tapa 0,88 · frente ×0,72 · costado ×0,46, que TAPEN), el cuarto se apaga para que los muebles resalten, y menos cosas que se lean. Y con ello **tres fallos de maquetación** que solo se disparan con `visual: objeto` sobre piel sin soporte propio (5 de 8 formatos): la etiqueta se iba del cuadro con el objeto, el objeto pisaba el subtítulo (que no se puede bajar: a 400 px está la botonera de IG) y una palabra gigante se salía por la izquierda. `PIEZA` recibe ahora el ancho que le queda, como el resto de vistas.
 
 ## En prueba / Pendiente
+- **168 prospectos en cola y los 12 nichos encendidos otra vez (04-dic-2026, decisión de
+  Raymond: "vender como sea, al nicho que sea").** El hallazgo que lo destrabó: de los 161
+  leads en `no_interesado`, **115 (el 71%) no eran rechazos sino descartes del propio filtro**
+  con la nota "buzón de empresa, no una persona que decide" — y al revisarlos a mano eran
+  `cafealtoperfil@gmail.com` (un Gmail no tiene departamento), `tato@tatoestudio.com` (Tato ES
+  el dueño) y agencias de tres personas. **Esa regla es de empresa grande y se le estaba
+  aplicando a micro-negocios.** Antes se intentó lo obvio —buscarles "la persona real" en su
+  web— y dio **0 de 10**: esa persona no existe en ninguna parte del sitio, porque el buzón ES
+  la persona. Ahora `buzon_lo_lee_el_dueno()` decide por el TAMAÑO del negocio (dominio
+  gratuito = chico; dominio propio = chico salvo que la web muestre vacantes, sedes, PQRS o
+  línea de atención), el filtro duro de `scrape_site_contact` dejó de descartar por la forma
+  del correo, y la misma regla está escrita en el prompt del redactor — si no, el modelo los
+  volvía a descartar uno por uno gastando API. Los 115 ya volvieron a `nuevo_lead` (nunca uno
+  al que ya se le escribió: el candado de 60 h manda).
+- **Y se arregló el rescate, que llevaba tiempo sin servir:** `leads_descartados_por_buzon()`
+  decía buscar los descartados por buzón pero su SQL tomaba CUALQUIER `no_interesado` ordenado
+  por el más reciente, así que repasaba un diario, una clínica y un gremio —ya decididos que
+  no son cliente— gastando una visita a su web, y no llegaba nunca a los 115 que sí tenían
+  arreglo. Ahora filtra por el motivo y excluye explícitamente los "no encaja" y "competidor".
+- **Cola repartida (10 correos/día = ~17 días de material sin buscar nada nuevo):**
+  automatizacion-agencias 39 · modelado-3d 32 · ecommerce 28 · fichas-ropa 27 · home-staging 14
+  · otros 28. **El tope se queda en 10/día a propósito**: con Gmail gratuito, subirlo es lo que
+  manda el remitente a spam y ahí se pierde todo el material de golpe.
+- **KDP queda como nicho de CONTENIDO, no de correo frío.** Cuatro vías de contacto probadas y
+  medidas el mismo día (buscador web, ficha de libro en Amazon, flujo inverso, Instagram) y las
+  cuatro se rompen en el mismo punto: identificar a la persona correcta. Tiene 1 lead en cola.
+  Lo que se construyó sirve y queda (`--amazon` descubre autores reales con su título), pero el
+  canal para alcanzarlos todavía no existe.
 - **Las buenas noticias ya vibran en el celular (04-dic-2026, probado en vivo).** Hasta hoy el
   canal al celular (`notificar.py`: ntfy + correo) servía SOLO para fallos, y lo único que
   importa —un lead que responde "sí, me interesa", un cliente que escribe por la landing, una

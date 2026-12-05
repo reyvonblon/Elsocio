@@ -25,7 +25,8 @@ LOG_DIR = PROJECT_ROOT / "data"
 
 
 def _construir_path_seguro() -> str:
-    base = ["/usr/local/bin", "/opt/homebrew/bin", "/opt/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"]
+    local_bin = str(Path.home() / ".local" / "bin")
+    base = [local_bin, "/usr/local/bin", "/opt/homebrew/bin", "/opt/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"]
     for p in (os.environ.get("PATH") or "").split(":"):
         p = p.strip()
         if p and p not in base:
@@ -59,6 +60,17 @@ def construir_plists() -> dict[str, dict]:
             "EnvironmentVariables": {"PATH": path_env},
             "StandardOutPath": str(LOG_DIR / "panelserver.log"),
             "StandardErrorPath": str(LOG_DIR / "panelserver.err.log"),
+        },
+        "com.elsocio.tunel": {
+            "Label": "com.elsocio.tunel",
+            "ProgramArguments": [py, str(PROJECT_ROOT / "scripts" / "tunel_panel.py")],
+            "WorkingDirectory": str(PROJECT_ROOT),
+            "KeepAlive": True,
+            "RunAtLoad": True,
+            "ThrottleInterval": 15,
+            "EnvironmentVariables": {"PATH": path_env},
+            "StandardOutPath": str(LOG_DIR / "tunel.log"),
+            "StandardErrorPath": str(LOG_DIR / "tunel.err.log"),
         },
     }
 

@@ -147,6 +147,7 @@ def revisar() -> dict[str, object]:
             msg_voz,
             mensaje_notif=f"Quedan solo {mb_libres} MB libres en el Galaxy S5 de Lui.",
             timeout_seg=60,
+            critica=mb_libres < 200,
         )
 
     # 4. Panel 8787 vivo (si cayó, el S5 no puede hablar -> escala directo a Mac + celular)
@@ -179,6 +180,7 @@ def revisar() -> dict[str, object]:
                 msg_voz,
                 mensaje_notif=f"El Galaxy S5 de Lui está caliente ({temp:.1f}°C).",
                 timeout_seg=60,
+                critica=temp >= 45.0,
             )
         if isinstance(pct, (int, float)) and pct <= 20 and plugged in ("UNPLUGGED", ""):
             msg_voz = (
@@ -192,6 +194,7 @@ def revisar() -> dict[str, object]:
                 msg_voz,
                 mensaje_notif=f"El Galaxy S5 bajó a {int(pct)}% desconectado.",
                 timeout_seg=60,
+                critica=pct <= 10,
             )
 
     # También procesamos cualquier escalamiento vencido
