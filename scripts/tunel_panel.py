@@ -18,6 +18,8 @@ import shutil
 import signal
 import subprocess
 import sys
+import threading
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -145,16 +147,55 @@ def construir_comando_tunel(binario: Path, *, port: int = 8787) -> tuple[list[st
     ], "quick"
 
 
+# Cada cuánto se revisa quién debe mandar, y cada cuánto se refresca el Worker aunque
+# nada haya cambiado (una escritura KV de más es gratis; un panel muerto no).
+VIGILANCIA_SEG = 60
+REFRESCO_SEG = 900
+
+
+def me_toca_publicar() -> bool:
+    """La Mac manda siempre que esté viva. El S5 solo cuando la Mac no responde."""
+    if not presencia_mac.corriendo_en_s5():
+        return True
+    return not presencia_mac.mac_esta_activa()
+
+
+def vigilar_dueno(url: str, *, intervalo: int = VIGILANCIA_SEG, refresco: int = REFRESCO_SEG) -> None:
+    """Mantiene el Worker fijo apuntando al túnel que de verdad está vivo.
+
+    Publicar una sola vez al arrancar era el agujero: el 06-dic el Worker quedó apuntando
+    al túnel muerto de la Mac porque el proceso del S5 ya había hecho su único intento
+    días antes. Quién manda cambia cada vez que la Mac se prende o se apaga, así que la
+    decisión se revisa en bucle, no una vez.
+    """
+    publicando = False
+    ultimo_push = 0.0
+    while True:
+        try:
+            toca = me_toca_publicar()
+            ahora = time.time()
+            if toca and (not publicando or ahora - ultimo_push >= refresco):
+                if actualizar_proxy_fijo(url, intentos=2):
+                    ultimo_push = ahora
+                    if not publicando:
+                        print(f"RELEVO: este lado toma el panel público -> {url}", flush=True)
+                publicando = True
+            elif not toca and publicando:
+                print("RELEVO: la Mac volvió; este lado deja de publicar el panel.", flush=True)
+                publicando = False
+        except Exception as exc:  # un fallo de red no puede matar el vigilante
+            print(f"Aviso vigilante de relevo: {exc}", file=sys.stderr, flush=True)
+        time.sleep(intervalo)
+
+
 def ejecutar_tunel(*, port: int = 8787) -> int:
     # El panel con PIN es el privado (el mío): solo uno de los dos lados (Mac o S5) puede
     # empujar su URL al Worker fijo o el link salta al azar entre las dos bases de datos.
     # Mientras la Mac esté prendida y visible manda ella; el S5 solo publica cuando la Mac
     # no responde (viaje, apagada). El sitio público del IG (GitHub Pages) no entra aquí:
     # no depende de ninguna de las dos máquinas.
-    if presencia_mac.corriendo_en_s5() and presencia_mac.mac_esta_activa():
-        print("Mac activa: el S5 no abre túnel ni toca el Worker fijo (evita el link saltando).",
-              flush=True)
-        return 0
+    # El S5 SÍ abre su túnel aunque la Mac esté viva: tenerlo frío y levantarlo cuando la
+    # Mac ya está apagada no sirve de nada, porque nadie queda para levantarlo.
     if not panel_server.leer_panel_pin():
         print("BLOQUEADO: falta PANEL_PIN en .env. No se abre el túnel público sin contraseña.", file=sys.stderr)
         return 2
@@ -198,10 +239,11 @@ def ejecutar_tunel(*, port: int = 8787) -> int:
                 url = m.group(0)
                 cambio = guardar_url_tunel(url)
                 url_registrada = True
-                proxy_ok = actualizar_proxy_fijo(url)
+                proxy_ok = actualizar_proxy_fijo(url) if me_toca_publicar() else False
+                threading.Thread(target=vigilar_dueno, args=(url,), daemon=True).start()
                 url_publica = (_leer_env("PANEL_PROXY_URL").rstrip("/") or url) + "/monitor.html"
                 print(f"PANEL REMOTO ACTIVO: {url_publica}", flush=True)
-                if cambio and not proxy_ok:
+                if cambio and not proxy_ok and not presencia_mac.corriendo_en_s5():
                     notificar.notificar_fallo(
                         f"Nuevo enlace del panel de El Socio: {url}/monitor.html",
                         titulo="El Socio - Panel remoto",
