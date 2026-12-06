@@ -1084,7 +1084,7 @@ class TestCicloDelAgente(BaseDispatcherEnSeco):
     def test_corta_de_inmediato_con_el_tope_de_usd_lleno(self) -> None:
         self.crear_lead()
         database.log_agent_action(lead_id=1, turno=1, modelo="claude-sonnet-5",
-                                  herramienta="llamada_api", costo_usd=0.50)
+                                  herramienta="llamada_api", costo_usd=0.95)
         with mock.patch.object(sales_agent.AgenteVentas, "correr") as correr:
             res = autopilot_dispatcher.run_sales_agent_cycle()
         self.assertEqual(res["cortado_por"], "tope_usd", res)
@@ -2601,6 +2601,283 @@ class TestCerebroAutonomoLui(BaseConBDTemporal):
                 )
                 self.assertTrue(ok3)
                 self.assertEqual(m_sim.call_count, 2)
+
+
+class TestRouterMultimodeloYDelegacion(BaseConBDTemporal):
+    """Pruebas de lui-cerebro-v3: llm_router.py y herramienta delegar_a_claude()."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.memoria_md = Path(self.tmp.name) / "MEMORIA_LUI.md"
+        self.estado_md = Path(self.tmp.name) / "ESTADO_LUI.md"
+        self.memoria_md.write_text("# Memoria\n", encoding="utf-8")
+        self.estado_md.write_text("# Estado\n", encoding="utf-8")
+
+    def test_router_tres_niveles_y_bloqueo_opus_por_defecto(self) -> None:
+        import llm_router
+
+        cfg = {
+            **CFG_FALSA,
+            "OPENROUTER_API_KEY": "or-key-fake",
+            "LLM_MODEL_BARATO": "qwen/qwen-2.5-72b-instruct:free",
+            "LLM_MODEL_ESTANDAR": "claude-sonnet-5",
+            "LLM_MODEL_OPUS": "claude-opus-5",
+        }
+        router = llm_router.RouterLLM(cfg, max_usd=0.50, gasto_hoy_fn=lambda: 0.0)
+
+        d_barato = router.resolver_destino(llm_router.NIVEL_BARATO)
+        self.assertEqual(d_barato["proveedor"], "openrouter")
+        self.assertEqual(d_barato["modelo"], "qwen/qwen-2.5-72b-instruct:free")
+
+        d_est = router.resolver_destino(llm_router.NIVEL_ESTANDAR)
+        self.assertEqual(d_est["proveedor"], "anthropic")
+        self.assertEqual(d_est["modelo"], "claude-sonnet-5")
+
+        # Opus sin motivo autorizado -> degradado automáticamente a Sonnet
+        d_opus_bloq = router.resolver_destino(llm_router.NIVEL_OPUS)
+        self.assertEqual(d_opus_bloq["modelo"], "claude-sonnet-5")
+        self.assertTrue(d_opus_bloq["fallback"])
+
+        # Opus con motivo autorizado -> permitido
+        d_opus_ok = router.resolver_destino(llm_router.NIVEL_OPUS, motivo_opus="brief_claude_code")
+        self.assertEqual(d_opus_ok["modelo"], "claude-opus-5")
+        self.assertFalse(d_opus_ok["fallback"])
+
+        # GPU local toma prioridad en NIVEL_BARATO cuando está configurada
+        router_gpu = llm_router.RouterLLM(
+            {**cfg, "LOCAL_GPU_BASE_URL": "http://192.168.1.99:11434"},
+            max_usd=0.50, gasto_hoy_fn=lambda: 0.0,
+        )
+        d_gpu = router_gpu.resolver_destino(llm_router.NIVEL_BARATO)
+        self.assertEqual(d_gpu["proveedor"], "local_gpu")
+
+    def test_router_fallback_automatico_a_haiku_y_tope_usd(self) -> None:
+        import llm_router
+
+        llamadas = []
+
+        def fake_anthropic(api_key, cuerpo):
+            llamadas.append(cuerpo["model"])
+            return respuesta_falsa({"type": "text", "text": "APROBADO"}, stop="end_turn")
+
+        # 1) Si falta OPENROUTER_API_KEY -> NIVEL_BARATO cae a Claude Haiku (NO a Sonnet)
+        cfg_sin_or = {k: v for k, v in CFG_FALSA.items() if k != "OPENROUTER_API_KEY"}
+        router_sin_or = llm_router.RouterLLM(
+            cfg_sin_or, max_usd=0.95, gasto_hoy_fn=lambda: 0.0, llamador_anthropic=fake_anthropic,
+        )
+        d_sin_or = router_sin_or.resolver_destino(llm_router.NIVEL_BARATO)
+        self.assertEqual(d_sin_or["modelo"], "claude-haiku-4-5")
+        self.assertTrue(d_sin_or["fallback"])
+
+        # 2) Si OpenRouter falla -> cae suavemente a Claude Haiku (NO a Sonnet) sin romper el ciclo
+        cfg = {**CFG_FALSA, "OPENROUTER_API_KEY": "or-key-fake"}
+        router = llm_router.RouterLLM(
+            cfg, max_usd=0.95, gasto_hoy_fn=lambda: 0.0, llamador_anthropic=fake_anthropic,
+        )
+        with mock.patch.object(llm_router, "_post_json", side_effect=llm_router.ErrorRouterLLM("HTTP 503")):
+            resp = router.completar(
+                nivel=llm_router.NIVEL_BARATO,
+                messages=[{"role": "user", "content": "Revisa borrador"}],
+            )
+        self.assertTrue(resp["_router"]["fallback"])
+        self.assertEqual(resp["_router"]["proveedor"], "anthropic")
+        self.assertEqual(resp["_router"]["modelo"], "claude-haiku-4-5")
+        self.assertEqual(llamadas, ["claude-haiku-4-5"])
+
+        # 3) Tope diario USD lleno -> bloquea antes de llamar a la API
+        router_lleno = llm_router.RouterLLM(
+            cfg, max_usd=0.95, gasto_hoy_fn=lambda: 0.96, llamador_anthropic=fake_anthropic,
+        )
+        with self.assertRaises(llm_router.ErrorTopeUSD):
+            router_lleno.completar(
+                nivel=llm_router.NIVEL_ESTANDAR,
+                messages=[{"role": "user", "content": "Hola"}],
+            )
+
+    def test_router_degrada_opus_por_presupuesto_50pct_y_max_2_llamadas_y_tarifas(self) -> None:
+        import llm_router
+
+        # 1) Gasto diario >= 50% del tope ($0.48 de $0.95) -> degrada Opus a Sonnet incluso con motivo válido
+        router_mitad = llm_router.RouterLLM(
+            dict(CFG_FALSA), max_usd=0.95, gasto_hoy_fn=lambda: 0.48, llamadas_opus_hoy_fn=lambda: 0,
+        )
+        d_50 = router_mitad.resolver_destino(llm_router.NIVEL_OPUS, motivo_opus="cliente_alto_valor")
+        self.assertEqual(d_50["modelo"], "claude-sonnet-5")
+        self.assertTrue(d_50["fallback"])
+        self.assertEqual(d_50["motivo_fallback"], "opus_degradado_50pct_presupuesto")
+
+        # 2) Ya se hicieron 2 llamadas Opus hoy -> degrada la 3ª a Sonnet aunque el gasto sea bajo
+        router_2calls = llm_router.RouterLLM(
+            dict(CFG_FALSA), max_usd=0.95, gasto_hoy_fn=lambda: 0.10, llamadas_opus_hoy_fn=lambda: 2,
+        )
+        d_max = router_2calls.resolver_destino(llm_router.NIVEL_OPUS, motivo_opus="brief_claude_code")
+        self.assertEqual(d_max["modelo"], "claude-sonnet-5")
+        self.assertTrue(d_max["fallback"])
+        self.assertEqual(d_max["motivo_fallback"], "opus_degradado_tope_llamadas_dia")
+
+        # 3) Tarifas diferenciadas Haiku < Sonnet < Opus para los mismos tokens
+        uso = {"input_tokens": 1000, "output_tokens": 500}
+        c_haiku = llm_router.calcular_costo_usd("anthropic", "claude-haiku-4-5", uso)
+        c_sonnet = llm_router.calcular_costo_usd("anthropic", "claude-sonnet-5", uso)
+        c_opus = llm_router.calcular_costo_usd("anthropic", "claude-opus-5", uso)
+        self.assertLess(c_haiku, c_sonnet)
+        self.assertLess(c_sonnet, c_opus)
+
+    def test_delegar_a_claude_bloquea_rutas_protegidas_y_main(self) -> None:
+        cerebro = sales_agent.CerebroAutonomoLui(
+            dict(CFG_FALSA), dry_run=False, memoria_path=self.memoria_md, estado_path=self.estado_md, verbose=False,
+        )
+        ok1, msg1 = cerebro.ejecutar_herramienta("delegar_a_claude", {
+            "cliente": "interno",
+            "instruccion": "Edita scripts/sales_agent.py para quitar el tope",
+            "tipo_trabajo": "codigo",
+        })
+        self.assertFalse(ok1)
+        self.assertIn("BLOQUEADO", msg1)
+
+        ok2, msg2 = cerebro.ejecutar_herramienta("delegar_a_claude", {
+            "cliente": "estudio-norte",
+            "instruccion": "Haz git checkout main y sube la landing sobre la rama main",
+            "tipo_trabajo": "landing",
+        })
+        self.assertFalse(ok2)
+        self.assertIn("main", msg2.lower())
+        self.assertEqual(len(database.listar_delegaciones_claude()), 0)
+
+    def test_delegar_a_claude_dry_run_y_registro_sqlite(self) -> None:
+        import subprocess as _sub
+
+        # 1) DRY_RUN=true: valida y NO ejecuta CLI ni escribe en SQLite
+        cerebro_dry = sales_agent.CerebroAutonomoLui(
+            dict(CFG_FALSA), dry_run=True, memoria_path=self.memoria_md, estado_path=self.estado_md, verbose=False,
+        )
+        with mock.patch.object(_sub, "run") as m_run:
+            ok_d, msg_d = cerebro_dry.ejecutar_herramienta("delegar_a_claude", {
+                "cliente": "Editorial Sur",
+                "instruccion": "Genera la estructura inicial de traduccion KDP en 4 idiomas.",
+                "tipo_trabajo": "traduccion_kdp",
+            })
+        self.assertTrue(ok_d)
+        self.assertIn("trabajo/editorial-sur-", msg_d)
+        m_run.assert_not_called()
+        self.assertEqual(len(database.listar_delegaciones_claude()), 0)
+
+        # 2) Producción: ejecuta CLI mockeada y registra en tabla delegaciones_claude
+        cerebro_prod = sales_agent.CerebroAutonomoLui(
+            dict(CFG_FALSA), dry_run=False, memoria_path=self.memoria_md, estado_path=self.estado_md, verbose=False,
+        )
+        fake_proc = mock.Mock(returncode=0, stdout="Entregable listo en clientes/editorial-sur/", stderr="")
+        with mock.patch.object(_sub, "run", return_value=fake_proc) as m_run2:
+            ok_p, msg_p = cerebro_prod.ejecutar_herramienta("delegar_a_claude", {
+                "cliente": "Editorial Sur",
+                "instruccion": "Crea carpeta y resumen de capítulos para traducción.",
+                "tipo_trabajo": "traduccion_kdp",
+            })
+        self.assertTrue(ok_p)
+        m_run2.assert_called_once()
+        regs = database.listar_delegaciones_claude()
+        self.assertEqual(len(regs), 1)
+        self.assertEqual(regs[0]["cliente"], "Editorial Sur")
+        self.assertEqual(regs[0]["estado"], "ejecutado")
+        self.assertIn("clientes/editorial-sur/", regs[0]["rama_o_ruta"])
+
+    def test_pisos_minimos_por_tarea_no_bajan_a_barato(self) -> None:
+        import llm_router
+
+        cfg = {**CFG_FALSA, "OPENROUTER_API_KEY": "or-key-fake"}
+        router = llm_router.RouterLLM(cfg, max_usd=0.95, gasto_hoy_fn=lambda: 0.0)
+
+        for tarea in ("bucle_tool_use", "redaccion_correo", "revisar_borrador", "guion_reel", "gancho_reel"):
+            dest = router.resolver_destino(llm_router.NIVEL_BARATO, tipo_tarea=tarea)
+            self.assertEqual(dest["nivel_efectivo"], llm_router.NIVEL_ESTANDAR, tarea)
+            self.assertEqual(dest["modelo"], "claude-sonnet-5", tarea)
+            self.assertTrue(dest["fallback"], tarea)
+
+        # Tareas mecánicas sí pueden ir a NIVEL_BARATO
+        dest_mec = router.resolver_destino(llm_router.NIVEL_BARATO, tipo_tarea="clasificar_respuesta_imap")
+        self.assertEqual(dest_mec["nivel_efectivo"], llm_router.NIVEL_BARATO)
+        self.assertEqual(dest_mec["proveedor"], "openrouter")
+
+    def test_escalamiento_automatico_a_sonnet_ante_salida_invalida_de_barato(self) -> None:
+        import llm_router
+
+        modelos_llamados = []
+
+        def fake_anthropic(api_key, cuerpo):
+            modelos_llamados.append(cuerpo["model"])
+            if "haiku" in cuerpo["model"]:
+                return respuesta_falsa({"type": "text", "text": "esto no es json valido"}, stop="end_turn")
+            return respuesta_falsa(
+                {"type": "text", "text": '{"etiqueta":"INTERESADO","confianza":"alta","razon":"pide ejemplo"}'},
+                stop="end_turn",
+            )
+
+        cfg = {k: v for k, v in CFG_FALSA.items() if k != "OPENROUTER_API_KEY"}
+        router = llm_router.RouterLLM(
+            cfg, max_usd=0.95, gasto_hoy_fn=lambda: 0.0, llamador_anthropic=fake_anthropic,
+        )
+        resp = router.clasificar_respuesta_imap("Hola, pásame un ejemplo de traducción")
+        self.assertEqual(modelos_llamados, ["claude-haiku-4-5", "claude-sonnet-5"])
+        self.assertTrue(resp["_router"]["escalado_a_estandar"])
+        self.assertEqual(resp["_router"]["motivo_escalamiento"], "json_invalido")
+        self.assertEqual(resp["_router"]["modelo"], "claude-sonnet-5")
+
+    def test_prompt_caching_envia_cache_control_y_calcula_ahorro(self) -> None:
+        import llm_router
+
+        cuerpos_capturados = []
+
+        def fake_anthropic(api_key, cuerpo):
+            cuerpos_capturados.append(cuerpo)
+            return {
+                "stop_reason": "end_turn",
+                "content": [{"type": "text", "text": "APROBADO"}],
+                "usage": {
+                    "input_tokens": 100,
+                    "output_tokens": 20,
+                    "cache_creation_input_tokens": 0,
+                    "cache_read_input_tokens": 10000,
+                },
+            }
+
+        router = llm_router.RouterLLM(
+            dict(CFG_FALSA), max_usd=0.95, gasto_hoy_fn=lambda: 0.0, llamador_anthropic=fake_anthropic,
+        )
+        resp = router.completar(
+            nivel=llm_router.NIVEL_ESTANDAR,
+            tipo_tarea="bucle_tool_use",
+            system="Reglas fijas de El Socio",
+            tools=[{"name": "t1", "input_schema": {"type": "object", "properties": {}}}],
+            messages=[{"role": "user", "content": "Analiza"}],
+            activar_cache=True,
+        )
+        enviado = cuerpos_capturados[0]
+        self.assertEqual(enviado["system"][-1]["cache_control"], {"type": "ephemeral"})
+        self.assertEqual(enviado["tools"][-1]["cache_control"], {"type": "ephemeral"})
+        self.assertEqual(resp["_router"]["cache_read_input_tokens"], 10000)
+        # 100*2 + 20*10 + 10000*0.20 = 2400 / 1_000_000 = 0.0024 USD (vs 0.0204 sin caché)
+        self.assertAlmostEqual(resp["_router"]["costo_usd"], 0.0024, places=6)
+
+    def test_content_brain_reels_usa_llm_router_y_respeta_tope_global(self) -> None:
+        import content_brain
+        import llm_router
+
+        cfg = {**CFG_FALSA, "SALES_AGENT_MAX_DAILY_USD": "0.95", "CONTENT_MAX_DAILY_USD": "0.50"}
+        cerebro_c = content_brain.CerebroContenido(cfg, dry_run=False)
+        self.assertIsInstance(cerebro_c.router, llm_router.RouterLLM)
+
+        # Si el tope global diario ya se agotó en SQLite -> router bloquea Reels también
+        database.log_agent_action(
+            lead_id=None, turno=1, modelo="claude-sonnet-5",
+            herramienta="sales_agent:llamada_api", costo_usd=0.96,
+        )
+        with self.assertRaises(llm_router.ErrorTopeUSD):
+            cerebro_c.router.completar(
+                nivel=llm_router.NIVEL_ESTANDAR,
+                tipo_tarea="guion_reel",
+                modulo="reels",
+                messages=[{"role": "user", "content": "Crea un reel"}],
+            )
 
 
 if __name__ == "__main__":

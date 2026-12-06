@@ -27,6 +27,9 @@ SELLO="$(date +%Y%m%d-%H%M)"
 # salud_oficina: si llegara después, el S5 queda unos segundos con ImportError.
 ARCHIVOS=(
   scripts/log_socio.py
+  scripts/llm_router.py
+  scripts/sales_agent.py
+  scripts/content_brain.py
   scripts/sync_s5.py
   scripts/presencia_mac.py
   scripts/salud_oficina.py

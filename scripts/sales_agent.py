@@ -78,8 +78,14 @@ DOMINIOS_PERMITIDOS = (WEB_OFICIAL, "wa.me", "api.whatsapp.com")
 def cargar_config() -> dict[str, str]:
     """Lee `.env` + entorno. La API key nunca se imprime ni se guarda en la BD."""
     cfg = autopilot_dispatcher.load_env_file()
-    for clave in ("ANTHROPIC_API_KEY", "SALES_AGENT_MODEL", "SALES_AGENT_MAX_EMAILS",
-                  "SALES_AGENT_MAX_DAILY_USD"):
+    for clave in (
+        "ANTHROPIC_API_KEY", "SALES_AGENT_MODEL", "SALES_AGENT_MAX_EMAILS",
+        "SALES_AGENT_MAX_DAILY_USD", "OPENROUTER_API_KEY", "LOCAL_GPU_BASE_URL",
+        "LOCAL_GPU_MODEL", "LOCAL_GPU_API_KEY", "LLM_MODEL_BARATO",
+        "LLM_MODEL_HAIKU", "LLM_MODEL_ESTANDAR", "LLM_MODEL_OPUS",
+        "LLM_OPUS_MAX_DAILY_CALLS", "LLM_OPUS_BLOQUEADO",
+        "LUI_CALL_COOLDOWN_MIN", "PUENTE_MAC_URL",
+    ):
         if os.environ.get(clave):
             cfg[clave] = os.environ[clave]
     return cfg
@@ -132,7 +138,7 @@ def leer_configuracion(cfg: dict[str, str]) -> dict:
     return {
         "modelo": (cfg.get("SALES_AGENT_MODEL") or "claude-sonnet-5").strip(),
         "max_emails": _entero(cfg, "SALES_AGENT_MAX_EMAILS", 15),
-        "max_usd": max(_decimal(cfg, "SALES_AGENT_MAX_DAILY_USD", 0.50), tope_excepcional_hoy()),
+        "max_usd": max(_decimal(cfg, "SALES_AGENT_MAX_DAILY_USD", 0.95), tope_excepcional_hoy()),
         "tiene_api_key": bool((cfg.get("ANTHROPIC_API_KEY") or "").strip()),
     }
 
@@ -1705,7 +1711,41 @@ HERRAMIENTAS_LUI: list[dict] = [
         },
         "strict": True,
     },
+    {
+        "name": "delegar_a_claude",
+        "description": (
+            "Delega un trabajo técnico o de entrega para un cliente a Claude Code vía CLI en el Mac "
+            "(o vía puente HTTP desde el S5). Todo trabajo se aísla en clientes/<cliente>/ o en una "
+            "rama nueva trabajo/<cliente>-<fecha>. Prohibido tocar main o el motor de Lui."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "cliente": {"type": "string", "description": "Nombre o slug del cliente."},
+                "instruccion": {"type": "string", "description": "Qué debe construir, corregir o entregar Claude Code."},
+                "tipo_trabajo": {"type": "string", "description": "Ej: landing, traduccion_kdp, ficha_tecnica, render, automatizacion."},
+            },
+            "required": ["cliente", "instruccion", "tipo_trabajo"],
+            "additionalProperties": False,
+        },
+        "strict": True,
+    },
 ]
+
+ARCHIVOS_PROTEGIDOS_LUI = (
+    "scripts/sales_agent.py",
+    "scripts/socio_cerebro.py",
+    "scripts/llm_router.py",
+    "scripts/database.py",
+    "scripts/alertas_lui.py",
+)
+
+_RE_BLOQUEO_MAIN = re.compile(
+    r"\b(?:git\s+(?:checkout|switch|merge|push|reset|rebase)\s+main|"
+    r"(?:en|sobre|a)\s+(?:la\s+rama\s+)?main\b|"
+    r"rama\s+main\b)",
+    re.IGNORECASE,
+)
 
 
 def es_dry_run_activo(flag_cli: bool = False) -> bool:
@@ -1869,6 +1909,14 @@ class CerebroAutonomoLui:
         self.acciones: list[str] = []
         self.traza: list[dict] = []
         self._borradores_aprobados: set[str] = set()
+        import llm_router  # noqa: PLC0415
+
+        self.router = llm_router.RouterLLM(
+            self.cfg,
+            max_usd=self.conf["max_usd"],
+            gasto_hoy_fn=self._gasto_hoy_usd,
+            llamador_anthropic=lambda k, c: llamar_api(k, c),
+        )
 
     def _emitir(self, linea: str) -> None:
         if self.verbose:
@@ -1879,7 +1927,8 @@ class CerebroAutonomoLui:
         return base + (self.costo_corrida if self.dry_run else 0.0)
 
     def _log(self, herramienta: str, *, argumentos: str = "", resultado: str = "",
-             uso: dict | None = None, costo_usd: float = 0.0, bloqueado: str = "") -> None:
+             uso: dict | None = None, costo_usd: float = 0.0, bloqueado: str = "",
+             modelo: str = "") -> None:
         if self.dry_run and not costo_usd:
             return
         if not database.DB_PATH.exists():
@@ -1889,8 +1938,8 @@ class CerebroAutonomoLui:
             database.log_agent_action(
                 lead_id=None,
                 turno=self.iteracion,
-                modelo=self.modelo,
-                herramienta=f"lui_v2:{herramienta}",
+                modelo=modelo or self.modelo,
+                herramienta=f"sales_agent:{herramienta}",
                 argumentos=argumentos[:1500],
                 resultado=resultado[:1500],
                 tokens_entrada=int(u.get("input_tokens", 0)),
@@ -1997,13 +2046,8 @@ class CerebroAutonomoLui:
             self._log("revisar_borrador", resultado="RECHAZADO calidad_humana", bloqueado=detalle)
             return True, f"RECHAZADO (calidad humana): {detalle}. Hazlo corto, directo, sin clichés ni relleno."
 
-        # 2) Llamado rápido a Sonnet con rol de editor de ventas estricto
-        api_key = (self.cfg.get("ANTHROPIC_API_KEY") or "").strip()
-        if not api_key:
-            return False, "RECHAZADO: falta ANTHROPIC_API_KEY para la revisión editorial."
-
-        if self._gasto_hoy_usd() >= self.conf["max_usd"]:
-            return False, "RECHAZADO: tope diario de gasto USD alcanzado."
+        # 2) Editor estricto en NIVEL_ESTANDAR (Sonnet + effort=low + Prompt Caching)
+        import llm_router  # noqa: PLC0415
 
         prompt_editor = (
             "Eres un editor de ventas implacable para El Socio (voz real de Raymond: hombre, sobrio, "
@@ -2013,24 +2057,27 @@ class CerebroAutonomoLui:
             "Responde ÚNICAMENTE empezando con la palabra exacta `APROBADO` (si está listo para enviar) "
             "o `RECHAZADO:` seguido de 1 a 3 correcciones concretas y accionables."
         )
-        cuerpo_api = {
-            "model": self.modelo,
-            "max_tokens": 400,
-            "system": prompt_editor,
-            "messages": [{
-                "role": "user",
-                "content": f"CONTEXTO DEL LEAD:\n{contexto_lead[:1200]}\n\nBORRADOR:\n{texto_correo[:2000]}",
-            }],
-            "output_config": {"effort": "low"},
-        }
         try:
-            resp = llamar_api(api_key, cuerpo_api)
-        except ErrorAPI as err:
-            self._log("revisar_borrador", resultado=f"error_api: {err}")
-            return False, f"No se pudo completar la revisión editorial (API: {err})."
+            resp = self.router.completar(
+                nivel=llm_router.NIVEL_ESTANDAR,
+                tipo_tarea="revisar_borrador",
+                modulo="sales_agent",
+                system=prompt_editor,
+                messages=[{
+                    "role": "user",
+                    "content": f"CONTEXTO DEL LEAD:\n{contexto_lead[:1200]}\n\nBORRADOR:\n{texto_correo[:2000]}",
+                }],
+                max_tokens=400,
+                output_config={"effort": "low"},
+                activar_cache=True,
+            )
+        except (ErrorAPI, llm_router.ErrorRouterLLM) as err:
+            self._log("revisar_borrador", resultado=f"error_router: {err}")
+            return False, f"No se pudo completar la revisión editorial ({err})."
 
         uso = resp.get("usage", {}) or {}
-        costo = calcular_costo_usd(self.modelo, uso)
+        meta_r = resp.get("_router") or {}
+        costo = float(meta_r.get("costo_usd") or calcular_costo_usd(self.modelo, uso))
         self.costo_corrida += costo
         veredicto = "\n".join(
             b.get("text", "") for b in (resp.get("content") or []) if b.get("type") == "text"
@@ -2039,10 +2086,16 @@ class CerebroAutonomoLui:
         if aprobado:
             self._borradores_aprobados.add(_huella_borrador(cuerpo_detectado or texto_correo))
             self._borradores_aprobados.add(_huella_borrador(texto_correo))
-        self._log("revisar_borrador", resultado=veredicto[:300], uso=uso, costo_usd=costo)
+        self._log(
+            "revisar_borrador",
+            resultado=veredicto[:300],
+            uso=uso,
+            costo_usd=costo,
+            modelo=str(meta_r.get("modelo") or ""),
+        )
         self.acciones.append(f"revisar_borrador -> {'APROBADO' if aprobado else 'RECHAZADO'}")
         if self.dry_run:
-            self._emitir(f"  [EDITOR] {veredicto}")
+            self._emitir(f"  [EDITOR:{meta_r.get('proveedor','anthropic')}] {veredicto}")
         return True, veredicto or "RECHAZADO: respuesta vacía del editor."
 
     def _tool_enviar_correo(self, args: dict) -> tuple[bool, str]:
@@ -2283,6 +2336,122 @@ class CerebroAutonomoLui:
             return True, f"Llamada de emergencia activada hacia {res.get('numero')}."
         return False, f"No se pudo activar la llamada SIM: {res.get('motivo') or res.get('stderr') or 'error'}."
 
+    def _tool_delegar_a_claude(self, args: dict) -> tuple[bool, str]:
+        import subprocess as _sub  # noqa: PLC0415
+
+        cliente_raw = (args.get("cliente") or "").strip()
+        instruccion = (args.get("instruccion") or "").strip()
+        tipo_trabajo = (args.get("tipo_trabajo") or "general").strip()[:60]
+        if not cliente_raw or not instruccion:
+            return False, "Faltan `cliente` o `instruccion` para delegar a Claude Code."
+
+        # Reglas de seguridad obligatorias en código: prohibido tocar main o el motor de Lui
+        texto_check = f"{cliente_raw} {instruccion} {tipo_trabajo}"
+        texto_bajo = texto_check.lower()
+        for protegido in ARCHIVOS_PROTEGIDOS_LUI:
+            basename = protegido.rsplit("/", 1)[-1]
+            if protegido in texto_bajo or basename in texto_bajo:
+                aviso = f"BLOQUEADO: prohibido modificar archivos del motor de Lui ({protegido})."
+                self._log("delegar_a_claude", argumentos=instruccion[:400], resultado=aviso, bloqueado="motor_lui")
+                return False, aviso
+        if _RE_BLOQUEO_MAIN.search(texto_check):
+            aviso = "BLOQUEADO: prohibido ejecutar cambios sobre la rama `main`."
+            self._log("delegar_a_claude", argumentos=instruccion[:400], resultado=aviso, bloqueado="rama_main")
+            return False, aviso
+
+        slug = re.sub(r"[^a-z0-9]+", "-", _plano(cliente_raw)).strip("-")[:40] or "cliente"
+        fecha_tag = datetime.now().strftime("%Y%m%d")
+        rama_trabajo = f"trabajo/{slug}-{fecha_tag}"
+        carpeta_cliente = f"clientes/{slug}"
+
+        brief = (
+            f"TRABAJO DELEGADO POR LUI PARA CLIENTE: {cliente_raw}\n"
+            f"TIPO DE TRABAJO: {tipo_trabajo}\n"
+            f"AISLAMIENTO OBLIGATORIO:\n"
+            f"- Crea/usa la rama Git `{rama_trabajo}` (NUNCA operes sobre `main`).\n"
+            f"- Guarda entregables exclusivamente dentro de `{carpeta_cliente}/`.\n"
+            f"- PROHIBIDO modificar {', '.join(ARCHIVOS_PROTEGIDOS_LUI)}.\n\n"
+            f"INSTRUCCIÓN:\n{instruccion}"
+        )
+
+        # Comando exacto para Mac CLI o puente HTTP desde S5
+        en_s5 = False
+        try:
+            import presencia_mac  # noqa: PLC0415
+
+            en_s5 = bool(presencia_mac.corriendo_en_s5())
+        except Exception:
+            en_s5 = False
+
+        cmd_cli = ["claude", "-p", brief]
+        puente_url = (self.cfg.get("PUENTE_MAC_URL") or os.environ.get("PUENTE_MAC_URL") or "http://192.168.1.44:8799").rstrip("/")
+
+        if self.dry_run:
+            destino_str = f"POST {puente_url}/delegar_claude" if en_s5 else f"claude -p <brief> (cwd={PROJECT_ROOT})"
+            self._emitir(
+                f"  [DRY_RUN] DELEGARÍA A CLAUDE CODE ({destino_str})\n"
+                f"            Rama/Ruta: {rama_trabajo} | {carpeta_cliente}/\n"
+                f"            Brief:\n{brief}\n"
+            )
+            self.acciones.append(f"[DRY_RUN] delegar_a_claude -> {slug} ({rama_trabajo})")
+            return True, (
+                f"[DRY_RUN] Delegación validada para `{cliente_raw}` en `{rama_trabajo}` / `{carpeta_cliente}/` "
+                "(no se ejecutó Claude Code ni se escribió en SQLite)."
+            )
+
+        estado_final = "error"
+        resumen_final = ""
+        if en_s5:
+            try:
+                payload = json.dumps({
+                    "cliente": cliente_raw,
+                    "tipo_trabajo": tipo_trabajo,
+                    "rama": rama_trabajo,
+                    "carpeta": carpeta_cliente,
+                    "brief": brief,
+                }, ensure_ascii=False).encode("utf-8")
+                req = urllib.request.Request(
+                    f"{puente_url}/delegar_claude",
+                    data=payload,
+                    method="POST",
+                    headers={"Content-Type": "application/json; charset=utf-8"},
+                )
+                with urllib.request.urlopen(req, timeout=20) as resp:
+                    estado_final = "enviado_puente" if resp.status == 200 else f"puente_http_{resp.status}"
+                    resumen_final = resp.read().decode("utf-8", errors="ignore")[:500]
+            except Exception as err:
+                estado_final = "error_puente"
+                resumen_final = str(err)[:400]
+        else:
+            try:
+                proc = _sub.run(
+                    cmd_cli,
+                    cwd=str(PROJECT_ROOT),
+                    capture_output=True,
+                    text=True,
+                    timeout=180,
+                    check=False,
+                )
+                estado_final = "ejecutado" if proc.returncode == 0 else f"error_cli_{proc.returncode}"
+                resumen_final = (proc.stdout or proc.stderr or "").strip()[:600]
+            except Exception as err:
+                estado_final = "error_cli"
+                resumen_final = str(err)[:400]
+
+        reg_id = 0
+        if database.DB_PATH.exists():
+            reg_id = database.registrar_delegacion_claude(
+                cliente=cliente_raw,
+                tipo_trabajo=tipo_trabajo,
+                rama_o_ruta=f"{rama_trabajo} | {carpeta_cliente}/",
+                estado=estado_final,
+                resumen=resumen_final or brief[:300],
+            )
+        self._log("delegar_a_claude", argumentos=f"{cliente_raw}:{tipo_trabajo}", resultado=f"id={reg_id} estado={estado_final}")
+        self.acciones.append(f"delegar_a_claude #{reg_id} ({estado_final})")
+        ok_final = estado_final in ("ejecutado", "enviado_puente")
+        return ok_final, f"Delegación #{reg_id} ({estado_final}) en `{rama_trabajo}` / `{carpeta_cliente}/`: {resumen_final[:240]}"
+
     def ejecutar_herramienta(self, nombre: str, args: dict) -> tuple[bool, str]:
         try:
             if nombre == "leer_estado_y_memoria":
@@ -2299,6 +2468,8 @@ class CerebroAutonomoLui:
                 return self._tool_actualizar_memoria(args)
             if nombre == "llamar_emergencia":
                 return self._tool_llamar_emergencia(args)
+            if nombre == "delegar_a_claude":
+                return self._tool_delegar_a_claude(args)
         except Exception as err:
             return False, f"Error ejecutando {nombre}: {err}"
         return False, f"Herramienta desconocida: '{nombre}'."
@@ -2306,6 +2477,8 @@ class CerebroAutonomoLui:
     # --- bucle principal ------------------------------------------------
 
     def correr_ciclo(self, instruccion_extra: str = "") -> dict:
+        import llm_router  # noqa: PLC0415
+
         if not self.conf["tiene_api_key"]:
             return {
                 "ok": False,
@@ -2337,26 +2510,29 @@ class CerebroAutonomoLui:
             prompt_inicio += f"\nInstrucción adicional del dueño: {instruccion_extra.strip()}"
 
         mensajes: list[dict] = [{"role": "user", "content": prompt_inicio}]
-        api_key = (self.cfg.get("ANTHROPIC_API_KEY") or "").strip()
         razon_fin = "max_iteraciones"
+        cache_creacion_total = 0
+        cache_lectura_total = 0
 
         if self.dry_run:
-            self._emitir("=== LUI CEREBRO V2 [DRY_RUN=true] ===")
+            self._emitir("=== LUI CEREBRO V3 [DRY_RUN=true · RouterLLM + Prompt Caching] ===")
 
         while self.iteracion < self.max_iteraciones:
             self.iteracion += 1
-            cuerpo = {
-                "model": self.modelo,
-                "max_tokens": 3072,
-                "system": [{"type": "text", "text": system_prompt,
-                            "cache_control": {"type": "ephemeral"}}],
-                "tools": HERRAMIENTAS_LUI,
-                "messages": mensajes,
-                "output_config": {"effort": "medium"},
-            }
             try:
-                respuesta = llamar_api(api_key, cuerpo)
-            except ErrorAPI as err:
+                respuesta = self.router.completar(
+                    nivel=llm_router.NIVEL_ESTANDAR,
+                    tipo_tarea="bucle_tool_use",
+                    modulo="sales_agent",
+                    system=[{"type": "text", "text": system_prompt,
+                             "cache_control": {"type": "ephemeral"}}],
+                    tools=HERRAMIENTAS_LUI,
+                    messages=mensajes,
+                    max_tokens=3072,
+                    output_config={"effort": "medium"},
+                    activar_cache=True,
+                )
+            except (ErrorAPI, llm_router.ErrorRouterLLM) as err:
                 self._log("error_api", resultado=str(err)[:500])
                 return {
                     "ok": False,
@@ -2369,9 +2545,19 @@ class CerebroAutonomoLui:
                 }
 
             uso = respuesta.get("usage", {}) or {}
-            costo = calcular_costo_usd(self.modelo, uso)
+            meta_r = respuesta.get("_router") or {}
+            modelo_efectivo = str(meta_r.get("modelo") or self.modelo)
+            costo = float(meta_r.get("costo_usd") or calcular_costo_usd(modelo_efectivo, uso))
             self.costo_corrida += costo
-            self._log("llamada_api", resultado=f"stop={respuesta.get('stop_reason')}", uso=uso, costo_usd=costo)
+            cache_creacion_total += int(uso.get("cache_creation_input_tokens") or 0)
+            cache_lectura_total += int(uso.get("cache_read_input_tokens") or 0)
+            self._log(
+                "llamada_api",
+                resultado=f"stop={respuesta.get('stop_reason')}",
+                uso=uso,
+                costo_usd=costo,
+                modelo=modelo_efectivo,
+            )
 
             contenido = respuesta.get("content", []) or []
             mensajes.append({"role": "assistant", "content": contenido})
@@ -2419,6 +2605,8 @@ class CerebroAutonomoLui:
             "dry_run": self.dry_run,
             "iteraciones": self.iteracion,
             "costo_usd": round(self.costo_corrida, 6),
+            "cache_creation_input_tokens": cache_creacion_total,
+            "cache_read_input_tokens": cache_lectura_total,
             "acciones": self.acciones,
             "traza": self.traza,
         }
