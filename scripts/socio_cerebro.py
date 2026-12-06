@@ -201,7 +201,12 @@ def _resumir_latido(reporte: dict[str, object]) -> dict[str, object]:
 # ------------------------------------------------------------------ vigilante de 0 tokens (Lui v2)
 
 VENTANAS_VENTAS_CO = ("09:00", "13:30", "17:00")
-TZ_COLOMBIA = ZoneInfo("America/Bogota")
+try:
+    TZ_COLOMBIA = ZoneInfo("America/Bogota")
+except Exception:
+    from datetime import timedelta, timezone  # noqa: PLC0415
+
+    TZ_COLOMBIA = timezone(timedelta(hours=-5))
 MODULOS_CRITICOS_FALLOS = ("respuestas_imap", "despacho_smtp", "prospeccion", "token_ig", "agente_ventas")
 
 
