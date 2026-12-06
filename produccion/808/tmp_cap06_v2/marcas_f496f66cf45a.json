@@ -1,0 +1,62 @@
+[
+  {
+    "offset_seg": 0.05,
+    "dur_seg": 2.0072116,
+    "texto": "Estás nervioso, Roy."
+  },
+  {
+    "offset_seg": 2.0572116,
+    "dur_seg": 2.6663462,
+    "texto": "Respira, esto va a ser rápido."
+  },
+  {
+    "offset_seg": 4.7235578,
+    "dur_seg": 3.4254808,
+    "texto": "Vives con tu mamá y con tu hermano mayor, Bill."
+  },
+  {
+    "offset_seg": 8.1490387,
+    "dur_seg": 1.7427885,
+    "texto": "Guárdate ese nombre."
+  },
+  {
+    "offset_seg": 9.8918272,
+    "dur_seg": 3.5456732,
+    "texto": "A Bill lo acusan de algo grave con esa niña en el bosque."
+  },
+  {
+    "offset_seg": 13.4375004,
+    "dur_seg": 5.9975963,
+    "texto": "Encontramos la chaqueta de Bill empapada en sangre, y varios testigos lo vieron salir con ella."
+  },
+  {
+    "offset_seg": 19.4350968,
+    "dur_seg": 5.3004809,
+    "texto": "Roy se quiebra: Bill estaba en casa, yo me puse su chaqueta porque hacía frío."
+  },
+  {
+    "offset_seg": 24.7355778,
+    "dur_seg": 4.8437501,
+    "texto": "La llevé al bosque, se puso a gritar... y la golpeé para que se callara."
+  },
+  {
+    "offset_seg": 29.579328,
+    "dur_seg": 3.8942309,
+    "texto": "Y la chaqueta manchada... la escondí debajo de mi cama."
+  },
+  {
+    "offset_seg": 33.4735589,
+    "dur_seg": 5.3846155,
+    "texto": "Maldita sea, no debajo de tu cama, piensa, la escondiste en el bosque."
+  },
+  {
+    "offset_seg": 38.8581745,
+    "dur_seg": 3.5697116,
+    "texto": "Cuando te pregunten de verdad, tienes que recordarlo."
+  },
+  {
+    "offset_seg": 42.4278861,
+    "dur_seg": 2.7403847,
+    "texto": "Perdón... ya lo sé, Bill."
+  }
+]

@@ -7,16 +7,31 @@ export PATH="$HOME/.local/bin:/usr/local/bin:/opt/homebrew/bin:$PATH"
 
 FRASE="$1"
 NOMBRE="${2:-post_$(date +%s)}"
+SUBTEXTO="${3:-}"
+BADGE="${4:-EL SOCIO}"
+TEMA="${5:-crema}"
+NICHO="${6:-}"
+VARIANTE="${7:-0}"
 
 if [ -z "$FRASE" ]; then
-  echo "Uso: ./generar_post.sh \"Frase del post\" [nombre_salida]"
+  echo "Uso: ./generar_post.sh \"Frase del post\" [nombre_salida] [subtexto] [badge] [tema] [nicho] [variante]"
   exit 1
 fi
 
 cd "$(dirname "$0")"
 mkdir -p posts
 
-PROPS=$(python3 -c "import json, sys; print(json.dumps({'frase': sys.argv[1]}, ensure_ascii=False))" "$FRASE")
+PROPS=$(python3 -c "
+import json, sys
+print(json.dumps({
+    'frase': sys.argv[1],
+    'subtexto': sys.argv[2],
+    'badge': sys.argv[3],
+    'tema': sys.argv[4] if sys.argv[4] in ('oscuro', 'crema') else 'crema',
+    'nicho': sys.argv[5],
+    'variante': int(sys.argv[6]) if sys.argv[6].lstrip('-').isdigit() else 0,
+}, ensure_ascii=False))
+" "$FRASE" "$SUBTEXTO" "$BADGE" "$TEMA" "$NICHO" "$VARIANTE")
 
 cd video-logo
 TMP_DIR="out/frames_post_$$"

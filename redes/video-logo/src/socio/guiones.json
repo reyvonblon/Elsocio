@@ -1,0 +1,937 @@
+{
+  "b2b": {
+    "plan": {
+      "formato": "b2b",
+      "publico": "empresa",
+      "estructura": "resultado-primero",
+      "narrador": "tercera",
+      "gancho": "numero",
+      "visual": "datos",
+      "ritmo": "pausado",
+      "cierre": "resumen"
+    },
+    "nicho": "automatizacion-agencias-estudios",
+    "numero": 51,
+    "remate": "Ningún mensaje se queda sin respuesta.",
+    "bloques": [
+      {
+        "voz": "Cuarenta y ocho horas.",
+        "ve": {
+          "k": "dato",
+          "valor": "48 h",
+          "pie": "lo que tarda una empresa en responderle a alguien que pidió información",
+          "desde": "0"
+        },
+        "anim": "cuenta",
+        "marca": "Cuarenta y ocho"
+      },
+      {
+        "voz": "Ese es el promedio en una empresa mediana que recibe los mensajes por tres canales distintos.",
+        "ve": {
+          "k": "barras",
+          "items": [
+            {
+              "et": "Formulario web",
+              "v": 0.9,
+              "valor": "2 días",
+              "marcado": true
+            },
+            {
+              "et": "WhatsApp",
+              "v": 0.55,
+              "valor": "7 horas"
+            },
+            {
+              "et": "Correo",
+              "v": 1,
+              "valor": "3 días",
+              "marcado": true
+            }
+          ],
+          "pie": "tiempo hasta la primera respuesta"
+        },
+        "anim": "apila",
+        "marca": "tres canales"
+      },
+      {
+        "voz": "Nadie espera dos días. El mismo lunes esa persona le escribe a otros dos proveedores.",
+        "ve": {
+          "k": "barras",
+          "items": [
+            {
+              "et": "Proveedor A",
+              "v": 0.14,
+              "valor": "11 min",
+              "marcado": true
+            },
+            {
+              "et": "Proveedor B",
+              "v": 0.3,
+              "valor": "40 min"
+            },
+            {
+              "et": "Tu empresa",
+              "v": 1,
+              "valor": "2 días"
+            }
+          ],
+          "pie": "quién contestó primero"
+        },
+        "anim": "barre",
+        "marca": "otros dos proveedores"
+      },
+      {
+        "voz": "Y el negocio se lo lleva el que contestó primero. No el que tenía mejor portafolio.",
+        "ve": {
+          "k": "dato",
+          "valor": "1.º",
+          "pie": "el que contesta primero se queda con el cliente"
+        },
+        "anim": "golpe",
+        "marca": "contestó primero"
+      },
+      {
+        "voz": "Visto así, esto no es un problema del equipo comercial. Es un problema de horario.",
+        "ve": {
+          "k": "agenda",
+          "ocupados": [
+            8,
+            9,
+            10,
+            14,
+            15,
+            16,
+            20,
+            21
+          ],
+          "etiqueta": "CUANDO HAY ALGUIEN"
+        },
+        "anim": "barre",
+        "marca": "problema de horario"
+      },
+      {
+        "voz": "Los mensajes entran de noche, el sábado, y en mitad de una reunión.",
+        "ve": {
+          "k": "bandeja",
+          "filas": 5,
+          "sinLeer": 5,
+          "etiqueta": "FUERA DE OFICINA"
+        },
+        "anim": "cae",
+        "marca": "de noche"
+      },
+      {
+        "voz": "Un agente que contesta a cualquier hora, hace las preguntas de calificación y deja la reunión agendada, cierra esa ventana.",
+        "ve": {
+          "k": "chat",
+          "contacto": "Entró por el formulario",
+          "estado": "sábado · 11:47 p. m.",
+          "mensajes": [
+            {
+              "de": "ellos",
+              "texto": "Buenas. Necesito saber si ustedes hacen esto para una operación como la nuestra.",
+              "hora": "11:47 p. m."
+            },
+            {
+              "de": "socio",
+              "texto": "Sí. ¿Cuántas personas lo están haciendo hoy a mano?",
+              "hora": "11:47 p. m."
+            },
+            {
+              "de": "ellos",
+              "texto": "Dos, y van tarde siempre.",
+              "hora": "11:49 p. m."
+            },
+            {
+              "de": "socio",
+              "texto": "Te dejo una reunión con Raymond el martes a las 10. ¿Te sirve?",
+              "hora": "11:49 p. m."
+            }
+          ]
+        },
+        "anim": "apila",
+        "marca": "a cualquier hora"
+      },
+      {
+        "voz": "El Socio no te consigue más mensajes. Hace que ninguno se quede sin respuesta.",
+        "ve": {
+          "k": "dato",
+          "valor": "0",
+          "pie": "mensajes sin responder al día siguiente",
+          "desde": "9"
+        },
+        "anim": "cuenta",
+        "marca": "ninguno"
+      }
+    ]
+  },
+  "primera": {
+    "plan": {
+      "formato": "primera",
+      "publico": "local",
+      "estructura": "cronologica",
+      "narrador": "primera",
+      "gancho": "confesion",
+      "visual": "tipografia",
+      "ritmo": "rapido",
+      "cierre": "giro"
+    },
+    "nicho": "fichas-tecnicas-ropa",
+    "numero": 52,
+    "remate": "Mando una hoja. No catorce audios.",
+    "bloques": [
+      {
+        "voz": "Le mandé catorce notas de voz a un taller.",
+        "ve": {
+          "k": "palabra",
+          "texto": "14 notas de voz",
+          "sub": "lo que le mandé al taller"
+        },
+        "anim": "golpe",
+        "marca": "catorce notas de voz"
+      },
+      {
+        "voz": "Y creí que estaba siendo clarísimo.",
+        "ve": {
+          "k": "palabra",
+          "texto": "clarísimo",
+          "tachado": "sí",
+          "sub": "eso creí yo"
+        },
+        "anim": "tacha",
+        "marca": "clarísimo"
+      },
+      {
+        "voz": "El patronista no me preguntó nada.",
+        "ve": {
+          "k": "palabra",
+          "texto": "no preguntó nada",
+          "sub": "ni una vez"
+        },
+        "anim": "cae",
+        "marca": "nada"
+      },
+      {
+        "voz": "Cortó por donde creyó que yo quería.",
+        "ve": {
+          "k": "pieza",
+          "id": "regla",
+          "etiqueta": "POR DONDE CREYÓ"
+        },
+        "anim": "empuja",
+        "marca": "creyó"
+      },
+      {
+        "voz": "El lote entero salió corto.",
+        "ve": {
+          "k": "pieza",
+          "id": "gridMal",
+          "etiqueta": "EL LOTE ENTERO"
+        },
+        "anim": "golpe",
+        "marca": "entero"
+      },
+      {
+        "voz": "Y no fue culpa del taller.",
+        "ve": {
+          "k": "palabra",
+          "texto": "no fue el taller",
+          "tachado": "sí",
+          "sub": "aunque es lo fácil de decir"
+        },
+        "anim": "tacha",
+        "marca": "no fue culpa"
+      },
+      {
+        "voz": "Fue mía. Nunca le mandé una hoja con las medidas.",
+        "ve": {
+          "k": "palabra",
+          "texto": "fue mía",
+          "sub": "nunca mandé una ficha"
+        },
+        "anim": "late",
+        "marca": "Fue mía."
+      },
+      {
+        "voz": "Ahora mando una hoja. Y el taller dejó de adivinar.",
+        "ve": {
+          "k": "pieza",
+          "id": "ficha",
+          "etiqueta": "UNA HOJA"
+        },
+        "anim": "empuja",
+        "marca": "dejó de adivinar"
+      }
+    ]
+  },
+  "demo": {
+    "plan": {
+      "formato": "demo",
+      "publico": "independiente",
+      "estructura": "pregunta-respuesta",
+      "narrador": "segunda",
+      "gancho": "en-accion",
+      "visual": "interfaz",
+      "ritmo": "medio",
+      "cierre": "pregunta-flotando"
+    },
+    "nicho": "agente-whatsapp-citas",
+    "numero": 53,
+    "remate": "¿Cuántos siguen esperando?",
+    "bloques": [
+      {
+        "voz": "Once y media de la noche. A tu consultorio le acaba de entrar esto.",
+        "ve": {
+          "k": "chat",
+          "contacto": "Número nuevo",
+          "estado": "hoy · 11:31 p. m.",
+          "mensajes": [
+            {
+              "de": "ellos",
+              "texto": "Buenas noches, ¿tienen cita para esta semana?",
+              "hora": "11:31 p. m."
+            }
+          ]
+        },
+        "anim": "cae",
+        "marca": "Once y media de la noche."
+      },
+      {
+        "voz": "Tú estás durmiendo, que es lo que corresponde.",
+        "ve": {
+          "k": "bandeja",
+          "filas": 5,
+          "sinLeer": 4,
+          "etiqueta": "MIENTRAS DUERMES"
+        },
+        "anim": "entra",
+        "marca": "durmiendo"
+      },
+      {
+        "voz": "Entonces, ¿quién contesta?",
+        "ve": {
+          "k": "palabra",
+          "texto": "¿quién contesta?",
+          "sub": "a las 11:31 de la noche"
+        },
+        "anim": "golpe",
+        "marca": "¿quién contesta?"
+      },
+      {
+        "voz": "El Socio. En segundos, y sin mandarle un menú de opciones.",
+        "ve": {
+          "k": "chat",
+          "contacto": "Número nuevo",
+          "estado": "en línea",
+          "mensajes": [
+            {
+              "de": "ellos",
+              "texto": "Buenas noches, ¿tienen cita para esta semana?",
+              "hora": "11:31 p. m."
+            },
+            {
+              "de": "socio",
+              "texto": "Sí, todavía queda espacio. ¿Es tu primera vez con nosotros?",
+              "hora": "11:31 p. m."
+            }
+          ]
+        },
+        "anim": "apila",
+        "marca": "En segundos"
+      },
+      {
+        "voz": "Pregunta lo que tú preguntarías: qué necesita, para cuándo, y si ya vino antes.",
+        "ve": {
+          "k": "chat",
+          "contacto": "Número nuevo",
+          "estado": "en línea",
+          "mensajes": [
+            {
+              "de": "socio",
+              "texto": "¿Es tu primera vez con nosotros?",
+              "hora": "11:31 p. m."
+            },
+            {
+              "de": "ellos",
+              "texto": "Sí, primera vez. Es por un dolor que llevo una semana.",
+              "hora": "11:33 p. m."
+            },
+            {
+              "de": "socio",
+              "texto": "Entendido. ¿Te sirve mejor en la mañana o en la tarde?",
+              "hora": "11:33 p. m."
+            },
+            {
+              "de": "ellos",
+              "texto": "En la mañana.",
+              "hora": "11:34 p. m."
+            }
+          ]
+        },
+        "anim": "apila",
+        "marca": "qué necesita"
+      },
+      {
+        "voz": "Y cuando ya sabe lo que necesita, abre tu agenda y toma el espacio.",
+        "ve": {
+          "k": "agenda",
+          "ocupados": [
+            1,
+            4,
+            9,
+            13
+          ],
+          "nuevos": [
+            6,
+            7
+          ],
+          "etiqueta": "JUEVES, 9 DE LA MAÑANA"
+        },
+        "anim": "barre",
+        "marca": "abre tu agenda"
+      },
+      {
+        "voz": "Mañana no vas a tener que responder nada. Vas a tener que atender.",
+        "ve": {
+          "k": "agenda",
+          "ocupados": [
+            1,
+            4,
+            9,
+            13
+          ],
+          "nuevos": [
+            0,
+            6,
+            7,
+            11,
+            16,
+            19
+          ],
+          "etiqueta": "TU SEMANA"
+        },
+        "anim": "apila",
+        "marca": "atender"
+      },
+      {
+        "voz": "De los que te escribieron anoche, ¿cuántos siguen esperando?",
+        "ve": {
+          "k": "bandeja",
+          "filas": 6,
+          "sinLeer": 6,
+          "etiqueta": "ANOCHE"
+        },
+        "anim": "late",
+        "marca": "¿cuántos siguen esperando?"
+      }
+    ]
+  },
+  "comparativo": {
+    "plan": {
+      "formato": "comparativo",
+      "publico": "independiente",
+      "estructura": "comparacion",
+      "narrador": "tercera",
+      "gancho": "pregunta",
+      "visual": "partido",
+      "ritmo": "pausado",
+      "cierre": "pregunta-flotando"
+    },
+    "nicho": "cocinas-closets-render",
+    "numero": 54,
+    "remate": "¿Cuántas rehiciste este año?",
+    "bloques": [
+      {
+        "voz": "¿Por qué dos carpinteros con la misma madera y el mismo taller terminan el mes tan distinto?",
+        "ve": {
+          "k": "partido",
+          "a": {
+            "titulo": "Carpintero A",
+            "pie": "misma madera"
+          },
+          "b": {
+            "titulo": "Carpintero B",
+            "pie": "mismo taller"
+          }
+        },
+        "anim": "parte",
+        "marca": "tan distinto"
+      },
+      {
+        "voz": "El primero manda un dibujo a mano. El segundo, una imagen de la cocina terminada.",
+        "ve": {
+          "k": "partido",
+          "a": {
+            "titulo": "Un dibujo a mano",
+            "pie": "«más o menos así»",
+            "pieza": "bocetoCocina"
+          },
+          "b": {
+            "titulo": "La cocina, vista",
+            "pie": "antes de cortar nada",
+            "pieza": "planoCocina"
+          }
+        },
+        "anim": "parte",
+        "marca": "una imagen de la cocina terminada"
+      },
+      {
+        "voz": "Los dos clientes dicen que sí. Solo uno sabe a qué.",
+        "ve": {
+          "k": "partido",
+          "a": {
+            "titulo": "Dijo que sí",
+            "pie": "sin saber a qué",
+            "pieza": "ventana"
+          },
+          "b": {
+            "titulo": "Dijo que sí",
+            "pie": "a lo que estaba viendo",
+            "pieza": "cuartoOk"
+          },
+          "gana": "b"
+        },
+        "anim": "barre",
+        "marca": "Solo uno sabe a qué."
+      },
+      {
+        "voz": "Al montarla, el primero oye que el tirador no era ese.",
+        "ve": {
+          "k": "partido",
+          "a": {
+            "titulo": "«No era ese tirador»",
+            "pie": "ni ese color",
+            "pieza": "cuarto"
+          },
+          "b": {
+            "titulo": "«Quedó igual»",
+            "pie": "a lo que aprobó",
+            "pieza": "cuartoOk"
+          },
+          "gana": "b"
+        },
+        "anim": "golpe",
+        "marca": "no era ese"
+      },
+      {
+        "voz": "Rehace la puerta, y la madera sale de su bolsillo.",
+        "ve": {
+          "k": "partido",
+          "a": {
+            "titulo": "Rehace la puerta",
+            "pie": "la madera sale de su bolsillo",
+            "pieza": "regla"
+          },
+          "b": {
+            "titulo": "Entrega el día que dijo",
+            "pie": "y no vuelve",
+            "pieza": "agenda"
+          },
+          "gana": "b"
+        },
+        "anim": "cae",
+        "marca": "de su bolsillo"
+      },
+      {
+        "voz": "El segundo ya está midiendo la cocina siguiente.",
+        "ve": {
+          "k": "partido",
+          "a": {
+            "titulo": "Tercera semana",
+            "pie": "en la misma cocina",
+            "pieza": "gridMal"
+          },
+          "b": {
+            "titulo": "Midiendo la siguiente",
+            "pie": "el mismo mes",
+            "pieza": "plano"
+          },
+          "gana": "b"
+        },
+        "anim": "barre",
+        "marca": "la cocina siguiente"
+      },
+      {
+        "voz": "No es que uno trabaje mejor. Es que uno enseña lo que va a entregar.",
+        "ve": {
+          "k": "partido",
+          "a": {
+            "titulo": "Trabaja igual de bien",
+            "pie": "nadie lo discute",
+            "pieza": "bocetoCocina"
+          },
+          "b": {
+            "titulo": "Enseña lo que va a entregar",
+            "pie": "esa es toda la diferencia",
+            "pieza": "planoCocina"
+          },
+          "gana": "b"
+        },
+        "anim": "late",
+        "marca": "enseña lo que va a entregar"
+      },
+      {
+        "voz": "¿Cuántas puertas rehiciste este año por algo que nadie vio antes?",
+        "ve": {
+          "k": "partido",
+          "a": {
+            "titulo": "Las que rehiciste",
+            "pie": "este año",
+            "pieza": "gridMal"
+          },
+          "b": {
+            "titulo": "Las que aprobaron viendo",
+            "pie": "ninguna",
+            "pieza": "boton"
+          },
+          "gana": "b"
+        },
+        "anim": "empuja",
+        "marca": "¿Cuántas puertas rehiciste"
+      }
+    ]
+  },
+  "caso": {
+    "plan": {
+      "formato": "caso",
+      "publico": "empresa",
+      "estructura": "problema-solucion",
+      "narrador": "primera",
+      "gancho": "polemica",
+      "visual": "zoom",
+      "ritmo": "rapido",
+      "cierre": "marca"
+    },
+    "nicho": "ecommerce-catalogo-visual",
+    "numero": 55,
+    "remate": "El mismo inventario. Otro catálogo.",
+    "bloques": [
+      {
+        "voz": "Tu catálogo no necesita más fotos.",
+        "ve": {
+          "k": "pieza",
+          "id": "galeria",
+          "etiqueta": "LAS QUE YA TIENES"
+        },
+        "anim": "empuja",
+        "marca": "más fotos"
+      },
+      {
+        "voz": "A una tienda se lo armé con las que ya tenía.",
+        "ve": {
+          "k": "pieza",
+          "id": "foto",
+          "etiqueta": "UNA DE ESAS"
+        },
+        "anim": "entra",
+        "marca": "las que ya tenía"
+      },
+      {
+        "voz": "El problema no era la cámara.",
+        "ve": {
+          "k": "palabra",
+          "texto": "no era la cámara",
+          "sub": "eso lo pensaba yo también"
+        },
+        "anim": "golpe",
+        "marca": "no era la cámara"
+      },
+      {
+        "voz": "Era que cada producto estaba sobre un fondo distinto.",
+        "ve": {
+          "k": "pieza",
+          "id": "galeria",
+          "etiqueta": "CADA UNO A SU AIRE"
+        },
+        "anim": "barre",
+        "marca": "un fondo distinto"
+      },
+      {
+        "voz": "Los puse todos en el mismo plano, con la misma luz.",
+        "ve": {
+          "k": "pieza",
+          "id": "galeriaOk",
+          "etiqueta": "MISMO PLANO"
+        },
+        "anim": "empuja",
+        "marca": "el mismo plano"
+      },
+      {
+        "voz": "Y de golpe se ve una marca, no veinte fotos sueltas.",
+        "ve": {
+          "k": "palabra",
+          "texto": "una marca",
+          "sub": "no veinte fotos sueltas"
+        },
+        "anim": "late",
+        "marca": "una marca"
+      },
+      {
+        "voz": "El catálogo no se arregla fotografiando más. Se arregla ordenando.",
+        "ve": {
+          "k": "sello",
+          "texto": "ordenado",
+          "pie": "el mismo inventario, otro catálogo"
+        },
+        "anim": "golpe",
+        "marca": "Se arregla ordenando."
+      }
+    ]
+  },
+  "errores": {
+    "plan": {
+      "formato": "errores",
+      "publico": "local",
+      "estructura": "problema-solucion",
+      "narrador": "segunda",
+      "gancho": "numero",
+      "visual": "objeto",
+      "ritmo": "medio",
+      "cierre": "marca"
+    },
+    "nicho": "catalogo-mayorista-digital",
+    "numero": 56,
+    "remate": "Un catálogo que no envejece.",
+    "bloques": [
+      {
+        "voz": "Tres cosas hacen que pierdas el pedido en el mensaje, no en la visita.",
+        "ve": {
+          "k": "lista",
+          "titulo": "DONDE SE PIERDE",
+          "items": [
+            "El archivo viejo",
+            "La respuesta tarde",
+            "El pedido a mano"
+          ]
+        },
+        "anim": "apila",
+        "marca": "en el mensaje"
+      },
+      {
+        "voz": "La primera: tu vendedor manda un archivo del año pasado.",
+        "ve": {
+          "k": "pieza",
+          "id": "lista",
+          "etiqueta": "DEL AÑO PASADO"
+        },
+        "anim": "cae",
+        "marca": "del año pasado"
+      },
+      {
+        "voz": "Preguntan por una referencia y nadie la encuentra ahí dentro.",
+        "ve": {
+          "k": "pieza",
+          "id": "ventana",
+          "etiqueta": "NO ESTÁ"
+        },
+        "anim": "empuja",
+        "marca": "nadie la encuentra"
+      },
+      {
+        "voz": "La segunda: contestas cuando puedes, no cuando preguntan.",
+        "ve": {
+          "k": "bandeja",
+          "filas": 5,
+          "sinLeer": 4,
+          "etiqueta": "CUANDO PUEDES"
+        },
+        "anim": "entra",
+        "marca": "no cuando preguntan"
+      },
+      {
+        "voz": "Para entonces ya le compraron a otro.",
+        "ve": {
+          "k": "palabra",
+          "texto": "ya compraron",
+          "sub": "a otro"
+        },
+        "anim": "golpe",
+        "marca": "ya le compraron a otro"
+      },
+      {
+        "voz": "La tercera: el pedido se arma a mano y llega con una referencia cambiada.",
+        "ve": {
+          "k": "pieza",
+          "id": "pedido",
+          "etiqueta": "UNA CAMBIADA"
+        },
+        "anim": "barre",
+        "marca": "una referencia cambiada"
+      },
+      {
+        "voz": "Las tres son la misma cosa: tu catálogo no está vivo.",
+        "ve": {
+          "k": "palabra",
+          "texto": "no está vivo",
+          "sub": "las tres salen de ahí"
+        },
+        "anim": "late",
+        "marca": "la misma cosa"
+      },
+      {
+        "voz": "Si se actualiza solo desde tu propia lista, las tres se caen de una vez.",
+        "ve": {
+          "k": "pieza",
+          "id": "boton",
+          "etiqueta": "AL DÍA"
+        },
+        "anim": "empuja",
+        "marca": "se caen de una vez"
+      }
+    ]
+  },
+  "mito": {
+    "plan": {
+      "formato": "mito",
+      "publico": "empresa",
+      "estructura": "comparacion",
+      "narrador": "tercera",
+      "gancho": "polemica",
+      "visual": "tipografia",
+      "ritmo": "pausado",
+      "cierre": "contraste"
+    },
+    "nicho": "modelado-3d-espacios",
+    "numero": 57,
+    "remate": "La obra no se rehace. Se decide antes.",
+    "bloques": [
+      {
+        "voz": "El render no se hace para enamorar al cliente.",
+        "ve": {
+          "k": "palabra",
+          "texto": "para enamorar",
+          "tachado": "sí",
+          "sub": "el mito de siempre"
+        },
+        "anim": "tacha",
+        "marca": "enamorar al cliente"
+      },
+      {
+        "voz": "Se hace para que el cliente deje de imaginar.",
+        "ve": {
+          "k": "pieza",
+          "id": "bocetoCocina",
+          "etiqueta": "LO QUE SE IMAGINA"
+        },
+        "anim": "barre",
+        "marca": "imaginar"
+      },
+      {
+        "voz": "Un cliente que imagina cambia de opinión en la obra.",
+        "ve": {
+          "k": "palabra",
+          "texto": "en la obra",
+          "sub": "ahí cambia de opinión"
+        },
+        "anim": "cae",
+        "marca": "en la obra"
+      },
+      {
+        "voz": "Uno que ya lo vio, cambia de opinión en la pantalla.",
+        "ve": {
+          "k": "pieza",
+          "id": "planoCocina",
+          "etiqueta": "LO QUE YA VIO"
+        },
+        "anim": "empuja"
+      },
+      {
+        "voz": "No es un dibujo para gustar. Es una decisión tomada a tiempo.",
+        "ve": {
+          "k": "sello",
+          "texto": "a tiempo",
+          "pie": "una decisión tomada antes de la obra, no dentro"
+        },
+        "anim": "golpe",
+        "marca": "un dibujo para gustar"
+      }
+    ]
+  },
+  "pregunta": {
+    "plan": {
+      "formato": "pregunta",
+      "publico": "local",
+      "estructura": "pregunta-respuesta",
+      "narrador": "primera",
+      "gancho": "pregunta",
+      "visual": "objeto",
+      "ritmo": "rapido",
+      "cierre": "giro"
+    },
+    "nicho": "home-staging-inmobiliario",
+    "numero": 58,
+    "remate": "La foto ya la tienes. Falta lo de dentro.",
+    "bloques": [
+      {
+        "voz": "¿Por qué un apartamento vacío recibe clics y ninguna visita?",
+        "ve": {
+          "k": "pieza",
+          "id": "ventana",
+          "etiqueta": "CLICS, NINGUNA VISITA"
+        },
+        "anim": "entra",
+        "marca": "ninguna visita"
+      },
+      {
+        "voz": "Yo también creí que era la foto.",
+        "ve": {
+          "k": "pieza",
+          "id": "foto",
+          "etiqueta": "ESO CREÍ YO"
+        },
+        "anim": "late",
+        "marca": "era la foto"
+      },
+      {
+        "voz": "La foto está bien. El problema es lo que no hay dentro.",
+        "ve": {
+          "k": "palabra",
+          "texto": "lo que no hay",
+          "sub": "eso es lo que falta"
+        },
+        "anim": "cae",
+        "marca": "lo que no hay dentro"
+      },
+      {
+        "voz": "Paredes blancas y piso desnudo no se dejan imaginar.",
+        "ve": {
+          "k": "pieza",
+          "id": "cuarto",
+          "etiqueta": "PISO DESNUDO"
+        },
+        "anim": "barre",
+        "marca": "no se dejan imaginar"
+      },
+      {
+        "voz": "Lo amoblo sin mover un solo mueble de verdad.",
+        "ve": {
+          "k": "pieza",
+          "id": "cuartoOk",
+          "etiqueta": "LA MISMA FOTO"
+        },
+        "anim": "empuja",
+        "marca": "sin mover un solo mueble"
+      },
+      {
+        "voz": "Y no, no es engañar: el apartamento es el mismo.",
+        "ve": {
+          "k": "palabra",
+          "texto": "no es engañar",
+          "sub": "el apartamento es el mismo"
+        },
+        "anim": "late",
+        "marca": "el apartamento es el mismo"
+      },
+      {
+        "voz": "La publicación no estaba mala. Estaba vacía.",
+        "ve": {
+          "k": "palabra",
+          "texto": "estaba vacía",
+          "sub": "no estaba mala"
+        },
+        "anim": "golpe",
+        "marca": "Estaba vacía."
+      }
+    ]
+  }
+}

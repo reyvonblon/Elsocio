@@ -1,0 +1,16 @@
+{
+  "name": "El Socio · Cupo",
+  "short_name": "Cupo",
+  "description": "Cuánto cupo queda de Claude, Antigravity y la API de Lui",
+  "start_url": "/uso.html",
+  "scope": "/",
+  "display": "fullscreen",
+  "orientation": "portrait",
+  "background_color": "#0a0a0a",
+  "theme_color": "#0a0a0a",
+  "icons": [
+    { "src": "/assets/icono-180.png", "sizes": "180x180", "type": "image/png" },
+    { "src": "/assets/icono-512.png", "sizes": "512x512", "type": "image/png",
+      "purpose": "any maskable" }
+  ]
+}

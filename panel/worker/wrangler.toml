@@ -1,0 +1,9 @@
+name = "elsocio-panel"
+main = "index.js"
+compatibility_date = "2026-01-01"
+compatibility_flags = ["global_fetch_strictly_public"]
+workers_dev = true
+
+[[kv_namespaces]]
+binding = "ELSOCIO_KV"
+id = "dbb6983164ae4d25b0a070cbf4e7bc62"

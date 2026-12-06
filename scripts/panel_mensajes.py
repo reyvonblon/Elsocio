@@ -32,6 +32,9 @@ CONTENIDO_COLOR = {
     "borrador": "#6e6e73",
     "aprobado": "#4a7c59",
     "generado": "#2f6f9f",
+    # Ámbar: ni verde ni rojo. La pieza está buena y lista, solo que el portero la paró por
+    # parecerse a un reel ya publicado y espera a que Raymond decida.
+    "revision": "#9a6b1f",
     "publicado": "#9c1c2e",
     "descartado": "#3a3a3e",
 }
@@ -122,6 +125,15 @@ def render_contenido(piezas: list[dict], *, interactivo: bool = False) -> str:
         if error_ig:
             detalles_extra += f'<div class="err-txt">Aviso IG: {error_ig}</div>'
 
+        if est_crudo == "revision":
+            # El motivo exacto, o "Publicar igual" no dice igual que qué.
+            motivo_frenado = ""
+            for linea in str(p.get("nota") or "").splitlines():
+                if linea.startswith("[frenado]"):
+                    motivo_frenado = html.escape(linea.removeprefix("[frenado]").strip())
+            if motivo_frenado:
+                detalles_extra += f'<div class="err-txt">Frenado por repetirse: {motivo_frenado}</div>'
+
         controles = ""
         if interactivo and est_crudo not in ("publicado", "descartado"):
             botones = []
@@ -132,8 +144,11 @@ def render_contenido(piezas: list[dict], *, interactivo: bool = False) -> str:
                     f'<input type="hidden" name="id" value="{pid}" />'
                     f'<button type="submit" class="btn sec">Renderizar</button></form>'
                 )
-            if est_crudo == "generado":
-                etiqueta_pub = "Publicar Historia en IG" if tipo_crudo == "historia" else "Publicar en IG"
+            if est_crudo in ("generado", "revision"):
+                if est_crudo == "revision":
+                    etiqueta_pub = "Publicar igual"
+                else:
+                    etiqueta_pub = "Publicar Historia en IG" if tipo_crudo == "historia" else "Publicar en IG"
                 botones.append(
                     f'<form method="POST" action="/accion" class="inline-f">'
                     f'<input type="hidden" name="accion" value="publicar_ig" />'

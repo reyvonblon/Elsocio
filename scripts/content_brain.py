@@ -30,7 +30,9 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
+from datetime import date
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -38,7 +40,10 @@ if str(PROJECT_ROOT / "scripts") not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT / "scripts"))
 
 import autopilot_dispatcher  # noqa: E402
-import content_manager  # noqa: E402
+import casos  # noqa: E402
+import content_manager
+import reel_plan
+import reel_visual  # noqa: E402
 import database  # noqa: E402
 import sales_agent  # noqa: E402
 
@@ -47,11 +52,132 @@ FRASES_FILE = PROJECT_ROOT / "redes" / "FRASES.md"
 RESULTADOS_FILE = PROJECT_ROOT / "contexto" / "RESULTADOS_MERCADO.md"
 
 MAX_TURNOS_CONTENIDO = 2
-MAX_TOKENS_CONTENIDO = 1600
+# 1600 daba para un guion con el storyboard en casillas tipadas. Desde que el storyboard viaja
+# como TEXTO JSON (ver `planos` en `_PROPIEDADES_PIEZA`) ocupa bastante más —las comillas y las
+# llaves son tokens— y el 2026-11-30 la primera pieza del ensayo se cortó en `stop=max_tokens`:
+# 0,1370 USD pagados por una respuesta a medias. Es exactamente lo que ya le había pasado al
+# plan diario el 25-nov, y la lección es la misma: un tope alto NO cuesta más (solo se paga lo
+# que el modelo escribe de verdad) y evita pagar dos veces por lo mismo.
+MAX_TOKENS_CONTENIDO = 4000
 # 4400 era justo el largo de un mix completo con carrusel: el 2026-11-25 la respuesta se cortó
 # en `stop=max_tokens` y se pagaron 0.1111 USD por un plan inservible (más el reintento). Un tope
 # alto no cuesta más —solo se paga lo que el modelo escribe— y evita pagar por respuestas a medias.
-MAX_TOKENS_PLAN_DIARIO = 8000
+# Medido el 2026-12-01 contra los storyboards reales de `guiones.json`: una pieza completa
+# ocupa 345-516 tokens. Las dos tandas de reel de esa corrida se fueron a 8000 cada una —18
+# veces lo que la pieza necesita— y se cortaron sin entregar nada, a 0.11 USD por intento.
+# Un techo alto no hace que quepa: hace que el desborde salga caro. Con el techo bajo, los
+# dos reels salieron a la primera en 2732 tokens — justo al borde de 3000, así que queda en
+# 4000: aire para una pieza buena y un desborde que cuesta 0.06 USD en vez de 0.11.
+MAX_TOKENS_PLAN_DIARIO = 4000
+
+# El 2026-12-01 pedir las 6 piezas del día en UNA llamada se cortó en `stop=max_tokens`,
+# no dejó ni una pieza válida y costó 0.2255 USD — la mitad del tope diario del motor, por
+# nada; el reintento se montó encima de la respuesta truncada y pagó otros 0.0424. Subir el
+# tope de tokens solo agranda el desperdicio: lo que no cabe es la tanda. Un Reel trae
+# storyboard completo (un plano por frase), así que se pide solo; las piezas ligeras van de
+# a tres. Cada tanda arranca con su propia conversación.
+PIEZAS_LIGERAS_POR_TANDA = 3
+# Cada tanda tiene su propio reintento: con un cupo compartido, dos reels que se desbordan
+# se comían las 6 llamadas y la última historia no llegaba a pedirse nunca (01-dic).
+MAX_INTENTOS_POR_TANDA = 2
+MAX_LLAMADAS_LOTE_DIARIO = 10
+
+
+def _piezas_del_bloque(bloque: dict) -> list:
+    """Las piezas del `tool_use`, vengan como objetos o como texto JSON.
+
+    `strict` fija el esquema, no el tipo de lo que el modelo serializa: el 2026-12-01 mandó
+    cada pieza como una cadena JSON y el lote reventó con AttributeError DESPUÉS de pagar
+    la llamada (0.1672 USD). Lo mismo que ya pasaba con el storyboard: se parsea, no se cae.
+    """
+    crudas = (bloque.get("input") or {}).get("piezas") or []
+    if isinstance(crudas, str):
+        try:
+            crudas = json.loads(crudas)
+        except (ValueError, TypeError):
+            return []
+    if not isinstance(crudas, list):
+        return []
+    salida = []
+    for item in crudas:
+        if isinstance(item, str):
+            try:
+                item = json.loads(item)
+            except (ValueError, TypeError):
+                pass
+        salida.append(item)
+    return salida
+
+
+def _partir_tanda(pendientes: list[str], *, ya_rescatada: bool = False) -> list[dict]:
+    """Lo que no cupo, en tandas más chicas — y solo cuando partirlo cambia algo.
+
+    Medido contra `agent_log`: los 8 cortes en `max_tokens` desde el 25-nov costaron 0,89 USD
+    y dejaron 0 piezas. Un reel válido ocupa 1.231-3.551 tokens de salida con techo en 4.000,
+    así que lo que se desborda es el storyboard; pedir MENOS piezas es lo único que de verdad
+    hace que quepa (subir el techo solo encarece el desborde, medido el 01-dic a 8.000).
+
+    Dos límites para que el rescate no cueste más que la pérdida: una tanda de UNA pieza no se
+    parte (volver a pedir lo mismo es una moneda al aire a 0,06 USD el tiro — ese turno se lo
+    queda la segunda ronda, que al menos llega con el estado de la corrida), y una tanda que ya
+    nació de un rescate no se vuelve a partir.
+    """
+    if len(pendientes) <= 1 or ya_rescatada:
+        return []
+    mitad = len(pendientes) // 2
+    return [{"tipos": pendientes[:mitad], "breve": False, "rescatada": True},
+            {"tipos": pendientes[mitad:], "breve": False, "rescatada": True}]
+
+
+def _recordatorio_de_estado(escenas_usadas: set[str], ganchos: set[str],
+                            nichos_video: set[str], pendientes: list[str]) -> str:
+    """Qué está quemado AHORA MISMO, para el mensaje de reintento.
+
+    El reintento decía solo "sin repetir ganchos" y el modelo volvía a repetir: no sabía
+    cuáles ni qué escenas quedaban libres. El 2026-12-04 cuatro llamadas seguidas murieron
+    así (0,145 USD) y el segundo reel del día no se escribió nunca.
+    """
+    libres = [e for e in content_manager.ESCENAS if e not in escenas_usadas]
+    trozos: list[str] = []
+    if libres and escenas_usadas:
+        trozos.append("Escenas que quedan LIBRES hoy: " + ", ".join(libres)
+                      + " (ya se usaron " + ", ".join(sorted(escenas_usadas)) + ": no las repitas).")
+    elif libres:
+        trozos.append("Escenas disponibles: " + ", ".join(libres) + ".")
+    else:
+        trozos.append("Ya se usaron las " + str(len(content_manager.ESCENAS))
+                      + " escenas hoy: para esta pieza SÍ puedes repetir una.")
+    if ganchos:
+        trozos.append("Ganchos ya quemados (ni repetirlos ni parecérseles; cambia la IDEA, no las "
+                      "palabras de alrededor): " + " | ".join(sorted(ganchos)[:12]) + ".")
+    if nichos_video and "video" in pendientes:
+        trozos.append("Nichos que NO puede usar un REEL: " + ", ".join(sorted(nichos_video)) + ".")
+    return " ".join(trozos)
+
+
+def _tipos_faltantes(objetivo: list[str], aceptadas: list[dict]) -> list[str]:
+    """Los tipos del día que todavía no tienen pieza, contando lo ya aceptado en la corrida."""
+    restan: dict[str, int] = {}
+    for t in objetivo:
+        restan[t] = restan.get(t, 0) + 1
+    for a in aceptadas:
+        t = str(a.get("tipo") or "")
+        if restan.get(t, 0) > 0:
+            restan[t] -= 1
+    faltan: list[str] = []
+    for t in ("video", "historia", "post", "carrusel"):
+        faltan.extend([t] * max(0, restan.get(t, 0)))
+    return faltan
+
+
+def _tandas_de_piezas(faltantes: list[str]) -> list[list[str]]:
+    """Reparte el mix del día en tandas que sí caben en una respuesta del modelo."""
+    videos = [t for t in faltantes if t == "video"]
+    ligeras = [t for t in faltantes if t != "video"]
+    tandas: list[list[str]] = [[v] for v in videos]
+    for i in range(0, len(ligeras), PIEZAS_LIGERAS_POR_TANDA):
+        tandas.append(ligeras[i:i + PIEZAS_LIGERAS_POR_TANDA])
+    return tandas
 DIAS_SIN_REPETIR_TEMA_VIDEO = 20
 
 DEFAULT_DAILY_VIDEOS = 2
@@ -64,7 +190,7 @@ _PROPIEDADES_PIEZA = {
         "type": "string",
         "enum": ["video", "post", "historia", "carrusel"],
         "description": (
-            "Formato de la pieza ('video' = Reel 1080x1920 de 18-28 s con voz humana y escena "
+            "Formato de la pieza ('video' = Reel 1080x1920 de 14-22 s con voz humana y escena "
             "isométrica; 'post' = imagen 1080x1350 de frase contundente; 'historia' = vertical "
             "1080x1920 directa para Stories; 'carrusel' = varias láminas 1080x1350 que se deslizan: "
             "portada con el gancho, una idea por lámina y lámina de cierre)."
@@ -82,21 +208,24 @@ _PROPIEDADES_PIEZA = {
         "type": "array",
         "items": {"type": "string"},
         "description": (
-            "Para 'video' (Reel): de 5 a 7 bloques cortos (4 a 9 palabras cada uno) armando un "
-            "arco A vs B completo (dolor actual -> consecuencia -> giro -> primer paso -> ejecución "
-            "-> cambio de estado resuelto) para durar 18 a 28 s hablados. "
+            "Para 'video' (Reel): frases habladas cortas y 100% claras que desarrollen UNA sola "
+            "historia de principio a fin: (1) qué pasa mal hoy en ese negocio, (2) qué hace o "
+            "entrega El Socio en concreto para resolverlo y (3) qué gana el dueño. El último "
+            "elemento de `bloques` ES el cierre hablado. CUÁNTOS bloques y cuántas palabras EN "
+            "TOTAL lo manda el `ritmo` del plan, y el código rechaza la pieza si se pasa: "
+            + reel_plan.texto_presupuesto() + " "
             "Para 'historia': 1 o 2 frases breves de apoyo. Para 'post': lista vacía []. "
             "Para 'carrusel': de 3 a 6 láminas (una idea por lámina, 8 a 22 palabras cada una), en orden: "
-            "el error común, lo que cuesta, el giro, cómo se resuelve paso a paso y cómo queda resuelto."
+            "el error común, lo que cuesta en tiempo/clientes, el giro, cómo se resuelve paso a paso y cómo queda resuelto."
         ),
     },
     "cierre": {
         "type": "string",
         "description": (
-            "Para 'video' el código pone SIEMPRE el cierre de venta ('No seas el Taller A. Sé el Taller B. "
-            "Con El Socio, te lo solucionamos.'): aquí deja esa misma línea. Para 'historia': invitación "
-            "a responder ('Responde esta historia con tu caso'). Para 'carrusel': la última lámina, una invitación "
-            "corta a escribir por mensaje directo con su caso. Nunca 'link en bio' dentro de una pieza."
+            "Para 'video' el cierre hablado ya va como último elemento de `bloques` según el tipo "
+            "de cierre del plan (deja aquí una frase breve o vacía; nunca 'link en bio'). Para "
+            "'historia': invitación a responder ('Responde esta historia con tu caso'). Para "
+            "'carrusel': la última lámina, invitación corta a escribir por mensaje directo con su caso."
         ),
     },
     "caption": {
@@ -115,52 +244,51 @@ _PROPIEDADES_PIEZA = {
     },
     "formato": {
         "type": "string",
-        "enum": list(content_manager.FORMATOS),
+        "enum": list(content_manager.FORMATOS_EN_ROTACION),
         "description": (
-            "SOLO para 'video'. Cómo se va a VER el reel (la voz y el cierre son iguales en todos): "
-            "'mundo' = ciudad isométrica, la cámara entra a los dos locales (ideal para contar un lugar: "
-            "taller, obra, tienda, oficina) · 'collage' = recortes de papel, un objeto-metáfora por paso y "
-            "la mascota de El Socio (ideal para explicar un proceso paso a paso: buscar clientes, correos, "
-            "seguimiento, agenda) · 'duelo' = pantalla partida A arriba vs B abajo con medidores (ideal para "
-            "un contraste directo frase por frase). El código no deja repetir el formato del reel anterior."
+            "SOLO para 'video'. Hoy hay un único motor: 'socio'. No elige el look: el look lo "
+            "decide el PLAN que viene en el contexto de esta pieza, y tú escribes el guion y el "
+            "storyboard para ese plan."
         ),
     },
+    # EL STORYBOARD VIAJA COMO TEXTO JSON, no como casillas tipadas.
+    #
+    # Iba como un array de objetos con un campo por cada cosa que puede verse en cualquier
+    # vista: 37 campos opcionales, y sumados a los de la pieza daban 40. La API los cuenta y
+    # los corta en 24 — `Schemas contains too many optional parameters`, HTTP 400 en cada
+    # intento. El pipeline automático no habría escrito una sola pieza.
+    #
+    # Recortar el vocabulario no era opción: el vocabulario es justo lo que impide las escenas
+    # vacías. Así que el storyboard entero va en un campo de texto y lo valida
+    # `reel_visual.normalizar_plano`, que ya era el portero estricto. La tabla de campos se
+    # genera del mismo esquema de siempre, así que no hay dos listas que se desincronicen.
     "planos": {
-        "type": "array",
+        "type": "string",
         "description": (
-            "SOLO para 'video'. El storyboard: UN plano por frase, en orden (gancho, cada bloque, cierre). "
-            "Cada plano dice qué muestra la cámara mientras la voz dice esa frase, y debe mostrar "
-            "literalmente el sustantivo de la frase (si la voz dice 'pared', foco 'pared'). "
-            "Para 'post' e 'historia': lista vacía []."
+            "SOLO para 'video'. EL STORYBOARD, y es obligatorio: un ARRAY JSON (texto plano, sin "
+            "```json alrededor) con UN objeto por frase, en el mismo orden (gancho, cada bloque, "
+            "y el cierre). Cada plano dice QUÉ SE VE y CÓMO SE MUEVE mientras la voz dice esa "
+            "frase exacta. Si una frase no tiene nada que enseñar, REESCRIBE LA FRASE: no hay "
+            "escenas vacías ni relleno. Para 'post', 'historia' y 'carrusel': \"[]\".\n"
+            "Campos de cada objeto:\n" + reel_visual.guia_plano_texto()
         ),
-        "items": {
-            "type": "object",
-            "properties": {
-                "toma": {"type": "string", "enum": list(content_manager.TOMAS),
-                         "description": "ciudad (los dos locales de lejos) · pareja (los dos locales, más cerca) · calle (fachada de un local) · local (adentro, todo el cuarto) · detalle (zoom a un objeto)."},
-                "lado": {"type": "string", "enum": ["A", "B"],
-                         "description": "A = el negocio sin sistema (caos). B = el negocio con El Socio (orden)."},
-                "foco": {"type": "string", "enum": sorted(content_manager.TODOS_LOS_FOCOS),
-                         "description": "Objeto exacto que nombra la frase. taller: mesa, ficha, audios, maquinas, perchero, maniqui, lote, persona, pared · obra: pared, andamio, plano, sala, sofa, ventana, cables, persona · estudio: inventario, producto, luces, celular, camara, pantalla, ropa, persona · oficina: escritorio, pantalla, agenda, telefono, papeles, persona."},
-                "estado": {"type": "string", "enum": list(content_manager.ESTADOS_PLANO),
-                           "description": "caos (problema) u orden (resuelto). Por defecto A=caos, B=orden."},
-                "tooltip": {"type": "string",
-                            "description": "Etiqueta flotante sobre el foco, máx 26 caracteres, cero cifras (ej. 'A ciegas', 'Ficha exacta'). Opcional; úsala en 2 o 3 planos, no en todos."},
-                "objeto": {"type": "string", "enum": list(content_manager.OBJETOS_COLLAGE),
-                           "description": "Solo formato 'collage': el objeto-metáfora del paso. pecera = buscar clientes, iman = atraer, diana = cliente ideal, clasificadora = filtrar, tostadora = correos, embudo = seguimiento, agenda = reuniones, reloj = tiempo perdido, papeles = todo a mano, telefono = audios/whatsapp, etiqueta = presentar a El Socio, pantalla = sistema trabajando solo, ficha = ficha técnica, plano = remodelación/render, camara = fotos/catálogo, cajas = pedido/lote, maquina = producción."},
-                "tarjeta": {"type": "string", "enum": list(content_manager.TARJETAS),
-                            "description": "Tarjeta de interfaz flotante: correo, agenda, ficha, catalogo, render (antes/después), chat (audios sueltos), ninguna. Máx 2 por reel."},
-            },
-            # Con `strict`, la API exige `additionalProperties: false` en TODOS los objetos del
-            # esquema, también en los anidados. Faltaba aquí y el cerebro de contenido ni siquiera
-            # arrancaba: cada llamada volvía con HTTP 400 (se detectó en el primer día con clave real).
-            "additionalProperties": False,
-        },
+    },
+    "remate": {
+        "type": "string",
+        "description": (
+            "SOLO para 'video'. La línea que queda escrita en la tarjeta final, corta y de marca "
+            "(máx 60 caracteres). Nunca 'link en bio' ni 'comenta', ni cifras."
+        ),
     },
 }
 
+# `planos` iba descrito como "EL STORYBOARD, y es obligatorio" en prosa pero fuera de
+# `required`: con `strict` eso significa que el modelo PUEDE omitirlo, y lo omitía. Dos veces
+# el 2026-12-01 ("hay 5 frases y 0 planos") a 0,11-0,15 USD la llamada tirada. Una regla en el
+# texto se diluye; en `required` la hace cumplir la API. Para las piezas que no son Reel, su
+# propia descripción ya dice que va "[]", así que exigirlo no les cambia nada.
 _CAMPOS_REQUERIDOS_PIEZA = [
-    "tipo", "nicho", "gancho", "bloques", "cierre", "caption", "escena", "etiquetas"
+    "tipo", "nicho", "gancho", "bloques", "cierre", "caption", "escena", "etiquetas", "planos"
 ]
 
 HERRAMIENTA_PIEZA = [
@@ -278,8 +406,26 @@ def leer_config_contenido(cfg: dict[str, str]) -> dict[str, object]:
     return base
 
 
+def creacion_pausada_hasta() -> str:
+    """Fecha hasta la que el cerebro NO crea piezas nuevas ('' = crea normal).
+
+    Sirve cuando ya hay una tanda hecha a mano esperando en la cola: seguir creando gastaría
+    saldo para piezas que se publicarían días después, y además meterían ruido en el orden.
+    Caduca sola por fecha.
+    """
+    if not database.DB_PATH.exists():
+        return ""
+    try:
+        hasta = (database.get_settings().get("content_pausa_creacion_hasta") or "").strip()
+    except Exception:  # noqa: BLE001 — sin BD se trabaja como siempre
+        return ""
+    return hasta if hasta >= date.today().isoformat() else ""
+
+
 def calcular_faltantes_hoy(conf: dict[str, object]) -> list[str]:
     """Calcula la secuencia intercalada de formatos que faltan crear hoy por variedad."""
+    if creacion_pausada_hasta():
+        return []
     max_total = int(conf["max_piezas"])
     if max_total <= 0:
         return []
@@ -324,12 +470,50 @@ def calcular_faltantes_hoy(conf: dict[str, object]) -> list[str]:
     return cola[:cupo_restante]
 
 
+# Qué parte de la guía de estilo viaja al modelo. El archivo entero son 71.312 chars y es el
+# cuaderno de laboratorio del MOTOR: tiempos de render, por qué murieron seis formatos, qué
+# costó una pasada de hojas de contacto, §18 bis/ter/quater, §20 bis/ter, §21 bis/ter/quater.
+# Eso es el registro de Raymond y se queda INTACTO en disco — aquí solo se elige qué se manda.
+# Mandarlo entero costaba 0,127 USD de caché cada día (un tercio del presupuesto de contenido)
+# y encima le enseñaba cosas FALSAS: §7 y §8 describen `toma`/`lado`/`foco`/`tarjeta`, que son
+# el vocabulario de `ReelMundo` —descartado—, mientras el vigente (`ve`/`anim`/`marca`) ya
+# viaja en el esquema de la herramienta. Solo pasan las secciones que dicen cómo ESCRIBIR y
+# que siguen siendo ciertas. Para devolver una sección al prompt, basta añadirla aquí.
+SECCIONES_GUIA_AL_MODELO = (
+    "## 2. Estructura de guion",
+    "## 4. Qué NO copiar",
+    "## §19 EL LARGO NO LO DECIDE EL RITMO",
+)
+
+
+def _guia_podada(texto: str) -> str:
+    """Las secciones de `SECCIONES_GUIA_AL_MODELO` con su contenido hasta el próximo título.
+
+    Si una deja de existir, revienta en vez de seguir: un prompt que encoge en silencio es
+    un modelo que dejó de saber el presupuesto de palabras y nadie se entera hasta la factura.
+    """
+    lineas = texto.split("\n")
+    cortes = [i for i, l in enumerate(lineas) if re.match(r"^#{1,3} ", l)] + [len(lineas)]
+    bloques = {lineas[cortes[k]]: lineas[cortes[k]:cortes[k + 1]] for k in range(len(cortes) - 1)}
+    salida = []
+    for prefijo in SECCIONES_GUIA_AL_MODELO:
+        titulo = next((t for t in bloques if t.startswith(prefijo)), None)
+        if titulo is None:
+            raise SystemExit(
+                f"guia-estilo-video.md ya no tiene la sección '{prefijo}'. Si la renombraste, "
+                "actualiza SECCIONES_GUIA_AL_MODELO en content_brain.py."
+            )
+        salida.append("\n".join(bloques[titulo]).rstrip())
+    return "\n\n".join(salida)
+
+
 def construir_system_prompt_contenido() -> str:
     """Prompt estable cacheado (`ephemeral`) para pensar contenido con criterio de socio."""
     partes = [sales_agent.construir_system_prompt()]
     for ruta in (GUIA_VIDEO_FILE, FRASES_FILE):
         if ruta.exists():
-            partes.append(ruta.read_text(encoding="utf-8").strip())
+            crudo = ruta.read_text(encoding="utf-8").strip()
+            partes.append(_guia_podada(crudo) if ruta == GUIA_VIDEO_FILE else crudo)
     partes.append(
         "## Tu rol ahora: Director Creativo Autónomo de El Socio\n"
         "- No eres un community manager genérico: hablas con voz de socio con estatus, calma y verdad incómoda.\n"
@@ -343,15 +527,30 @@ def construir_system_prompt_contenido() -> str:
         "'repite el trabajo', 'pierde el cliente'), nunca de dinero.\n"
         "- PROHIBIDO escribir números o dígitos (ni precios, ni porcentajes, ni '3 pasos', ni '10x'): "
         "si enumeras, usa palabras ('Primero', 'Luego', 'Resultado') sin caer en palabras de escala monetaria.\n"
-        "- En Reels ('video'): estructura SIEMPRE un contraste A vs B rico de 5 a 7 bloques hablados "
-        "(duración objetivo 18 a 28 segundos con voz neuronal humana). Empieza mostrando los dos lados o "
-        "el error común, desarrolla el sistema paso a paso y remata con el cambio de estado visible.\n"
+        "- En Reels ('video'): CLARIDAD Y EXPLICACIÓN ANTE TODO. Cualquier dueño de negocio que vea el "
+        "reel en 14-22 s tiene que entender al instante el fin del video sin adivinar nada:\n"
+        "  1. QUÉ PASA MAL HOY en ese negocio concreto (en palabras directas de la calle, CERO poesía rara "
+        "ni jerga abstracta como 'un solo pulso', 'el mismo hilo' u 'otro ritmo').\n"
+        "  2. QUÉ CONSTRUYE O ENTREGA EL SOCIO EN CONCRETO para resolverlo (ej. 'te armamos las piezas del "
+        "mes con el mismo guion y estilo visual', 'un agente en WhatsApp que responde de noche y agenda la "
+        "cita solo', 'renders 3D de la cocina antes de cortar una tabla').\n"
+        "  3. QUÉ GANA O SE EVITA EL DUEÑO (menos reprocesos, más ventas, clientes que entienden su oferta).\n"
+        "  Si alguien termina el reel preguntándose '¿y cuál era el punto?' o '¿qué hace El Socio entonces?', "
+        "el guion está mal escrito.\n"
+        "- UN SOLO SUJETO DE PRINCIPIO A FIN (PROHIBIDO meter 'Marca A / Marca B' de la nada): si el reel "
+        "arranca hablándole al dueño ('Publicas reels de tu marca de ropa...'), te quedas con ESE mismo "
+        "negocio hasta el último segundo. NUNCA saltes a mitad del video a inventar dos marcas ficticias "
+        "('Marca A' vs 'Marca B') que no existían al principio. El contraste A vs B solo se usa si el plan "
+        "pide explícitamente `estructura: comparacion` o `visual: partido` DESDE LA PRIMERA FRASE (ej. dos "
+        "carpinteros con la misma madera), y siempre comparando dos formas reales de trabajar ese oficio.\n"
         "- En Historias ('historia'): impacto vertical directo y cercano de lectura rápida (gancho fuerte + "
         "1 o 2 líneas de apoyo en `bloques` + cierre invitando a responder la historia por mensaje directo).\n"
-        "- En Posts ('post'): una sola verdad afilada para el feed (`bloques` vacío `[]`).\n"
+        "- En Posts ('post'): una verdad clara y contundente para el feed (`bloques` vacío `[]`), con un "
+        "`caption` cuya primera frase explique en una línea el beneficio concreto (esa línea aparece como "
+        "subtítulo editorial en la pieza).\n"
         "- En Carruseles ('carrusel'): el formato que más se guarda y se comparte. Portada = gancho que "
         "obliga a deslizar; luego de 3 a 6 láminas en `bloques`, UNA idea por lámina, escritas para leer "
-        "(no para la voz): el error común con un objeto concreto, lo que le cuesta al dueño, el giro, cómo "
+        "(no para la voz): el error común con un objeto concreto, lo que desgasta al dueño, el giro, cómo "
         "lo resolvemos paso a paso y cómo queda. `cierre` = invitación corta a escribir por mensaje directo "
         "con su caso. Sin numerar láminas con dígitos (eso lo pone el diseño).\n"
         "- CLARIDAD PARA CUALQUIERA (sin excepción, en Reels/Historias/Carruseles/Posts): el motor usa "
@@ -363,31 +562,39 @@ def construir_system_prompt_contenido() -> str:
         "Nunca dejes 'la sesión', 'el taller' o 'el estudio' sueltos sin decir de qué son: si alguien que "
         "nunca oyó hablar del nicho se pregunta '¿sesión de qué?' o '¿cuál taller?', la pieza está mal "
         "escrita. Esto es más importante que sonar elegante o breve.\n"
-        "- GANCHO de Reel: tensión en el primer segundo, con algo que se pierde ('Uno de estos dos talleres "
-        "te va a arruinar la colección.', 'Uno de estos locales va a romper una pared de más.'). Nada de "
-        "presentaciones ni preguntas tibias.\n"
-        "- INTERACCIÓN MERECIDA, NO PEDIDA (la guarda en código rechaza la pieza completa si la pides): PROHIBIDO pedir comentario, like, guardado, compartido, seguimiento o 'link en bio' con cualquier palabra: 'comenta', 'dime abajo', 'dale like', 'pon un corazón', 'etiqueta a', 'comparte esto', 'guarda este', 'sígueme', 'activa las notificaciones'. Pedirlo sube el contador hoy y quema la credibilidad que es justo lo que estamos vendiendo. Para que la gente comente SIN que se lo pidas, todo Reel usa al menos uno de estos tres mecanismos:\n  1. DEJAR ALGO SIN CERRAR que el espectador quiera resolver: nombra el error pero no todo el remedio, o muestra el lado B sin decir el paso exacto que lo logró.\n  2. AFIRMAR ALGO DISCUTIBLE con lo que una parte del público no esté de acuerdo (una verdad incómoda del oficio que la mitad defiende y la mitad niega). Nada tibio: lo tibio no se comenta.\n  3. NOMBRAR UNA EXPERIENCIA ESPECÍFICA Y RECONOCIBLE que el espectador quiera completar con la suya (el detalle exacto que solo conoce quien lo vivió: el audio de voz a las once de la noche, la tela cortada al revés, el cliente que pide el cambio el viernes).\n"
-        "- MOTIVO PARA GUARDAR (obligatorio en Reel y Carrusel): la pieza tiene que dejar algo APLICABLE que alguien quiera volver a ver — la secuencia de pasos del lado B, la señal temprana para detectar el problema, el criterio para decidir. Si la pieza solo describe un dolor sin dejar nada que el espectador pueda usar, NO sirve: el guardado es la métrica que el motor optimiza y una pieza sin motivo para guardarse nace con esa métrica en cero.\n"
+        "- GANCHO de Reel: tensión clara en el primer segundo con algo concreto que el dueño reconoce "
+        "('Aprobaste esa cocina mirando una foto de Pinterest y no medidas reales.', 'Publicas videos todas "
+        "las semanas y la gente sigue sin saber qué vendes.'). Nada de presentaciones ni frases crípticas.\n"
+        "- INTERACCIÓN MERECIDA, NO PEDIDA (la guarda en código rechaza la pieza completa si la pides): PROHIBIDO pedir comentario, like, guardado, compartido, seguimiento o 'link en bio' con cualquier palabra: 'comenta', 'dime abajo', 'dale like', 'pon un corazón', 'etiqueta a', 'comparte esto', 'guarda este', 'sígueme', 'activa las notificaciones'. Pedirlo sube el contador hoy y quema la credibilidad que es justo lo que estamos vendiendo. Para que la gente comente SIN que se lo pidas, todo Reel usa al menos uno de estos tres mecanismos (SIN volverse críptico ni esconder qué hacemos):\n  1. AFIRMAR ALGO DISCUTIBLE con lo que una parte del público no esté de acuerdo (una verdad incómoda del oficio que la mitad defiende y la mitad niega). Nada tibio: lo tibio no se comenta.\n  2. NOMBRAR UNA EXPERIENCIA ESPECÍFICA Y RECONOCIBLE que el espectador quiera completar con la suya (el detalle exacto que solo conoce quien lo vivió: el audio de voz a las once de la noche, la tela cortada al revés, el cliente que pide el cambio el viernes).\n  3. CERRAR CON UNA PREGUNTA DIRECTA AL DUEÑO cuando el plan pide `cierre: pregunta-flotando`, sobre un dolor real que sí quedó explicado antes.\n"
+        "- MOTIVO PARA GUARDAR (obligatorio en Reel y Carrusel): la pieza tiene que dejar algo APLICABLE y EXPLICADO que alguien quiera volver a ver — la secuencia de pasos concreta, la señal temprana para detectar el problema, el criterio claro para decidir. Si la pieza solo describe un dolor sin explicar cómo se resuelve, NO sirve.\n"
         "- LA EXCEPCIÓN: invitar a escribir por mensaje directo con su caso SÍ se permite y se espera en Historias y Carruseles. Eso no es pedir interacción, es el paso de venta. La diferencia: pedir un like infla un contador, invitar a que te cuenten su caso abre una conversación que se puede cerrar.\n"
-        "- CIERRE de Reel: venta, no despedida. Lo arma el código: 'No seas el Taller A. Sé el Taller B. "
-        "Con El Socio, te lo solucionamos.' Por eso el lado A y el lado B tienen que quedar clarísimos en los bloques.\n"
-        "- FORMATO de Reel (`formato`): 'mundo' para contar un lugar, 'collage' para explicar un proceso paso a "
-        "paso con objetos-metáfora, 'duelo' para un contraste frase a frase. Elige el que mejor cuente ESA idea; "
-        "el código rota para que nunca salgan dos iguales seguidos. En 'collage' cada plano lleva su `objeto`.\n"
-        "- En Reels, escribe también `planos` (el storyboard): un plano por frase. Piensa como director, "
-        "no como redactor: por cada frase pregúntate QUÉ SE VE mientras la voz la dice. La imagen debe "
-        "mostrar el sustantivo exacto de la frase (voz 'taller' → se ve el taller; voz 'pared' → la cámara "
-        "en la pared). Gancho en toma 'ciudad' o 'pareja' si plantea dos negocios; lado A = caos con "
-        "objetos concretos del problema; lado B = el mismo lugar resuelto; cierre en 'pareja'. Nunca dos "
-        "planos seguidos con la misma toma y el mismo foco. Escribe frases con objetos visibles "
-        "(audios, ficha, pared, cajas, bandeja, agenda), no abstracciones ('optimizar', 'procesos').\n"
-        "- VOZ HABLADA (ADN Raymond — skill `humanizacion-el-socio`): escribe cada bloque para el oído, "
-        "no para leer en diapositivas. Tuteo natural colombiano sin caricatura, verbos cotidianos "
-        "('cuadrar', 'toca repetir', 'mandar', 'quitarse de encima'), enumeraciones corridas en una "
-        "sola respiración (evita cortar una misma acción en micro-frases sueltas con punto seguido) y "
-        "pivote limpio al pasar de A a B ('En el segundo, ...', 'Pero con nosotros, ...', 'En cambio, ...'). "
-        "Usa máximo 1 expresión real por Reel ('la verdad', 'básicamente', 'sí, obvio' o una pregunta "
-        "retórica corta), cero palabrería de IA o folleto, y remata seco sin tono de comercial."
+        "- EL PLAN MANDA. Cada Reel viene con un PLAN de seis ejes en el contexto (estructura, "
+        "narrador, gancho, visual dominante, ritmo y cierre). Lo elige el código, no tú, y existe "
+        "para que dos reels no sean el mismo video con otro nicho. Escribe el guion PARA ese plan: "
+        "si dice narrador en primera persona, habla en 'yo'; si dice cierre con pregunta "
+        "flotando, el cierre es una pregunta. El `ritmo` NO cambia el largo del reel (ninguno "
+        "pasa de 22 s): cambia la DENSIDAD — rápido son muchas frases apretadas, pausado son "
+        "menos frases con más aire y más peso cada una.\n"
+        "- STORYBOARD obligatorio (`planos`): UN plano por frase, en orden (gancho, cada bloque, "
+        "cierre). Cada plano dice QUÉ SE VE (`ve`) y CÓMO SE MUEVE (`anim`) mientras suena esa "
+        "frase. Lo que se ve tiene que ser literalmente lo que la frase nombra: si la voz dice "
+        "'tres notas de voz', `ve` es un chat con tres audios; si dice un número, `ve` es 'dato' "
+        "con ese número. **Si una frase no tiene nada que enseñar, reescribe la frase.** Una "
+        "escena de relleno tumba la pieza entera.\n"
+        "- El `visual` del plan manda sobre `ve`: al menos la MITAD de los planos tiene que ser de "
+        f"su familia ({reel_visual.texto_familias()}).\n"
+        "- NO te preocupes por el tamaño ni por si algo cabe: el motor mide cada escena y la "
+        "encoge sola para que nunca pise el subtítulo. Lo que sí importa es que una escena con "
+        "muchas cosas dentro hay que encogerla mucho y entonces no se lee: UNA cosa por plano. "
+        "Tres barras, no seis. Dos mensajes de chat, no cuatro.\n"
+        "- `marca` es el trozo EXACTO y seguido de la frase que va resaltado en el subtítulo. "
+        "Cópialo literal de la frase o no se resalta nada. Nunca marques 'de', 'por', 'la'.\n"
+        "- `anim` es un verbo con intención, no un adorno: 'cuenta' solo sobre un número, 'tacha' "
+        "sobre algo que se desmiente, 'apila' sobre algo que se acumula, 'parte' sobre una "
+        "comparación. Repetir la misma animación en todos los planos deja el reel plano.\n"
+        "- `remate`: la línea corta que queda en la tarjeta final. Sin 'link en bio'.\n"
+        "- El último elemento de `bloques` ES EL CIERRE HABLADO del reel, escrito con el tipo de "
+        "cierre que pide el plan. No lo pongas también en `cierre`."
     )
     return "\n\n".join(partes)
 
@@ -422,13 +629,156 @@ def elegir_formato_sugerido(conf: dict[str, object] | None = None) -> str:
     return "video"
 
 
-def construir_contexto_creativo(*, tipo_forzado: str = "", formatos_lote: list[str] | None = None) -> str:
+# Qué formatos de reel tiran del banco de casos reales (`casos/*.md`, `scripts/casos.py`).
+#
+# Solo DOS de los ocho, y es a propósito. `caso` ya existía en la rotación pero no tenía de
+# dónde sacar un caso y se inventaba un taller genérico; `demo` es el otro que pide una cosa que
+# de verdad funcione delante de la cámara. Si los ocho tiraran de casos, el feed entero sería
+# "mira lo que hice" — que es justo lo que el techo de concentración de `ciclo-insights.md` §5
+# prohíbe (ningún tema pasa del 40% de un ciclo). Con dos de ocho y la cuota del planificador,
+# un caso real sale aproximadamente en uno de cada cuatro reels.
+FORMATOS_CON_CASO = ("caso", "demo")
+
+
+def asignar_casos(planes: list[dict]) -> list[dict]:
+    """Le cuelga un caso real (y su ángulo sin usar) a los planes que lo piden.
+
+    El caso viaja DENTRO del plan a propósito: el plan ya llega al prompt y a
+    `_validar_propuesta`, así que no hay que pasar una segunda lista en paralelo y es imposible
+    que el guion se valide contra un caso distinto del que se le pidió escribir. `reel_plan`
+    ignora las claves que no son suyas.
+
+    Si el banco se queda sin ángulos libres, el plan se queda SIN caso y el reel se escribe como
+    cualquier otro: nunca se inventa un caso que no pasó.
+    """
+    previas = casos.leer_log()
+    for plan in planes:
+        if plan.get("formato") not in FORMATOS_CON_CASO:
+            continue
+        try:
+            elegido = casos.elegir(previas=previas, nicho=plan.get("nicho"))
+        except casos.SinCasos:
+            break
+        plan["caso"] = elegido
+        # Se simula la entrada para que dos reels del mismo día no repitan caso ni ángulo.
+        previas.insert(0, {"caso": elegido["caso"], "angulo": elegido["angulo"],
+                           "n": "0", "fecha": "", "pieza": "-"})
+    return planes
+
+
+def _ganchos_a_evitar(limite: int = 60) -> list[str]:
+    """Los ganchos de la cola MÁS los de los guiones escritos a mano que aún no están en ella."""
+    de_la_cola = database.list_recent_hooks(limit=limite) if database.DB_PATH.exists() else []
+    return de_la_cola + [g["gancho"] for g in reel_plan.escritos_a_mano()]
+
+
+def _nichos_disponibles() -> set[str]:
+    """Los nichos que existen de verdad, leídos de `nichos/*.md`."""
+    carpeta = PROJECT_ROOT / "nichos"
+    if not carpeta.is_dir():
+        return set()
+    return {f.stem.lower() for f in carpeta.glob("*.md") if not f.stem.startswith("_")}
+
+
+def _nichos_de_reel_a_evitar() -> set[str]:
+    """Los nichos de reel ya gastados, contando lo escrito a mano que todavía no está en cola.
+
+    Con la válvula de escape que el repo ya usa en `reel_plan.proponer`: si NO queda ninguno
+    libre se suelta el más antiguo, porque más vale un reel que repite tema que un día sin
+    reel. Pasó en cuanto los guiones escritos a mano se hicieron visibles: ocho nichos, ocho
+    reels escritos, cero libres — y la regla, aplicada a rajatabla, dejaba a Lui sin poder
+    trabajar hasta diciembre.
+
+    Que haga falta la válvula ES la señal: el repertorio de NICHOS se agotó, igual que pasó
+    con el repertorio visual. La salida de verdad no es relajar la regla, es escribir nichos
+    nuevos (`ventas/nuevo-nicho.md`).
+    """
+    base = database.list_recent_video_nichos(dias=DIAS_SIN_REPETIR_TEMA_VIDEO) if database.DB_PATH.exists() else set()
+    bloqueados = base | {g["nicho"] for g in reel_plan.escritos_a_mano() if g["nicho"]}
+    disponibles = _nichos_disponibles()
+    if not disponibles or not disponibles <= bloqueados:
+        return bloqueados
+    # Todos gastados: se libera el que lleva más tiempo sin salir en un reel.
+    mas_viejo = _nicho_de_reel_mas_antiguo(disponibles)
+    return bloqueados - {mas_viejo} if mas_viejo else bloqueados
+
+
+def _nicho_de_reel_mas_antiguo(candidatos: set[str]) -> str:
+    """De `candidatos`, el que hace más que no sale en un reel (o uno sin estrenar).
+
+    Un nicho que está en un guion escrito a mano cuenta como USADO HOY aunque no haya llegado
+    a la cola: si no, la válvula soltaba justo el que se acababa de escribir a mano —el reel
+    de home staging— que es exactamente el choque que esto venía a evitar.
+    """
+    if not candidatos:
+        return ""
+    ultimos = database.ultimo_reel_por_nicho() if database.DB_PATH.exists() else {}
+    hoy = date.today().isoformat()
+    for g in reel_plan.escritos_a_mano():
+        if g["nicho"]:
+            ultimos[g["nicho"]] = max(ultimos.get(g["nicho"], ""), hoy)
+    sin_estrenar = sorted(n for n in candidatos if n not in ultimos)
+    if sin_estrenar:
+        return sin_estrenar[0]
+    return min(candidatos, key=lambda n: ultimos.get(n, ""))
+
+
+def construir_contexto_estable() -> str:
+    """Lo que NO cambia entre tandas de una misma corrida: viaja en el bloque `system`
+    cacheado, no en el mensaje de usuario.
+
+    Medido el 2026-12-04 contra `agent_log`: el mensaje de usuario pesaba 25.224 chars y
+    20.000 de esos (nichos 16.886 + aprendizaje de mercado 3.037 + señales reales) eran
+    IDÉNTICOS en las 7 llamadas del día — ~5.500 tokens repagados a 2,00 USD/MTok en cada
+    reintento: 0,0099 USD por llamada, 0,069 USD del día (17 % del gasto de contenido).
+    Cacheados cuestan 0,20/MTok: la escritura del caché sube 0,0138 UNA vez por corrida y
+    cada llamada de esa corrida ahorra 0,0099. Aquí NO entra nada que cambie dentro de la
+    corrida (ganchos y escenas ya quemados, el plan de cada reel): eso invalidaría el caché
+    en cada tanda y saldría más caro que no cachear.
+    """
     nichos_txt = sales_agent.cargar_todos_los_nichos_sin_precios() or "(usa enfoque universal para dueños de negocio)"
-    resultados_txt = _leer_resultados_limpios()
-    senales = database.list_recent_market_signals(limit=10) if database.DB_PATH.exists() else {"landing": [], "respuestas": []}
-    ganchos_usados = database.list_recent_hooks(limit=45) if database.DB_PATH.exists() else []
+    partes = [
+        f"Nichos activos (sin precios):\n{nichos_txt}",
+        f"Aprendizaje real de mercado hasta hoy:\n{_leer_resultados_limpios()}",
+    ]
+    senales = (database.list_recent_market_signals(limit=10) if database.DB_PATH.exists()
+               else {"landing": [], "respuestas": []})
+    if senales["landing"] or senales["respuestas"]:
+        muestras = senales["landing"][:5] + senales["respuestas"][:5]
+        limpias = [m for m in muestras if not sales_agent.revisar_guarda_precios(m)]
+        if limpias:
+            partes.append("Dolores y preguntas reales que escribieron prospectos:\n- " + "\n- ".join(limpias))
+    return "\n\n".join(partes)
+
+
+def construir_contexto_creativo(*, tipo_forzado: str = "", formatos_lote: list[str] | None = None,
+                               planes: list[dict] | None = None,
+                               ganchos_extra: set[str] | None = None,
+                               escenas_ocupadas: set[str] | None = None,
+                               nichos_video_extra: set[str] | None = None,
+                               storyboard_breve: bool = False,
+                               incluir_estable: bool = True) -> str:
+    """El mensaje de usuario de una tanda: solo lo VIVO.
+
+    `ganchos_extra`, `escenas_ocupadas` y `nichos_video_extra` son lo que la corrida en curso
+    ya quemó. Sin ellos el modelo escribía a ciegas: las piezas aceptadas se encolan al FINAL
+    de `planear_y_crear_lote_diario`, así que la tanda 2 pedía su guion sin saber nada de la
+    tanda 1 y repetía gancho o escena. Medido el 2026-12-04: 4 de las 6 llamadas del día se
+    fueron en rechazos por repetición (0,145 USD) y el segundo reel se quedó sin escribir.
+    """
+    ganchos_usados = list(ganchos_extra or ())
+    if database.DB_PATH.exists():
+        ganchos_usados.extend(database.list_recent_hooks(limit=45))
     nichos_video_bloqueados = database.list_recent_video_nichos(dias=DIAS_SIN_REPETIR_TEMA_VIDEO) if database.DB_PATH.exists() else set()
+    nichos_video_bloqueados |= {n.lower().strip() for n in (nichos_video_extra or ()) if n}
+    # Y lo que está escrito a mano y todavía no ha llegado a la cola: para el cerebro era
+    # invisible, así que podía escribir dos veces el mismo reel sin saberlo.
+    for g in reel_plan.escritos_a_mano():
+        ganchos_usados.append(g["gancho"])
+        if g["nicho"]:
+            nichos_video_bloqueados.add(g["nicho"])
     escenas_usadas_hoy = content_manager.escenas_usadas_hoy() if database.DB_PATH.exists() else set()
+    escenas_usadas_hoy |= set(escenas_ocupadas or ())
 
     if formatos_lote:
         encabezado = (
@@ -441,16 +791,9 @@ def construir_contexto_creativo(*, tipo_forzado: str = "", formatos_lote: list[s
         formato = tipo_forzado if tipo_forzado in database.CONTENT_TIPOS else elegir_formato_sugerido()
         encabezado = f"Formato requerido hoy: **{formato}**."
 
-    partes = [
-        encabezado,
-        f"Nichos activos (sin precios):\n{nichos_txt}",
-        f"Aprendizaje real de mercado hasta hoy:\n{resultados_txt}",
-    ]
-    if senales["landing"] or senales["respuestas"]:
-        muestras = senales["landing"][:5] + senales["respuestas"][:5]
-        limpias = [m for m in muestras if not sales_agent.revisar_guarda_precios(m)]
-        if limpias:
-            partes.append("Dolores y preguntas reales que escribieron prospectos:\n- " + "\n- ".join(limpias))
+    partes = [encabezado]
+    if incluir_estable:
+        partes.append(construir_contexto_estable())
     if ganchos_usados:
         partes.append(
             "PROHIBIDO repetir o parecerse a cualquiera de estos ganchos ya usados:\n- "
@@ -473,6 +816,50 @@ def construir_contexto_creativo(*, tipo_forzado: str = "", formatos_lote: list[s
             f"PROHIBIDO repetir `escena` entre piezas de hoy (cualquier tipo): ya se usaron "
             f"{', '.join(sorted(escenas_usadas_hoy))}. Usa solo de las que quedan libres: "
             + ", ".join(escenas_libres)
+            + (". Si en esta tanda hay más piezas que escenas libres, es imposible darle una "
+               "escena distinta a cada una: reparte las libres y repite solo en la última."
+               if len(formatos_lote or ()) > len(escenas_libres) else "")
+        )
+    elif escenas_usadas_hoy and not escenas_libres:
+        # Hay 4 escenas y la cuota del día pide 5 piezas: cuando se agotan, la guarda deja
+        # repetir a propósito (`_validar_propuesta`). Si no se lo decimos, el modelo cree que
+        # cualquier escena está prohibida y gasta la llamada en nada.
+        partes.append(
+            "Hoy ya se usaron TODAS las escenas (" + ", ".join(content_manager.ESCENAS) + "): "
+            "para esta pieza SÍ puedes reutilizar una, elige la que mejor le cuadre a la frase."
+        )
+
+    if planes:
+        # El plan no se negocia: lo elige `reel_plan.py` contra `reels_log.md` para que dos
+        # reels no acaben siendo el mismo video con otro nicho. Aquí solo se le dice al
+        # cerebro con cuál tiene que escribir.
+        filas = [
+            f"  REEL {i + 1}: estructura={pl['estructura']} · narrador={pl['narrador']} · "
+            f"gancho={pl['gancho']} · visual={pl['visual']} · ritmo={pl['ritmo']} · "
+            f"cierre={pl['cierre']} · formato={pl['formato']} · público={pl['publico']}"
+            for i, pl in enumerate(planes)
+        ]
+        # El caso real, si al plan le toca uno. Va pegado a su REEL y con sus prohibiciones
+        # ESCRITAS, para que la guarda no tenga que rechazar lo que se pudo evitar en el prompt.
+        for i, pl in enumerate(planes):
+            if pl.get("caso"):
+                filas.append(f"  REEL {i + 1} — " + casos.texto_para_prompt(pl["caso"]))
+        partes.append(
+            "PLAN OBLIGATORIO de cada REEL de hoy (lo eligió el código, no se cambia; escribe el "
+            "guion y el storyboard PARA este plan):\n" + "\n".join(filas)
+            + "\n\nPRESUPUESTO POR RITMO (lo revisa el código, no es una sugerencia): "
+            + reel_plan.texto_presupuesto()
+        )
+
+    if storyboard_breve:
+        # Medido el 2026-12-04 contra `content_queue`: el storyboard de los reels que SÍ
+        # pasaron ocupa 884-1.308 chars. Los que se cortaron en `max_tokens` iban a mucho más.
+        partes.append(
+            "AVISO: el intento anterior se cortó por escribir demasiado. El storyboard de un "
+            "reel que pasa ocupa entre ochocientos y mil trescientos caracteres. Escribe cada "
+            "plano con los campos MÍNIMOS que hacen falta para que se entienda qué se ve y cómo "
+            "se mueve, nada de campos opcionales de relleno, y no toques el presupuesto de "
+            "palabras del guion."
         )
 
     if formatos_lote:
@@ -486,6 +873,20 @@ def construir_contexto_creativo(*, tipo_forzado: str = "", formatos_lote: list[s
             "y termine llevando al prospecto a contar su problema. Cero cifras, cero precios, cero humo."
         )
     return "\n\n".join(partes)
+
+
+def _bloques_system(system_prompt: str, contexto_estable: str = "") -> list[dict]:
+    """El prompt estable y el contexto estable, en UN solo tramo cacheado.
+
+    El `cache_control` va solo en el ÚLTIMO bloque: un punto de corte cachea todo el prefijo,
+    así que los dos viajan en una sola entrada de caché (una escritura por corrida en vez de
+    dos) y cada llamada posterior los lee a 0,20 USD/MTok en vez de pagarlos a 2,00.
+    """
+    bloques: list[dict] = [{"type": "text", "text": system_prompt}]
+    if contexto_estable:
+        bloques.append({"type": "text", "text": contexto_estable})
+    bloques[-1]["cache_control"] = {"type": "ephemeral"}
+    return bloques
 
 
 class CerebroContenido:
@@ -520,7 +921,14 @@ class CerebroContenido:
 
     def _log(self, herramienta: str, *, argumentos: str = "", resultado: str = "",
              uso: dict | None = None, costo_usd: float = 0.0, bloqueado: str = "") -> None:
-        if self.dry_run:
+        # `--dry-run --con-api` SÍ llama a la API y SÍ cuesta. No anotarlo dejaba un gasto
+        # REAL invisible para el tope diario y para el panel: el 2026-12-01 se fueron ~0,73 USD
+        # por este agujero probando el prompt podado, sin que nada lo registrara. En seco se
+        # sigue sin tocar la BD, pero lo que se PAGA se anota siempre: un gasto que nadie ve
+        # es un tope que no blinda nada.
+        if self.simulado:
+            return
+        if self.dry_run and not costo_usd:
             return
         u = uso or {}
         database.log_agent_action(
@@ -597,6 +1005,7 @@ class CerebroContenido:
             etiquetas=propuesta_valida["etiquetas"],
             planos=propuesta_valida.get("planos") or None,
             formato=propuesta_valida.get("formato") or "",
+            socio=propuesta_valida.get("socio") or None,
         )
         content_id = int(enc["id"])
         if aprobar:
@@ -643,7 +1052,12 @@ class CerebroContenido:
             else elegir_formato_sugerido(self.conf)
         )
         system_prompt = construir_system_prompt_contenido()
-        contexto = construir_contexto_creativo(tipo_forzado=formato_elegido)
+        contexto_estable = construir_contexto_estable()
+        # Un plan por reel, elegido por el código contra `reels_log.md`. Si la pieza de hoy no
+        # es un reel no se gasta ninguno: el log solo cuenta reels.
+        planes = asignar_casos(reel_plan.proponer_varios(1)) if formato_elegido == "video" else []
+        contexto = construir_contexto_creativo(tipo_forzado=formato_elegido, planes=planes,
+                                               incluir_estable=False)
 
         if self.simulado:
             return {
@@ -653,14 +1067,16 @@ class CerebroContenido:
                 "motivo": "dry_run_sin_api",
                 "formato_sugerido": formato_elegido,
                 "faltantes_hoy": calcular_faltantes_hoy(self.conf),
-                "caracteres_prompt": len(system_prompt),
+                # Lo cacheado completo: el prompt estable MÁS el contexto estable (nichos,
+                # aprendizaje y señales). Medir solo el primero escondía 20.092 chars.
+                "caracteres_prompt": len(system_prompt) + len(contexto_estable),
                 "costo_usd": 0.0,
             }
 
         api_key = (self.cfg.get("ANTHROPIC_API_KEY") or "").strip()
         mensajes: list[dict] = [{"role": "user", "content": contexto}]
-        ganchos_previos = {g.lower().strip() for g in database.list_recent_hooks(limit=60)}
-        nichos_video_bloqueados = database.list_recent_video_nichos(dias=DIAS_SIN_REPETIR_TEMA_VIDEO)
+        ganchos_previos = {g.lower().strip() for g in _ganchos_a_evitar()}
+        nichos_video_bloqueados = _nichos_de_reel_a_evitar()
         escenas_usadas_hoy = content_manager.escenas_usadas_hoy()
         propuesta_valida: dict | None = None
         ultimo_error = "sin_propuesta"
@@ -673,8 +1089,7 @@ class CerebroContenido:
             cuerpo = {
                 "model": self.modelo,
                 "max_tokens": MAX_TOKENS_CONTENIDO,
-                "system": [{"type": "text", "text": system_prompt,
-                            "cache_control": {"type": "ephemeral"}}],
+                "system": _bloques_system(system_prompt, contexto_estable),
                 "tools": HERRAMIENTA_PIEZA,
                 "messages": mensajes,
                 "output_config": {"effort": "low"},
@@ -704,6 +1119,7 @@ class CerebroContenido:
             ok_pieza, detalle_o_limpia = self._validar_propuesta(
                 datos, ganchos_previos, nichos_video_bloqueados=nichos_video_bloqueados,
                 escenas_usadas_hoy=escenas_usadas_hoy,
+                plan_reel=planes[0] if planes else None,
             )
             if ok_pieza and isinstance(detalle_o_limpia, dict):
                 propuesta_valida = detalle_o_limpia
@@ -807,105 +1223,198 @@ class CerebroContenido:
             return unica
 
         system_prompt = construir_system_prompt_contenido()
-        contexto = construir_contexto_creativo(formatos_lote=faltantes)
+        # Los nichos, el aprendizaje de mercado y las señales reales no cambian entre tandas:
+        # viajan UNA vez en el tramo cacheado, no 7 veces a precio de entrada (ver
+        # `construir_contexto_estable`).
+        contexto_estable = construir_contexto_estable()
+        # Los reels del día se encadenan entre sí: sin esto los dos saldrían con el mismo plan.
+        planes = asignar_casos(reel_plan.proponer_varios(sum(1 for t in faltantes if t == "video")))
         api_key = (self.cfg.get("ANTHROPIC_API_KEY") or "").strip()
-        mensajes: list[dict] = [{"role": "user", "content": contexto}]
-        ganchos_previos = {g.lower().strip() for g in database.list_recent_hooks(limit=60)}
+        ganchos_previos = {g.lower().strip() for g in _ganchos_a_evitar()}
         # Crece también dentro de este mismo lote: 2 reels del mismo día no pueden compartir nicho,
         # pero un post/historia/carrusel sí puede reforzar el nicho de un reel del día (no se le suma aquí).
-        nichos_video_bloqueados = database.list_recent_video_nichos(dias=DIAS_SIN_REPETIR_TEMA_VIDEO)
+        nichos_video_bloqueados = _nichos_de_reel_a_evitar()
         escenas_usadas_hoy = content_manager.escenas_usadas_hoy()
 
         aceptadas: list[dict] = []
-        pendientes_pedir = list(faltantes)
         ultimo_error = "sin_propuestas"
+        llamadas = 0
+        corte_presupuesto = False
 
-        while self.turno < MAX_TURNOS_CONTENIDO and pendientes_pedir:
-            if self._presupuesto_agotado_en_loop():
-                ultimo_error = "tope_gasto"
+        # Cola, no bucle fijo: una tanda que se corta en `max_tokens` se PARTE y vuelve a
+        # entrar más chica (antes se abandonaba y la llamada pagada no dejaba nada), y lo que
+        # quedó sin escribir se reintenta en una segunda ronda si sobran llamadas y saldo.
+        cola_tandas: list[dict] = [{"tipos": t, "breve": False} for t in _tandas_de_piezas(faltantes)]
+        segunda_ronda_hecha = False
+        tipos_cortados: set[str] = set()
+        while cola_tandas:
+            if corte_presupuesto or llamadas >= MAX_LLAMADAS_LOTE_DIARIO:
                 break
-            self.turno += 1
-            cuerpo = {
-                "model": self.modelo,
-                "max_tokens": MAX_TOKENS_PLAN_DIARIO,
-                "system": [{"type": "text", "text": system_prompt,
-                            "cache_control": {"type": "ephemeral"}}],
-                "tools": HERRAMIENTA_PLAN_DIARIO,
-                "messages": mensajes,
-                "output_config": {"effort": "low"},
-            }
-            try:
-                respuesta = sales_agent.llamar_api(api_key, cuerpo)
-            except sales_agent.ErrorAPI as err:
-                self._log("content_brain_error", resultado=str(err)[:400])
-                ultimo_error = f"API: {err}"
-                break
+            tanda = cola_tandas.pop(0)
+            pendientes_pedir = list(tanda["tipos"])
+            # Una tanda que ya se cortó una vez vuelve pidiendo el storyboard mínimo: lo que
+            # se desborda es el storyboard, no el guion (un reel válido ocupa 1.231 tokens de
+            # salida y los que se cortaron iban camino de 4.000).
+            storyboard_breve = bool(tanda.get("breve"))
+            # Conversación nueva por tanda: una respuesta cortada no se arrastra al
+            # reintento ni se vuelve a pagar como tokens de entrada.
+            videos_hechos = sum(1 for a in aceptadas if a.get("tipo") == "video")
+            mensajes: list[dict] = [{"role": "user", "content": construir_contexto_creativo(
+                formatos_lote=pendientes_pedir, planes=planes[videos_hechos:],
+                ganchos_extra={a["gancho"] for a in aceptadas},
+                escenas_ocupadas=set(escenas_usadas_hoy),
+                nichos_video_extra=set(nichos_video_bloqueados),
+                storyboard_breve=storyboard_breve,
+                incluir_estable=False)}]
 
-            uso = respuesta.get("usage", {}) or {}
-            costo = sales_agent.calcular_costo_usd(self.modelo, uso)
-            self.costo_corrida += costo
-            self._log("content_brain_plan_api", resultado=f"stop={respuesta.get('stop_reason')}",
-                      uso=uso, costo_usd=costo)
-
-            contenido = respuesta.get("content", []) or []
-            mensajes.append({"role": "assistant", "content": contenido})
-            tools = [b for b in contenido if b.get("type") == "tool_use" and b.get("name") == "proponer_plan_diario"]
-            if not tools:
-                ultimo_error = "modelo_no_llamo_proponer_plan_diario"
-                break
-
-            bloque = tools[0]
-            crudas = (bloque.get("input") or {}).get("piezas") or []
-            errores_lote: list[str] = []
-            restantes_por_tipo: dict[str, int] = {}
-            for t in pendientes_pedir:
-                restantes_por_tipo[t] = restantes_por_tipo.get(t, 0) + 1
-
-            for idx_p, item in enumerate(crudas):
-                if len(aceptadas) >= len(faltantes):
+            intentos = 0
+            while (pendientes_pedir and intentos < MAX_INTENTOS_POR_TANDA
+                   and llamadas < MAX_LLAMADAS_LOTE_DIARIO):
+                intentos += 1
+                if self._presupuesto_agotado_en_loop():
+                    ultimo_error = "tope_gasto"
+                    corte_presupuesto = True
                     break
-                ok_p, det = self._validar_propuesta(
-                    item or {}, ganchos_previos, nichos_video_bloqueados=nichos_video_bloqueados,
-                    escenas_usadas_hoy=escenas_usadas_hoy,
-                )
-                if not ok_p or not isinstance(det, dict):
-                    errores_lote.append(f"pieza {idx_p + 1}: {det}")
-                    continue
-                t_pieza = det["tipo"]
-                if restantes_por_tipo.get(t_pieza, 0) <= 0:
-                    continue
-                restantes_por_tipo[t_pieza] -= 1
-                ganchos_previos.add(det["gancho"].lower().strip())
-                escenas_usadas_hoy.add(det["escena"])
-                if t_pieza == "video":
-                    nichos_video_bloqueados.add(det["nicho"].lower().strip())
-                aceptadas.append(det)
+                self.turno += 1
+                llamadas += 1
+                cuerpo = {
+                    "model": self.modelo,
+                    "max_tokens": MAX_TOKENS_PLAN_DIARIO,
+                    "system": _bloques_system(system_prompt, contexto_estable),
+                    "tools": HERRAMIENTA_PLAN_DIARIO,
+                    "messages": mensajes,
+                    "output_config": {"effort": "low"},
+                }
+                try:
+                    respuesta = sales_agent.llamar_api(api_key, cuerpo)
+                except sales_agent.ErrorAPI as err:
+                    self._log("content_brain_error", resultado=str(err)[:400])
+                    ultimo_error = f"API: {err}"
+                    break
 
-            nuevos_pendientes: list[str] = []
-            for t in ("video", "historia", "post", "carrusel"):
-                nuevos_pendientes.extend([t] * max(0, restantes_por_tipo.get(t, 0)))
-            pendientes_pedir = nuevos_pendientes
+                uso = respuesta.get("usage", {}) or {}
+                costo = sales_agent.calcular_costo_usd(self.modelo, uso)
+                corte = str(respuesta.get("stop_reason") or "")
+                self.costo_corrida += costo
+                self._log("content_brain_plan_api", resultado=f"stop={corte}",
+                          uso=uso, costo_usd=costo)
 
-            if not pendientes_pedir:
-                break
+                contenido = respuesta.get("content", []) or []
+                tools = [b for b in contenido if b.get("type") == "tool_use" and b.get("name") == "proponer_plan_diario"]
+                if not tools:
+                    # Cuando el corte ocurre DENTRO del `tool_use`, la API no devuelve el bloque:
+                    # no hay nada que parsear y la llamada queda pagada. Hasta el 2026-12-04 este
+                    # camino hacía `break` SIN registrar nada —8 cortes y 0,89 USD invisibles en
+                    # el panel— y la tanda se perdía entera. Ahora se anota y se RESCATA: si la
+                    # tanda traía varias piezas se parte en dos y vuelve a la cola (una tanda más
+                    # chica sí cabe); si era un reel solo, se reintenta una vez pidiendo el
+                    # storyboard mínimo, que es justo lo que se desborda.
+                    ultimo_error = (
+                        f"respuesta cortada en max_tokens pidiendo {pendientes_pedir}: la tanda no cabe"
+                        if corte == "max_tokens" else "modelo_no_llamo_proponer_plan_diario"
+                    )
+                    self._log("content_brain_bloqueado",
+                              argumentos=json.dumps({"pendientes": pendientes_pedir,
+                                                     "stop": corte}, ensure_ascii=False),
+                              resultado=("tanda cortada sin tool_use" if corte == "max_tokens"
+                                         else "el modelo no llamó a la herramienta"),
+                              bloqueado=ultimo_error[:300])
+                    if corte == "max_tokens":
+                        tipos_cortados.update(pendientes_pedir)
+                        cola_tandas[:0] = _partir_tanda(
+                            pendientes_pedir, ya_rescatada=bool(tanda.get("rescatada")))
+                    break
 
-            ultimo_error = "; ".join(errores_lote[:4]) or "faltaron piezas válidas en el plan"
-            self._log("content_brain_bloqueado",
-                      argumentos=json.dumps({"pendientes": pendientes_pedir}, ensure_ascii=False),
-                      resultado="reintento parcial de lote", bloqueado=ultimo_error[:300])
-            mensajes.append({
-                "role": "user",
-                "content": [{
-                    "type": "tool_result",
-                    "tool_use_id": bloque.get("id"),
-                    "content": (
-                        f"Algunas piezas fueron rechazadas ({ultimo_error}). "
-                        f"Entrega ÚNICAMENTE las {len(pendientes_pedir)} piezas faltantes de tipos "
-                        f"{pendientes_pedir}, cero números/precios/porcentajes/links y sin repetir ganchos."
-                    ),
-                    "is_error": True,
-                }],
-            })
+                bloque = tools[0]
+                crudas = _piezas_del_bloque(bloque)
+                errores_lote: list[str] = []
+                restantes_por_tipo: dict[str, int] = {}
+                for t in pendientes_pedir:
+                    restantes_por_tipo[t] = restantes_por_tipo.get(t, 0) + 1
+
+                for idx_p, item in enumerate(crudas):
+                    if len(aceptadas) >= len(faltantes):
+                        break
+                    if not isinstance(item, dict):
+                        errores_lote.append(f"pieza {idx_p + 1}: no llegó como objeto")
+                        continue
+                    # A cada reel aceptado le toca el siguiente plan de la tanda, en orden.
+                    usados = sum(1 for a in aceptadas if a.get("tipo") == "video")
+                    ok_p, det = self._validar_propuesta(
+                        item or {}, ganchos_previos, nichos_video_bloqueados=nichos_video_bloqueados,
+                        escenas_usadas_hoy=escenas_usadas_hoy,
+                        plan_reel=planes[usados] if usados < len(planes) else None,
+                    )
+                    if not ok_p or not isinstance(det, dict):
+                        errores_lote.append(f"pieza {idx_p + 1}: {det}")
+                        continue
+                    t_pieza = det["tipo"]
+                    if restantes_por_tipo.get(t_pieza, 0) <= 0:
+                        continue
+                    restantes_por_tipo[t_pieza] -= 1
+                    ganchos_previos.add(det["gancho"].lower().strip())
+                    escenas_usadas_hoy.add(det["escena"])
+                    if t_pieza == "video":
+                        nichos_video_bloqueados.add(det["nicho"].lower().strip())
+                    aceptadas.append(det)
+
+                nuevos_pendientes: list[str] = []
+                for t in ("video", "historia", "post", "carrusel"):
+                    nuevos_pendientes.extend([t] * max(0, restantes_por_tipo.get(t, 0)))
+                pendientes_pedir = nuevos_pendientes
+
+                if not pendientes_pedir:
+                    break
+
+                ultimo_error = "; ".join(errores_lote[:4]) or "faltaron piezas válidas en el plan"
+                if corte == "max_tokens":
+                    # El bloque de herramienta llegó incompleto: seguir la conversación ENCIMA
+                    # paga otra vez un contexto inservible (01-dic, 0,0424 USD). Pero abandonar
+                    # también tira lo que falta: lo que no cupo vuelve a la cola partido, en
+                    # conversación nueva. Las piezas completas de esta misma respuesta ya
+                    # quedaron aceptadas arriba.
+                    ultimo_error = f"{ultimo_error} (respuesta cortada: la tanda no cabe)"
+                    self._log("content_brain_bloqueado",
+                              argumentos=json.dumps({"pendientes": pendientes_pedir}, ensure_ascii=False),
+                              resultado="tanda cortada en max_tokens", bloqueado=ultimo_error[:300])
+                    tipos_cortados.update(pendientes_pedir)
+                    cola_tandas[:0] = _partir_tanda(
+                        pendientes_pedir, ya_rescatada=bool(tanda.get("rescatada")))
+                    break
+                self._log("content_brain_bloqueado",
+                          argumentos=json.dumps({"pendientes": pendientes_pedir}, ensure_ascii=False),
+                          resultado="reintento parcial de lote", bloqueado=ultimo_error[:300])
+                mensajes.append({"role": "assistant", "content": contenido})
+                mensajes.append({
+                    "role": "user",
+                    "content": [{
+                        "type": "tool_result",
+                        "tool_use_id": bloque.get("id"),
+                        "content": (
+                            f"Algunas piezas fueron rechazadas ({ultimo_error}). "
+                            f"Entrega ÚNICAMENTE las {len(pendientes_pedir)} piezas faltantes de tipos "
+                            f"{pendientes_pedir}, cero números/precios/porcentajes/links. "
+                            + _recordatorio_de_estado(escenas_usadas_hoy, ganchos_previos,
+                                                      nichos_video_bloqueados, pendientes_pedir)
+                        ),
+                        "is_error": True,
+                    }],
+                })
+
+            if (not cola_tandas and not segunda_ronda_hecha and not corte_presupuesto
+                    and aceptadas and len(aceptadas) < len(faltantes)):
+                # Una segunda ronda por lo que faltó, UNA sola vez. Ahora sí tiene sentido
+                # pagarla: el prompt ya lleva los ganchos, escenas y nichos que la corrida
+                # quemó, que es justo lo que hacía fallar al primer intento. El 2026-12-04 el
+                # día terminó en 4 de 5 piezas con 4 llamadas del cupo sin usar.
+                #
+                # `aceptadas` tiene que traer algo: si la corrida no logró NI UNA pieza, el
+                # problema no es que el modelo escriba a ciegas y otra ronda es gasto doble.
+                segunda_ronda_hecha = True
+                nuevas = _tandas_de_piezas(_tipos_faltantes(faltantes, aceptadas))
+                if llamadas + len(nuevas) <= MAX_LLAMADAS_LOTE_DIARIO:
+                    cola_tandas.extend(
+                        {"tipos": t, "breve": bool(tipos_cortados & set(t))} for t in nuevas)
 
         if not aceptadas:
             return {"ok": False, "creadas": 0, "motivo": ultimo_error,
@@ -936,6 +1445,7 @@ class CerebroContenido:
         self, datos: dict, ganchos_previos: set[str], *,
         nichos_video_bloqueados: set[str] | None = None,
         escenas_usadas_hoy: set[str] | None = None,
+        plan_reel: dict | None = None,
     ) -> tuple[bool, dict | str]:
         tipo = str(datos.get("tipo") or "video").strip().lower()
         if tipo not in database.CONTENT_TIPOS:
@@ -945,11 +1455,26 @@ class CerebroContenido:
             return False, "gancho vacío"
         if gancho.lower() in ganchos_previos:
             return False, f"gancho repetido: '{gancho}'"
+        # Parecerse tampoco vale. Antes solo se comparaba la frase LITERAL, así que bastaba
+        # cambiar unas palabras para esquivarla: el prompt decía "prohibido parecerse" y una
+        # instrucción se diluye, una guarda no. Pilla el gancho reordenado (parecido por
+        # palabras) y el gancho reescrito (mismo par de palabras con contenido seguidas).
+        motivo_parecido = reel_plan.parecido_a_alguno(gancho, sorted(ganchos_previos))
+        if motivo_parecido:
+            return False, f"gancho que se parece a uno ya usado: {motivo_parecido}"
 
         bloques_raw = datos.get("bloques") or []
         bloques = [" ".join(str(b).split()).strip() for b in bloques_raw if str(b).strip()][:content_manager.MAX_BLOQUES]
         if tipo == "video" and len(bloques) < 2:
             return False, "un video Reel necesita al menos 2 bloques de desarrollo"
+        if tipo == "video":
+            # El presupuesto de duración por `ritmo` (`reel_plan`). Se rechaza, no se recorta: el
+            # ÚLTIMO bloque es el cierre hablado del reel, así que truncar dejaría la pieza sin
+            # cierre — peor que no tenerla. El reintento del cerebro la vuelve a escribir corta.
+            ritmo_plan = (plan_reel or {}).get("ritmo")
+            fallos_pre = reel_plan.revisar_presupuesto(ritmo_plan, [gancho, *bloques])
+            if fallos_pre:
+                return False, "presupuesto de duración: " + "; ".join(fallos_pre)
         if tipo == "carrusel":
             if len(bloques) < content_manager.MIN_LAMINAS_CARRUSEL:
                 return False, (f"un carrusel necesita al menos {content_manager.MIN_LAMINAS_CARRUSEL} "
@@ -983,17 +1508,53 @@ class CerebroContenido:
             return False, (f"escena visual repetida: '{escena}' ya se usó hoy en otra pieza "
                             f"(quedan libres: {', '.join(e for e in content_manager.ESCENAS if e not in usadas_hoy)})")
 
-        planos = content_manager.normalizar_planos(datos.get("planos") or []) if tipo == "video" else []
+        # Lo que sugiera el modelo pasa SIEMPRE por la rotación: pedir un formato fuera de
+        # ella es una decisión humana (`generar --formato`), no del cerebro.
+        formato_pieza = (content_manager.elegir_formato(str(datos.get("formato") or ""))
+                         if tipo == "video" else "")
+        planos = (
+            content_manager.normalizar_planos(reel_visual.leer_planos(datos.get("planos")), formato_pieza)
+            if tipo == "video" else []
+        )
+        socio: dict = {}
+        textos_pantalla: list[str] = []
+        if formato_pieza == "socio":
+            # El storyboard se arma AQUÍ, no en el render: si el cerebro devolvió una escena
+            # vacía o se saltó el plan, la pieza se rechaza antes de gastar voz y 30 min de
+            # render. Es la diferencia entre "no se pudo" y "salió un video mentiroso".
+            plan = dict(plan_reel or reel_plan.proponer())
+            frases = [gancho, *bloques]
+            try:
+                armado = reel_visual.construir_visuales(frases, planos, plan)
+            except reel_visual.VisualInvalido as exc:
+                return False, f"storyboard: {exc}"
+            textos_pantalla = reel_visual.textos_en_pantalla(armado["visuales"])
+            remate = " ".join(str(datos.get("remate") or content_manager.LINEA_MARCA).split())[:60]
+            socio = {"plan": plan, "remate": remate}
+            textos_pantalla.append(remate)
 
         if tipo == "carrusel":
             # La última línea del guion es la lámina de cierre (ver `content_manager.laminas_carrusel`).
             guion = "\n".join([*bloques, cierre])
+        elif formato_pieza == "socio":
+            # En `socio` el cierre hablado es el último bloque, escrito con el tipo de cierre
+            # que pedía el plan. El guion los lleva todos para que el storyboard cuadre uno a uno.
+            guion = "\n".join(bloques)
         else:
             guion = "\n".join(bloques) if tipo in ("video", "historia") else ""
+        quemado = list(textos_pantalla if socio else content_manager.tooltips_de(planos))
         motivos = sales_agent.revisar_guarda_precios(
-            gancho, guion, cierre, caption, *etiquetas, *content_manager.tooltips_de(planos))
+            gancho, guion, cierre, caption, *etiquetas, *quemado)
         if motivos:
             return False, "; ".join(motivos[:5])
+        # La guarda del caso: sin permiso escrito no sale el nombre del cliente, ni dicho ni
+        # quemado en pantalla. Se revisa lo mismo que la de precios y por el mismo motivo.
+        caso_asignado = (socio.get("plan", {}) if socio else {}).get("caso")
+        if caso_asignado:
+            motivos_caso = casos.revisar_textos(
+                caso_asignado["caso"], gancho, guion, cierre, caption, *etiquetas, *quemado)
+            if motivos_caso:
+                return False, "; ".join(motivos_caso[:4])
 
         caption_completo = cierre if tipo == "historia" else (caption or cierre)
         return True, {
@@ -1006,7 +1567,8 @@ class CerebroContenido:
             "escena": escena,
             "etiquetas": etiquetas,
             "planos": planos,
-            "formato": str(datos.get("formato") or "").strip().lower() if tipo == "video" else "",
+            "formato": formato_pieza,
+            "socio": socio,
         }
 
 

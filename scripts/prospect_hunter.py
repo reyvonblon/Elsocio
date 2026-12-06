@@ -15,11 +15,14 @@ import base64
 import gzip
 import html
 import json
+import random
 import re
 import sqlite3
 import ssl
 import subprocess
 import sys
+import time
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -65,15 +68,30 @@ BLOCKED_DOMAINS = {
     "empresite.eleconomistaamerica.co", "lasempresas.com.co", "directorio-empresas.einforma.co",
     "camaramedellin.com.co", "ccb.org.co", "ccc.org.co", "camarabaq.org.co",
     "inexmoda.org.co", "procolombia.co",
+    # Medios y revistas que caen buscando autores de libros: escriben SOBRE libros, no los
+    # publican. El 04-dic-2026 los 4 únicos leads del nicho KDP eran El Comercio, Xataka,
+    # un medio más y una app — cero autores. Cada uno de estos gasta una llamada al modelo
+    # para que termine marcándolo `no_interesado`.
+    "elcomercio.com", "elcomercio.pe", "xataka.com", "xataka.com.mx", "genbeta.com",
+    "hipertextual.com", "lavanguardia.com", "clarin.com", "lanacion.com.ar",
+    "eluniversal.com.mx", "milenio.com", "excelsior.com.mx", "expansion.com",
+    "elfinanciero.com.mx", "publishersweekly.com", "goodreads.com", "casadellibro.com",
+    "bookshop.org", "lecturalia.com", "babelio.com",
     "claro.com.co", "movistar.co", "tigo.com.co", "wom.co", "etb.com", "une.com.co",
     "bancolombia.com", "grupobancolombia.com", "davivienda.com", "bbva.com.co",
     "bancodebogota.com", "nequi.com.co", "sura.com", "epssura.com", "sanitas.com",
     "colsanitas.com", "compensar.com", "avianca.com", "latam.com",
 }
 
+# `.es` y `.mx` salieron de esta lista el 04-dic-2026: el nicho de autores KDP apunta
+# justo a España y México, y el servicio se cobra en dólares, así que ahí está la
+# capacidad de pago. Mientras estuvieron bloqueados, la ficha pedía esos autores y el
+# buscador los tiraba a la basura por su dominio — una contradicción silenciosa.
+# El resto sigue fuera: son países donde no se vende o idiomas que no se hablan.
 BLOCKED_DOMAIN_SUFFIXES = (
     ".gov.co", ".gob.co", ".edu.co", ".mil.co", ".edu", ".gov",
-    ".es", ".mx", ".ar", ".cl", ".pe", ".ve", ".uy", ".py", ".bo", ".ec",
+    ".gob.mx", ".edu.mx",
+    ".ar", ".cl", ".pe", ".ve", ".uy", ".py", ".bo", ".ec",
     ".cr", ".pa", ".gt", ".do", ".br", ".pt", ".fr", ".de", ".it", ".uk",
     ".ru", ".cn", ".jp", ".in", ".au", ".ca",
 )
@@ -111,6 +129,29 @@ COLOMBIA_SIGNAL_RE = re.compile(
     r"antioquia|cundinamarca|valle\s+del\s+cauca|atl[aá]ntico|\+57)\b",
     flags=re.IGNORECASE,
 )
+USA_SIGNAL_RE = re.compile(
+    r"\b(estados\s+unidos|united\s+states|miami|doral|hialeah|fort\s+lauderdale|"
+    r"orlando|tampa|houston|dallas|san\s+antonio|austin|los\s+[aá]ngeles|"
+    r"nueva\s+york|new\s+york|queens|bronx|chicago|atlanta|phoenix|las\s+vegas|"
+    r"florida|texas|california|new\s+jersey|\bFL\b|\bTX\b|\bCA\b|\bNY\b)\b|\+1[\s(-]?\d{3}",
+    flags=re.IGNORECASE,
+)
+USA_QUERY_RE = re.compile(
+    r"\b(miami|houston|dallas|orlando|tampa|doral|hialeah|los\s+angeles|nueva\s+york|"
+    r"new\s+york|chicago|atlanta|san\s+antonio|austin|florida|texas|california|"
+    r"estados\s+unidos|usa|eeuu)\b",
+    flags=re.IGNORECASE,
+)
+ESPANA_SIGNAL_RE = re.compile(
+    r"\b(espa[ñn]a|madrid|barcelona|valencia|sevilla|m[aá]laga|bilbao|zaragoza|"
+    r"alicante|murcia|palma|granada|catalu[ñn]a|andaluc[ií]a)\b|\+34[\s(-]?\d{3}",
+    flags=re.IGNORECASE,
+)
+ESPANA_QUERY_RE = re.compile(
+    r"\b(madrid|barcelona|valencia|sevilla|m[aá]laga|bilbao|zaragoza|alicante|"
+    r"espa[ñn]a)\b",
+    flags=re.IGNORECASE,
+)
 SPANISH_SIGNAL_RE = re.compile(
     r"\b(contacto|cont[aá]ctenos|nosotros|servicios|tienda|env[ií]os|carrito|portafolio|proyectos)\b",
     flags=re.IGNORECASE,
@@ -125,35 +166,85 @@ IG_LINK_RE = re.compile(r"instagram\.com/([a-zA-Z0-9._]{2,30})/?", flags=re.IGNO
 PRICE_SCRUB_RE = re.compile(r"(?:[$€£]\s*\d[\d.,]*|\b\d{1,3}(?:[.,]\d{3})+\b|\b\d+\s*(?:cop|usd|pesos|mil|millones?)\b)", flags=re.IGNORECASE)
 
 
+def _es_query_usa(query: str) -> bool:
+    return bool(USA_QUERY_RE.search(query or ""))
+
+
+def _es_query_es(query: str) -> bool:
+    return bool(ESPANA_QUERY_RE.search(query or ""))
+
+
+def _mercado_de_query(query: str) -> str:
+    if _es_query_es(query):
+        return "ES"
+    if _es_query_usa(query):
+        return "USA"
+    return "CO"
+
+
 def load_nicho_queries() -> list[tuple[str, str, str]]:
-    """Return interleaved (query_text, industry_label, nicho_filename) tuples from nichos/*.md."""
-    per_nicho: list[list[tuple[str, str, str]]] = []
+    """Return interleaved (query_text, industry_label, nicho_filename) tuples from nichos/*.md.
+
+    Prioriza los mercados activos (`database.mercados_activos()`, por defecto España y EE. UU.)
+    intercalando mercados y manteniendo nichos distintos en cada bloque.
+    """
+    por_mercado_nicho: dict[str, list[list[tuple[str, str, str]]]] = {"ES": [], "USA": [], "CO": []}
     if not NICHOS_DIR.is_dir():
         return []
+    try:
+        activos = set(database.nichos_activos())
+    except Exception:
+        activos = set()
+    try:
+        mercados_ok = set(database.mercados_activos())
+    except Exception:
+        mercados_ok = {"ES", "USA"}
     for md_path in sorted(NICHOS_DIR.glob("*.md")):
         if md_path.name.startswith("_"):
+            continue
+        if activos and md_path.stem not in activos:
             continue
         text = md_path.read_text(encoding="utf-8")
         m = QUERIES_BLOCK_RE.search(text)
         if not m:
             continue
-        bucket: list[tuple[str, str, str]] = []
+        buckets: dict[str, list[tuple[str, str, str]]] = {"ES": [], "USA": [], "CO": []}
         for line in m.group(1).splitlines():
             line = line.strip()
             if not line or "|" not in line:
                 continue
             q, _, label = line.partition("|")
             if q.strip() and label.strip():
-                bucket.append((q.strip(), label.strip(), md_path.stem))
-        if bucket:
-            per_nicho.append(bucket)
+                tupla = (q.strip(), label.strip(), md_path.stem)
+                mk = _mercado_de_query(tupla[0])
+                if mk in mercados_ok:
+                    buckets[mk].append(tupla)
+        for mk, items in buckets.items():
+            if items:
+                por_mercado_nicho[mk].append(items)
+
+    def _intercalar(grupos: list[list[tuple[str, str, str]]]) -> list[tuple[str, str, str]]:
+        res: list[tuple[str, str, str]] = []
+        mlen = max((len(g) for g in grupos), default=0)
+        for idx in range(mlen):
+            for g in grupos:
+                if idx < len(g):
+                    res.append(g[idx])
+        return res
+
+    colas = [_intercalar(por_mercado_nicho[mk]) for mk in ("ES", "USA", "CO") if por_mercado_nicho[mk]]
+    if not colas:
+        return []
 
     out: list[tuple[str, str, str]] = []
-    max_len = max((len(b) for b in per_nicho), default=0)
-    for idx in range(max_len):
-        for bucket in per_nicho:
-            if idx < len(bucket):
-                out.append(bucket[idx])
+    pendientes = [list(c) for c in colas]
+    while any(pendientes):
+        for p in pendientes:
+            if not p:
+                continue
+            recientes = {x[2] for x in out[-3:]}
+            idx_ok = next((k for k, item in enumerate(p) if item[2] not in recientes), 0)
+            out.append(p.pop(idx_ok))
     return out
 
 
@@ -508,6 +599,26 @@ _NOMBRES_PILA = {
 
 _PARTICULAS_NOMBRE = {"de", "del", "la", "las", "los", "van", "da", "di"}
 
+# Sufijos que CAMBIAN de persona si se recortan. El 2026-11-30 el motor le escribió
+# "Hola Juan" a `juanita.villa@sensorial.com.co`: el truco de "el nombre va al principio"
+# encontró "juan" dentro de "juanita" y la trató de hombre. Pasaba igual con juana->Juan,
+# marianita->Maria y danielita->Daniel. Si lo que sobra después del nombre reconocido es
+# uno de estos, el recorte es un nombre DISTINTO: mejor saludar a la empresa.
+_SUFIJOS_QUE_CAMBIAN_NOMBRE = (
+    "a", "as", "ita", "itas", "ito", "itos", "ina", "inas", "ela", "elas",
+    "eta", "etas", "ota", "otas", "illa", "illas", "illo", "illos",
+    "cita", "citas", "esa", "isa", "ia", "iana", "iano", "ana", "ano",
+    # El diminutivo mete una consonante de apoyo: maria->marianita, carmen->carmencita.
+    "nita", "nitas", "nito", "nitos", "zita", "zitas", "cito", "citos",
+)
+
+
+def _recorte_cambia_de_persona(palabra: str, nombre: str) -> bool:
+    """True si quitarle el sufijo a `palabra` deja otro nombre (juanita -> juan)."""
+    sobra = palabra[len(nombre):]
+    return bool(sobra) and sobra in _SUFIJOS_QUE_CAMBIAN_NOMBRE
+
+
 # Trozos que no son nombre aunque viajen en el correo: "etc.erikatarazona@".
 _RUIDO_EN_SALUDO = {"etc", "sas", "ltda", "co", "col", "acc", "arq", "ing", "dr", "dra"}
 
@@ -602,7 +713,9 @@ def nombre_de_pila_desde_email(email_addr: str) -> str:
             return _APODOS_SALUDO[parte]
     # "yesidcan" / "cindypao": el nombre va al principio, el resto es relleno.
     candidatos = [
-        n for n in _NOMBRES_PILA if len(n) >= 4 and partes[0].startswith(n)
+        n for n in _NOMBRES_PILA
+        if len(n) >= 4 and partes[0].startswith(n)
+        and not _recorte_cambia_de_persona(partes[0], n)
     ]
     if candidatos:
         largo = max(candidatos, key=len)
@@ -614,6 +727,40 @@ def nombre_de_pila_desde_email(email_addr: str) -> str:
     # Nada reconocible ("fpedraza", "einfo"): mejor saludar a la empresa que
     # escribir "Hola Fpedraza" y quemar el correo en la primera línea.
     return ""
+
+
+# Señales de que detrás de la web hay una empresa con filtro humano en el medio: ahí un
+# `info@` muere en recepción. Sin ellas, el negocio es chico y ese buzón lo abre el dueño.
+_SENAL_EMPRESA_GRANDE_RE = re.compile(
+    r"\b(?:trabaja\s+con\s+nosotros|[uú]nete\s+al\s+equipo|vacantes|convocatoria|"
+    r"nuestras\s+sedes|sucursales|oficinas\s+en|call\s+center|l[ií]nea\s+de\s+atenci[oó]n|"
+    r"atenci[oó]n\s+al\s+cliente|pqrs?|habeas\s+data|junta\s+directiva|"
+    r"nuestro\s+equipo\s+de\s+m[aá]s\s+de|\+\s?\d{2,}\s+(?:empleados|colaboradores))\b",
+    re.IGNORECASE,
+)
+
+
+def buzon_lo_lee_el_dueno(correo: str, raw_html: str = "") -> bool:
+    """¿Este buzón genérico lo abre quien decide? En un negocio chico, sí.
+
+    El filtro viejo descartaba TODO buzón (`info@`, `hola@`, `ventas@`) por "no es una
+    persona que decide". Esa regla es de empresa grande, y se le aplicó a micro-negocios:
+    el 04-dic-2026 había 115 leads descartados así —el 71% de todos los descartes— y al
+    revisarlos a mano eran cosas como `cafealtoperfil@gmail.com` (un Gmail no tiene
+    departamento: ese correo lo lee el dueño), `tato@tatoestudio.com` (Tato ES el dueño) y
+    agencias de tres personas. Buscarles "la persona real" no sirvió —0 de 10— porque esa
+    persona no existe en ninguna parte de su web: el buzón ES la persona.
+
+    Un correo en dominio gratuito (Gmail/Hotmail) es señal fuerte de negocio chico. Si el
+    buzón está en dominio propio, decide la web: sin señales de empresa con recepción
+    (vacantes, sedes, PQRS, línea de atención), el dueño lo lee.
+    """
+    dom = (correo or "").split("@")[-1].strip().lower()
+    if not dom:
+        return False
+    if dom in FREE_MAIL_DOMAINS:
+        return True
+    return not _SENAL_EMPRESA_GRANDE_RE.search(raw_html or "")
 
 
 def _clean_email_candidates(raw_html: str, site_domain: str) -> list[str]:
@@ -664,10 +811,10 @@ def _clean_email_candidates_sort(emails: list[str], site_domain: str) -> list[st
 
 
 def _looks_relevant_spanish_site(raw_html: str, dom: str) -> bool:
-    """Descarta blogs en inglés o portales extranjeros sin presencia en Colombia."""
-    if dom.endswith(".co"):
+    """Descarta blogs en inglés o portales sin señales en español o mercados activos."""
+    if dom.endswith((".co", ".es")):
         return True
-    if COLOMBIA_SIGNAL_RE.search(raw_html):
+    if COLOMBIA_SIGNAL_RE.search(raw_html) or ESPANA_SIGNAL_RE.search(raw_html):
         return True
     if HTML_LANG_EN_RE.search(raw_html[:1500]) and not SPANISH_SIGNAL_RE.search(raw_html):
         return False
@@ -686,8 +833,28 @@ def _texto_visible_limpio(raw_html: str, max_chars: int = 420) -> str:
     return limpio[:max_chars]
 
 
+_CIUDADES_USA = frozenset({
+    "Miami", "Doral", "Hialeah", "Fort Lauderdale", "Orlando", "Tampa",
+    "Houston", "Dallas", "San Antonio", "Austin", "Los Ángeles",
+    "Nueva York", "Chicago", "Atlanta", "Phoenix", "Las Vegas",
+})
+
+_CIUDADES_ES = frozenset({
+    "Madrid", "Barcelona", "Valencia", "Sevilla", "Málaga",
+    "Bilbao", "Zaragoza", "Alicante", "Murcia", "Granada",
+})
+
+
 def _detectar_ciudad(texto: str) -> str:
     patrones = (
+        ("Madrid", r"\bmadrid\b"),
+        ("Barcelona", r"\bbarcelona\b"),
+        ("Valencia", r"\bvalencia\b"),
+        ("Sevilla", r"\bsevilla\b"),
+        ("Málaga", r"\bm[aá]laga\b"),
+        ("Bilbao", r"\bbilbao\b"),
+        ("Zaragoza", r"\bzaragoza\b"),
+        ("Alicante", r"\balicante\b"),
         ("Medellín", r"\bmedell[ií]n\b"),
         ("Envigado", r"\benvigado\b"),
         ("Sabaneta", r"\bsabaneta\b"),
@@ -697,11 +864,45 @@ def _detectar_ciudad(texto: str) -> str:
         ("Cartagena", r"\bcartagena\b"),
         ("Bucaramanga", r"\bbucaramanga\b"),
         ("Pereira", r"\bpereira\b"),
+        ("Miami", r"\bmiami\b"),
+        ("Doral", r"\bdoral\b"),
+        ("Hialeah", r"\bhialeah\b"),
+        ("Fort Lauderdale", r"\bfort\s+lauderdale\b"),
+        ("Orlando", r"\borlando\b"),
+        ("Tampa", r"\btampa\b"),
+        ("Houston", r"\bhouston\b"),
+        ("Dallas", r"\bdallas\b"),
+        ("San Antonio", r"\bsan\s+antonio\b"),
+        ("Austin", r"\baustin\b"),
+        ("Los Ángeles", r"\blos\s+[aá]ngeles\b"),
+        ("Nueva York", r"\b(?:nueva|new)\s+york\b"),
+        ("Chicago", r"\bchicago\b"),
+        ("Atlanta", r"\batlanta\b"),
     )
     for nombre, pat in patrones:
         if re.search(pat, texto, flags=re.IGNORECASE):
             return nombre
     return ""
+
+
+def detectar_mercado(texto: str, url: str = "", query: str = "", ciudad: str = "") -> str:
+    """Clasifica un prospecto como 'ES' (España), 'USA' (hispano en EE. UU.) o 'CO'."""
+    dom = _domain_of(url)
+    if dom.endswith(".co"):
+        return "CO"
+    if dom.endswith(".es"):
+        return "ES"
+    if ciudad in _CIUDADES_ES:
+        return "ES"
+    if ciudad in _CIUDADES_USA:
+        return "USA"
+    if COLOMBIA_SIGNAL_RE.search(texto or ""):
+        return "CO"
+    if ESPANA_SIGNAL_RE.search(texto or "") or _es_query_es(query):
+        return "ES"
+    if USA_SIGNAL_RE.search(texto or "") or _es_query_usa(query):
+        return "USA"
+    return "CO"
 
 
 def _detectar_plataforma(raw_html: str) -> str:
@@ -758,10 +959,34 @@ _SENALES_DE_NICHO: dict[str, tuple[str, ...]] = {
         "uniformes", "paquete completo", "escalado", "molderia", "moldería",
     ),
     "modelado-3d-espacios": (
-        "arquitect", "interiores", "remodelacion", "remodelación", "mobiliario",
-        "carpinteria", "carpintería", "cocinas integrales", "closets", "obra",
+        "arquitect", "interiores", "remodelacion", "remodelación", "obra",
         "render", "planos", "stands", "espacios comerciales", "acustico",
-        "acústico", "adecuacion", "adecuación", "muebles a medida", "diseño de locales",
+        "acústico", "adecuacion", "adecuación", "diseño de locales", "estudio de grabacion",
+        "estudio de grabación", "diseño de interiores",
+    ),
+    # Nichos nuevos (2026-11-28). Carpintería y cocinas SE SACARON de modelado-3d: compartían
+    # señales, así que una carpintería caía en "espacios" y recibía el correo equivocado.
+    "cocinas-closets-render": (
+        "cocinas integrales", "closets", "carpinteria", "carpintería", "muebles a medida",
+        "mobiliario", "vestier", "mesones", "marmoleria", "marmolería", "ebanisteria",
+        "ebanistería", "melamina", "puertas a medida", "cocina integral",
+    ),
+    "home-staging-inmobiliario": (
+        "inmobiliaria", "finca raiz", "finca raíz", "apartamentos en venta", "arrendamientos",
+        "propiedad raiz", "propiedad raíz", "agente inmobiliario", "asesor inmobiliario",
+        "proyectos de vivienda", "sala de ventas", "apartaestudio", "avaluos", "avalúos",
+        "constructora",
+    ),
+    "agente-whatsapp-citas": (
+        "agendar cita", "agenda tu cita", "pide tu cita", "reserva tu cita", "odontolog",
+        "clinica estetica", "clínica estética", "medicina estetica", "medicina estética",
+        "veterinaria", "fisioterapia", "spa", "barberia", "barbería", "peluqueria",
+        "peluquería", "consultorio",
+    ),
+    "catalogo-mayorista-digital": (
+        "distribuidora", "distribuidor", "mayorista", "al por mayor", "lista de precios",
+        "importador", "ferreteria", "ferretería", "autopartes", "repuestos", "insumos",
+        "desechables", "abarrotes", "catalogo mayorista", "venta al por mayor",
     ),
     "ecommerce-catalogo-visual": (
         "carrito", "añadir al carrito", "agregar al carrito", "comprar ahora",
@@ -774,6 +999,25 @@ _SENALES_DE_NICHO: dict[str, tuple[str, ...]] = {
         "diseño gráfico", "campañas", "redes sociales", "productora", "audiovisual",
         "desarrollo web", "pauta", "community manager", "estrategia digital",
         "fotografia de producto", "fotografía de producto", "nuestros clientes",
+    ),
+    "autores-kdp-amazon": (
+        "libro", "libros", "autor", "autora", "escritor", "escritora", "editorial",
+        "autopublicacion", "autopublicación", "kindle", "amazon kdp", "manuscrito",
+        "novela", "publicar tu libro", "bestseller",
+    ),
+    "video-reels-marcas": (
+        "reels", "contenido para redes", "video marketing", "creación de contenido",
+        "creacion de contenido", "marca personal", "tienda de", "lanzamiento",
+        "redes sociales", "instagram", "tiktok",
+    ),
+    "contenido-restaurantes-bares": (
+        "restaurante", "bar", "café", "cafe", "cafetería", "cafeteria", "repostería",
+        "reposteria", "pastelería", "pasteleria", "gastronomía", "gastronomia", "menú",
+        "menu", "carta", "reservas", "cócteles", "cocteles", "hamburgues", "sushi", "pizza",
+    ),
+    "herramientas-internas-pymes": (
+        "operación", "operacion", "inventario", "facturación", "facturacion", "logística",
+        "logistica", "bodega", "procesos internos", "cotizaciones", "reportes", "pyme",
     ),
 }
 
@@ -788,8 +1032,24 @@ _SENALES_FUERTES: dict[str, tuple[str, ...]] = {
     ),
     "modelado-3d-espacios": (
         "arquitect", "architect", "interior design", "interiores", "remodelacion",
-        "remodelación", "carpinteria", "carpintería", "cocinas integrales",
-        "furniture", "joinery", "mobiliario",
+        "remodelación", "diseño de interiores",
+    ),
+    "cocinas-closets-render": (
+        "cocinas integrales", "cocina integral", "closets", "carpinteria", "carpintería",
+        "muebles a medida", "furniture", "joinery", "ebanisteria", "ebanistería",
+    ),
+    "home-staging-inmobiliario": (
+        "inmobiliaria", "finca raiz", "finca raíz", "propiedad raiz", "propiedad raíz",
+        "agente inmobiliario", "real estate", "constructora",
+    ),
+    "agente-whatsapp-citas": (
+        "agendar cita", "agenda tu cita", "odontolog", "clinica estetica", "clínica estética",
+        "medicina estetica", "medicina estética", "veterinaria", "fisioterapia",
+        "barberia", "barbería",
+    ),
+    "catalogo-mayorista-digital": (
+        "distribuidora", "mayorista", "al por mayor", "lista de precios", "importador",
+        "ferreteria mayorista", "ferretería mayorista",
     ),
     "ecommerce-catalogo-visual": (
         "añadir al carrito", "agregar al carrito", "add to cart", "catálogo de productos",
@@ -798,6 +1058,21 @@ _SENALES_FUERTES: dict[str, tuple[str, ...]] = {
     "automatizacion-agencias-estudios": (
         "agencia de marketing", "agencia de publicidad", "branding", "marketing agency",
         "productora audiovisual", "desarrollo web", "diseño gráfico", "graphic design",
+    ),
+    "autores-kdp-amazon": (
+        "amazon kdp", "kindle direct", "autopublicación", "autopublicacion",
+        "editorial independiente", "manuscrito",
+    ),
+    "video-reels-marcas": (
+        "producción de reels", "produccion de reels", "video marketing", "social media video",
+    ),
+    "contenido-restaurantes-bares": (
+        "restaurante", "gastronomía", "gastronomia", "repostería", "reposteria",
+        "pastelería", "pasteleria", "gastrobar", "coctelería", "cocteleria",
+    ),
+    "herramientas-internas-pymes": (
+        "procesos internos", "gestión de inventario", "gestion de inventario",
+        "operación diaria", "operacion diaria",
     ),
 }
 
@@ -826,11 +1101,103 @@ def clasificar_nicho_por_texto(texto: str, *, nicho_actual: str = "") -> str:
     return mejor
 
 
-def _encaja_con_nicho(raw_html: str, texto_total: str, nicho: str) -> tuple[bool, str]:
-    """Filtra sitios que claramente no son clientes objetivo del nicho (ej. clínicas médicas en e-commerce)."""
-    bajo = texto_total.lower()
-    if any(bad in bajo[:600] for bad in ("agencia de viajes", "vuelos baratos", "boletos aéreos", "boletos aereos")):
-        return False, "turismo_fuera_de_nicho"
+# Dominios y rubros que NUNCA son clientes PyME de correo frío (bancos, medios, cadenas
+# gigantes de retail, gremios, gobierno, mega-hospitales, aduanas). Detectados sobre casos
+# reales colados entre nov 24 y dic 01. Contadores y centros comerciales SÍ pueden ser
+# clientes si caen en nichos compatibles (automatización interna, WhatsApp, contenido/reels).
+_DOMINIOS_EXCLUIDOS_GLOBAL = (
+    "bbva.com", "davibank.com", "davivienda.com", "bancolombia.com", "scotiabank",
+    "datacredito.com", "experian.com", "epa.com.co", "homecenter.com", "sodimac.com",
+    "falabella.com", "alkosto.com", "exito.com", "century21", "remax.", "elcomercio.com",
+    "eltiempo.com", "elespectador.com", "economiafinanzas.com", "lonja.org.co",
+    "toxement.com", "finesaseguros.com", "aduagran.com",
+    "clinicalacolina.com", "clinicadelamujer.com", "bienestarips.com", "medilaser.com",
+    "clinicamedical.com", "cllapaz.com",
+)
+
+_REGLAS_DESCARTE_GLOBAL: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("turismo_fuera_de_nicho", ("agencia de viajes", "vuelos baratos", "boletos aéreos", "boletos aereos")),
+    ("banco_o_financiera", (
+        "tu banco", "banco ideal", "banca personas", "banca empresas", "tarjeta de crédito",
+        "datacrédito", "datacredito", "central de riesgo", "historia crediticia",
+        "agencia de seguros", "pólizas de seguro", "polizas de seguro", "aseguradora",
+    )),
+    ("medio_de_noticias", (
+        "noticias de ecuador", "noticias económicas", "noticias economicas",
+        "diario digital", "periódico digital", "periodico digital", "últimas noticias",
+    )),
+    ("gobierno_o_gremio", (
+        "somos el gremio", "cámara de comercio", "camara de comercio",
+        "entidad sin ánimo de lucro", "alcaldía de", "ministerio de",
+    )),
+    ("cadena_retail_gigante", (
+        "ferretería más grande", "cadena de tiendas",
+    )),
+    ("aduanas_o_bufete", (
+        "firma de abogados", "bufete de abogados", "agencia de aduanas", "aduanera grancolombiana",
+    )),
+)
+
+_SENALES_CONTADORES = (
+    "contadores públicos", "contadores publicos", "revisoría fiscal", "revisoria fiscal",
+    "contadores", "estudio contable", "firma contable",
+)
+_SENALES_CENTRO_COMERCIAL = ("centro comercial", "ccmayorca.com", "mayorca.com.co")
+
+_SENALES_COMPETIDOR_IA = (
+    "agencia de ia", "agencia de inteligencia artificial", "automatización con ia",
+    "automatizacion con ia", "automatización de ventas", "automatizacion de ventas",
+    "agentes de ia", "chatbots con ia", "implementamos ia", "soluciones de ia para empresas",
+)
+
+_SENALES_HOSPITAL_GRANDE = (
+    "ips ", " ips", "eps ", " eps", "hospitalización", "hospitalizacion", "urgencias 24",
+    "unidad de cuidados intensivos", "alta complejidad", "clínica hospital", "clinica hospital",
+    "hospital psiquiátrico", "hospital psiquiatrico",
+)
+
+_RE_MUCHAS_SEDES = re.compile(r"\b(?:1\d|[2-9]\d)\s+sedes\b", re.IGNORECASE)
+
+
+def _encaja_con_nicho(raw_html: str, texto_total: str, nicho: str, url: str = "") -> tuple[bool, str]:
+    """Filtra sitios que claramente no son clientes objetivo del nicho (cero costo de API)."""
+    bajo = (texto_total or "").lower()
+    url_bajo = (url or "").lower()
+
+    if any(ext in url_bajo for ext in (".gov.", ".edu.", ".gob.")):
+        return False, "entidad_gobierno_o_educacion"
+    if any(dom in url_bajo for dom in _DOMINIOS_EXCLUIDOS_GLOBAL):
+        return False, "empresa_grande_o_excluida"
+
+    # Las señales globales aplican sobre el texto extraído (título, meta, titulares, extracto).
+    ventana_global = bajo[:1600]
+    for motivo, patrones in _REGLAS_DESCARTE_GLOBAL:
+        if any(p in ventana_global for p in patrones):
+            return False, motivo
+
+    if _RE_MUCHAS_SEDES.search(ventana_global):
+        return False, "cadena_multiples_sedes"
+
+    # Contadores: sí encajan en automatización interna / WhatsApp citas, no en ropa/cocinas/agencias.
+    if nicho not in ("herramientas-internas-pymes", "agente-whatsapp-citas"):
+        if any(s in ventana_global for s in _SENALES_CONTADORES):
+            return False, "contadores_en_nicho_ajeno"
+
+    # Centros comerciales: sí encajan en contenido/reels/automatización, no en confección/cocinas/inmobiliaria.
+    if nicho not in ("video-reels-marcas", "herramientas-internas-pymes", "agente-whatsapp-citas", "contenido-restaurantes-bares"):
+        if any(s in ventana_global or s in url_bajo for s in _SENALES_CENTRO_COMERCIAL):
+            return False, "centro_comercial_en_nicho_ajeno"
+
+    if nicho == "automatizacion-agencias-estudios":
+        if any(s in ventana_global for s in _SENALES_COMPETIDOR_IA):
+            return False, "competidor_ia_automatizacion"
+        if any(s in ventana_global for s in ("inmobiliaria", "finca raíz", "finca raiz")):
+            return False, "rubro_ajeno_en_agencias"
+
+    if nicho in ("agente-whatsapp-citas", "herramientas-internas-pymes"):
+        if any(s in ventana_global for s in _SENALES_HOSPITAL_GRANDE):
+            return False, "hospital_o_ips_grande"
+
     if nicho == "ecommerce-catalogo-visual":
         senales_clinica = (
             "clínica dermatológica", "clinica dermatologica", "dermatología estética",
@@ -847,7 +1214,14 @@ def _encaja_con_nicho(raw_html: str, texto_total: str, nicho: str) -> tuple[bool
         tiene_tienda = any(s in raw_html.lower() or s in bajo for s in senales_tienda)
         if es_clinica and not tiene_tienda:
             return False, "clinica_medica_sin_ecommerce"
+
     return True, ""
+
+
+def evaluar_encaje_lead(company: str, website: str, dossier: str, nicho: str) -> tuple[bool, str]:
+    """Valida si un lead ya en BD encaja con su nicho ANTES de gastar API en redactarle."""
+    texto = " ".join(p for p in (company or "", dossier or "") if p).strip()
+    return _encaja_con_nicho("", texto, (nicho or "").strip(), url=website or "")
 
 
 def analizar_sitio_web(home_html: str, url: str, nicho: str = "", sub_html: str = "") -> dict[str, object]:
@@ -880,7 +1254,7 @@ def analizar_sitio_web(home_html: str, url: str, nicho: str = "", sub_html: str 
     plataforma = _detectar_plataforma(combinado[:60_000])
     whatsapp = _extraer_whatsapp(combinado[:80_000])
     instagram = _extraer_instagram(combinado[:80_000])
-    encaja, motivo_descarte = _encaja_con_nicho(combinado[:80_000], texto_para_senales, nicho)
+    encaja, motivo_descarte = _encaja_con_nicho(combinado[:80_000], texto_para_senales, nicho, url=url)
 
     lineas_dossier = [f"Web: {url}", f"Marca real: {marca}"]
     if ciudad:
@@ -930,7 +1304,8 @@ def enriquecer_lead_por_dominio(email_addr: str, nicho: str = "", website: str =
     return None
 
 
-def scrape_site_contact(url: str, industry: str, nicho: str) -> dict[str, str] | None:
+def scrape_site_contact(url: str, industry: str, nicho: str,
+                        query_origen: str = "") -> dict[str, str] | None:
     if not url.startswith("http"):
         url = f"https://{url}"
     dom = _domain_of(url)
@@ -1003,13 +1378,17 @@ def scrape_site_contact(url: str, industry: str, nicho: str) -> dict[str, str] |
     if not emails:
         return None
 
-    # Filtro duro: solo personas. Un buzón de empresa (info@, ventas@, hola@) lo lee
-    # una recepcionista o nadie: 18 de los primeros 26 correos fueron a buzones y
-    # respondieron 0. Si el sitio no publica a una persona, el sitio se descarta.
-    emails = [
+    # Se prefiere a una persona, pero un buzón YA NO descarta el sitio por sí solo: en un
+    # negocio chico ese buzón es el dueño (ver `buzon_lo_lee_el_dueno`). Descartarlos a
+    # todos tiró 115 prospectos reales y verificados, el 71% de los descartes del 04-dic.
+    personas = [
         em for em in emails
         if _parece_correo_de_persona(em.split("@", 1)[0], em.split("@")[-1])
     ]
+    if personas:
+        emails = personas
+    else:
+        emails = [em for em in emails if buzon_lo_lee_el_dueno(em, home_html)]
     if not emails:
         return None
 
@@ -1031,6 +1410,17 @@ def scrape_site_contact(url: str, industry: str, nicho: str) -> dict[str, str] |
     dossier = str(perfil.get("dossier") or "")
     # El nicho lo decide el negocio, no la consulta que lo encontró.
     nicho_real = clasificar_nicho_por_texto(f"{dossier} {title}", nicho_actual=nicho)
+    # `query` entra de verdad: el parámetro existía y las dos ramas que lo miran
+    # (`_es_query_es` / `_es_query_usa`) eran código muerto porque ningún llamador lo pasaba.
+    # Un negocio español en un `.com` que no nombra su ciudad en la portada caía al valor por
+    # defecto `CO` — mercado pausado, o sea a la basura después de pagar búsqueda, descarga de
+    # la página y verificación del correo.
+    mercado = detectar_mercado(
+        f"{dossier} {title} {home_html[:6000]}",
+        url=str(perfil.get("website") or url),
+        query=query_origen,
+        ciudad=str(perfil.get("ciudad") or ""),
+    )
     return {
         "nombre": company,
         "empresa": company,
@@ -1041,6 +1431,7 @@ def scrape_site_contact(url: str, industry: str, nicho: str) -> dict[str, str] |
         "nicho": nicho_real,
         "industria": industry if nicho_real == nicho else "",
         "servicio": industry if nicho_real == nicho else "",
+        "mercado": mercado,
     }
 
 
@@ -1071,12 +1462,39 @@ def _decode_bing_u(param_u: str) -> str:
         return ""
 
 
+# La capa de búsqueda era BINARIA —USA o Colombia— y no existía España en ninguna parte:
+# la región de DuckDuckGo caía en `co-es`, Yahoo iba a `co.search.yahoo.com` y Bing recibía la
+# consulta con " Colombia" pegado detrás. Cuando el 2026-12-04 se activaron los mercados `ES` y
+# `USA` y se pausó `CO`, las 53 consultas de España se ejecutaron igual COMO BÚSQUEDAS
+# COLOMBIANAS: devolvían negocios de Colombia, `detectar_mercado` los marcaba `CO` y el filtro
+# de mercados activos los tiraba. Resultado medido en `leads`: 0 prospectos de España, nunca.
+# El mercado se elige ahora con `_mercado_de_query`, el mismo criterio que ya usa
+# `load_nicho_queries` para repartir las consultas.
+_REGION_BUSQUEDA = {
+    "ES": {"kl": "es-es", "yahoo": "https://es.search.yahoo.com/search", "pais": "España"},
+    "USA": {"kl": "us-es", "yahoo": "https://search.yahoo.com/search", "pais": ""},
+    "CO": {"kl": "co-es", "yahoo": "https://co.search.yahoo.com/search", "pais": "Colombia"},
+}
+
+
+def _region_de_query(query: str) -> dict:
+    return _REGION_BUSQUEDA.get(_mercado_de_query(query), _REGION_BUSQUEDA["CO"])
+
+
+def _con_pais(query: str, pais: str) -> str:
+    """El país se pega solo si la consulta no lo nombra ya (si no, sale 'Madrid España España')."""
+    if not pais or pais.lower() in query.lower():
+        return query
+    return f"{query} {pais}"
+
+
 def search_duckduckgo_urls(query: str, max_results: int = 12) -> list[str]:
     seen_doms: set[str] = set()
     collected: list[str] = []
+    region = _region_de_query(query)
 
     # 1) DuckDuckGo HTML (POST)
-    form_data = urllib.parse.urlencode({"q": query, "kl": "co-es"}).encode("utf-8")
+    form_data = urllib.parse.urlencode({"q": query, "kl": region["kl"]}).encode("utf-8")
     try:
         status, body = _fetch_url(
             "https://html.duckduckgo.com/html/",
@@ -1105,11 +1523,13 @@ def search_duckduckgo_urls(query: str, max_results: int = 12) -> list[str]:
     if len(collected) >= max_results:
         return collected[:max_results]
 
-    # 2) Respaldo: Yahoo Search Colombia
+    # 2) Respaldo: Yahoo Search, en el país que pide la consulta (ES, USA o CO)
     try:
-        yq = urllib.parse.urlencode({"p": f"{query} Colombia", "ei": "UTF-8"})
+        q_yahoo = _con_pais(query, region["pais"])
+        host_yahoo = region["yahoo"]
+        yq = urllib.parse.urlencode({"p": q_yahoo, "ei": "UTF-8"})
         status, ybody = _fetch_url(
-            f"https://co.search.yahoo.com/search?{yq}",
+            f"{host_yahoo}?{yq}",
             timeout=9,
             max_bytes=420_000,
         )
@@ -1134,7 +1554,8 @@ def search_duckduckgo_urls(query: str, max_results: int = 12) -> list[str]:
 
     # 3) Tercer respaldo: Bing HTML
     try:
-        bq = urllib.parse.urlencode({"q": f"{query} Colombia", "setlang": "es"})
+        q_bing = _con_pais(query, region["pais"])
+        bq = urllib.parse.urlencode({"q": q_bing, "setlang": "es"})
         status, bbody = _fetch_url(
             f"https://www.bing.com/search?{bq}",
             timeout=9,
@@ -1236,8 +1657,21 @@ def discover_new_prospects(
             if not dom or dom in seen_sites or dom in known_domains or _is_blocked_domain(dom):
                 continue
             seen_sites.add(dom)
-            lead = scrape_site_contact(site_url, industry, nicho)
+            lead = scrape_site_contact(site_url, industry, nicho, query_origen=q_text)
             if not lead:
+                continue
+            # El mercado lo decide `detectar_mercado`, que ya recibe la consulta de origen
+            # (`query_origen`) y mira la señal del país ANTES que la consulta. Aquí había una
+            # segunda regla que reescribía el mercado a `ES`/`USA` solo porque la consulta era
+            # de ese país, y **pisaba la evidencia de la propia web**: el 2026-12-04, en seco,
+            # `distribuidora2d.com` —cuya portada dice "Envíos a todo Colombia"— salió
+            # etiquetada `ES` porque la encontró una consulta de España. Eso es peor que
+            # perderla: la mete en la cola de correo frío como si fuera española.
+            try:
+                mercados_ok = set(database.mercados_activos())
+            except Exception:
+                mercados_ok = {"ES", "USA"}
+            if lead.get("mercado") not in mercados_ok:
                 continue
             em = lead["correo"].lower()
             if em in known_emails:
@@ -1463,8 +1897,8 @@ OSM_TAGS_POR_NICHO: dict[str, tuple[str, ...]] = {
 }
 
 OSM_CIUDADES: tuple[str, ...] = (
-    "Medellín", "Bogotá", "Cali", "Barranquilla", "Bucaramanga", "Pereira",
-    "Cartagena", "Manizales", "Envigado", "Itagüí", "Sabaneta", "Bello",
+    "Madrid", "Miami", "Barcelona", "Houston", "Valencia", "Orlando", "Sevilla", "Dallas",
+    "Málaga", "Los Ángeles", "Bilbao", "Nueva York", "Zaragoza", "Tampa", "Alicante", "Austin",
 )
 
 _OSM_ENDPOINTS = (
@@ -1558,8 +1992,12 @@ def descubrir_por_openstreetmap(
         perfil = enriquecer_lead_por_dominio(correo, nicho=nicho, website=f"https://{dom}/")
         marca = _marca_confiable(str((perfil or {}).get("marca") or ""), dom, nombre)
         dossier = str((perfil or {}).get("dossier") or "")
+        # En ciudades de EE. UU. solo nos interesan negocios hispanos (sitio con señales en español).
+        if ciudad in _CIUDADES_USA and not SPANISH_SIGNAL_RE.search(f"{dossier} {marca} {nombre}"):
+            continue
         # La categoría de OSM orienta, pero manda lo que dice su propio sitio.
         nicho_real = clasificar_nicho_por_texto(f"{dossier} {nombre}", nicho_actual=nicho)
+        mercado = detectar_mercado(f"{dossier} {nombre}", url=f"https://{dom}/", ciudad=ciudad)
         encontrados.append({
             "nombre": marca or nombre or dom,
             "empresa": marca or nombre or dom,
@@ -1570,6 +2008,7 @@ def descubrir_por_openstreetmap(
             "nicho": nicho_real,
             "servicio": "",
             "ciudad": ciudad,
+            "mercado": mercado,
         })
 
     guardados = 0 if dry_run else guardar_prospectos(encontrados)
@@ -1653,14 +2092,364 @@ def rescatar_personas_de_descartados(
     }
 
 
+# ------------------------------------------------------------------ autores de Amazon
+#
+# Los autores autopublicados NO están en los buscadores como "autor libro contacto":
+# eso devuelve medios que ESCRIBEN sobre libros (el 04-dic-2026 los 4 únicos leads del
+# nicho KDP eran El Comercio, Xataka y una app). Están en Amazon, que es justamente
+# donde ya demostraron la señal de compra: pagaron por publicar.
+#
+# amazon.com responde 503 a cualquier petición sin navegador. amazon.es SÍ responde 200
+# y sirve resultados reales — y es el mercado que interesa, porque el servicio se cobra
+# en dólares y un autor en España o EE. UU. puede pagarlo sin pensarlo. De Amazon se
+# saca el NOMBRE y el TÍTULO; el correo nunca está ahí, así que el nombre se lleva al
+# buscador para encontrar su web y de ahí el correo, que es el camino que el hunter ya
+# sabía recorrer.
+
+AMAZON_HOST_POR_MERCADO = {"ES": "www.amazon.es", "USA": "www.amazon.com"}
+
+# Categorías de no ficción donde vive el autor-coach: escribió el libro como carta de
+# presentación de lo que vende, así que tiene web y un negocio detrás que puede pagar.
+AMAZON_BUSQUEDAS: tuple[tuple[str, str], ...] = (
+    ("libro habitos desarrollo personal", "ES"),
+    ("libro coaching metodo propio", "ES"),
+    ("libro mindfulness meditacion", "ES"),
+    ("libro liderazgo empresas", "ES"),
+    ("libro finanzas personales", "ES"),
+    ("libro emprendimiento negocio", "ES"),
+    ("libro nutricion salud bienestar", "ES"),
+    ("libro crianza familia educacion", "ES"),
+    ("libro psicologia terapia emocional", "ES"),
+    ("libro productividad gestion tiempo", "ES"),
+    ("libro espiritualidad autoconocimiento", "ES"),
+    ("libro ventas negociacion", "ES"),
+)
+
+# Un autor con editorial grande detrás no es cliente: ya tiene quien le traduzca. Estos
+# son los nombres que la búsqueda de no ficción en español devuelve una y otra vez.
+AMAZON_AUTORES_FAMOSOS = {
+    "joe dispenza", "brian tracy", "robert kiyosaki", "napoleon hill", "dale carnegie",
+    "james clear", "robin sharma", "paulo coelho", "deepak chopra", "eckhart tolle",
+    "wayne dyer", "louise hay", "simon sinek", "daniel goleman", "stephen covey",
+    "tony robbins", "mark manson", "jordan peterson", "yuval noah harari", "walter riso",
+    "elsa punset", "rafael santandreu", "marian rojas estape", "marian rojas estapé",
+    "albert espinosa", "sergio fernandez", "sergio fernández", "mario alonso puig",
+    "daniel kahneman", "malcolm gladwell", "cal newport", "ryan holiday", "seneca",
+    "marco aurelio", "miguel ruiz", "don miguel ruiz", "bronnie ware", "bob proctor",
+}
+
+# Texto que delata que la "tarjeta" no es un libro de autor hispano autopublicado.
+_AMZ_RUIDO_RE = re.compile(
+    r"edici[oó]n\s+en\s+ingl[eé]s|edici[oó]n\s+kindle|vendido\s+por|patrocinado|"
+    r"audible|audiolibro|versi[oó]n\s+para|tapa\s+(?:dura|blanda)\s*$|"
+    r"^(?:de|by)$|^varios\s+autores$|^an[oó]nimo$|^colectivo",
+    re.IGNORECASE,
+)
+
+# El libro tiene que estar EN ESPAÑOL: es el idioma de origen del servicio. La búsqueda
+# de Amazon mezcla inglés y portugués aunque se le pida es_ES, así que el título decide.
+_AMZ_PALABRAS_ES = (
+    " de ", " la ", " el ", " los ", " las ", " para ", " con ", " que ", " una ", " un ",
+    " tu ", " mi ", " del ", " al ", " por ", " sin ", " como ", " más ", " y ", " en ",
+)
+_AMZ_PALABRAS_NO_ES = (
+    " the ", " your ", " with ", " how ", " what ", " you ", " to ", " and ", " of ", " for ",
+    " not ", " off ", " today ", " study ", " guide ", " self ", " working ",
+    " não ", " que agradece ", " segredo ", " com ", " dos ", " uma ", " você ",
+)
+
+
+def _amz_titulo_en_espanol(titulo: str) -> bool:
+    txt = f" {(titulo or '').lower()} "
+    if any(p in txt for p in _AMZ_PALABRAS_NO_ES):
+        return False
+    if any(c in txt for c in "ñáéíóúü¿¡"):
+        return True
+    return any(p in txt for p in _AMZ_PALABRAS_ES)
+
+
+_AMZ_TARJETA_RE = re.compile(r'data-asin="([A-Z0-9]{10})"')
+_AMZ_TITULO_RE = re.compile(r'<h2[^>]*aria-label="([^"]{6,180})"')
+_AMZ_AUTOR_RE = re.compile(
+    r'<span[^>]*>\s*(?:de|by)\s*</span>\s*<(?:a|span)[^>]*>\s*([^<]{3,60}?)\s*</',
+    re.IGNORECASE,
+)
+
+
+def _amz_nombre_valido(nombre: str) -> bool:
+    """¿Es el nombre de una persona a la que se le puede escribir?"""
+    limpio = re.sub(r"\s+", " ", (nombre or "").strip())
+    if not 5 <= len(limpio) <= 48:
+        return False
+    if _AMZ_RUIDO_RE.search(limpio):
+        return False
+    if limpio.lower() in AMAZON_AUTORES_FAMOSOS:
+        return False
+    # Nombre y apellido de verdad, no una marca ni una inicial sola ("A.M. A.M.").
+    palabras = [p for p in limpio.split(" ") if len(p) > 1 and not p.endswith(".")]
+    if len(palabras) < 2:
+        return False
+    if any(ch.isdigit() for ch in limpio):
+        return False
+    return bool(re.match(r"^[A-ZÁÉÍÓÚÑÜ][\wÁÉÍÓÚÑÜáéíóúñü'’\-\. ]+$", limpio))
+
+
+def amazon_buscar_autores(query: str, *, mercado: str = "ES", max_items: int = 14,
+                          recientes: bool = True) -> list[dict[str, str]]:
+    """Autores y títulos reales de la búsqueda de libros Kindle en español de Amazon.
+
+    `recientes=True` ordena por fecha: un libro publicado hace poco tiene muchas más
+    probabilidades de ser autopublicado que un éxito de catálogo con editorial detrás.
+    """
+    host = AMAZON_HOST_POR_MERCADO.get(mercado, "www.amazon.es")
+    params = {"k": query, "i": "digital-text"}
+    if recientes:
+        params["s"] = "date-desc-rank"
+    url = f"https://{host}/s?" + urllib.parse.urlencode(params)
+    # Amazon exige cabeceras de navegador real; con las del hunter devuelve 503.
+    cabeceras = {
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        "Accept-Language": "es-ES,es;q=0.9" if mercado == "ES" else "es-US,es;q=0.9,en;q=0.6",
+        "sec-ch-ua-platform": '"macOS"',
+        "sec-fetch-dest": "document",
+        "sec-fetch-mode": "navigate",
+        "sec-fetch-site": "none",
+        "upgrade-insecure-requests": "1",
+    }
+    estado, doc = _fetch_url(url, timeout=25, max_bytes=2_000_000, extra_headers=cabeceras)
+    if estado != 200 or not doc:
+        return []
+
+    salida: list[dict[str, str]] = []
+    vistos: set[str] = set()
+    trozos = _AMZ_TARJETA_RE.split(doc)
+    # split deja [previo, asin, cuerpo, asin, cuerpo, ...]
+    for i in range(1, len(trozos) - 1, 2):
+        asin, cuerpo = trozos[i], trozos[i + 1]
+        mt, ma = _AMZ_TITULO_RE.search(cuerpo), _AMZ_AUTOR_RE.search(cuerpo)
+        if not mt or not ma:
+            continue
+        titulo = html.unescape(mt.group(1)).strip()
+        autor = html.unescape(ma.group(1)).strip()
+        if not _amz_nombre_valido(autor) or _AMZ_RUIDO_RE.search(titulo):
+            continue
+        if not _amz_titulo_en_espanol(titulo):
+            continue
+        clave = autor.lower()
+        if clave in vistos:
+            continue
+        vistos.add(clave)
+        salida.append({"autor": autor, "titulo": titulo, "asin": asin,
+                       "mercado": mercado, "categoria": query})
+        if len(salida) >= max_items:
+            break
+    return salida
+
+
+def _texto_plano_sin_acentos(texto: str) -> str:
+    """Minúsculas sin acentos, para comparar nombres sin que una tilde decida."""
+    desarmado = unicodedata.normalize("NFKD", texto or "")
+    return "".join(c for c in desarmado if not unicodedata.combining(c)).lower()
+
+
+def _web_es_del_autor(raw_html: str, autor: str, titulo: str, dominio: str = "") -> bool:
+    """¿Esta web es REALMENTE de este autor? Sin esto, el motor miente.
+
+    El buscador, preguntado por el nombre de un autor, devuelve con frecuencia cosas sin
+    ninguna relación (zoominfo, directorios de empresas, un periódico). Si se acepta el
+    primer sitio con correo, el motor le escribe a un desconocido diciéndole "vi que tu
+    libro X está en Amazon": no es solo un correo perdido, es quedar como un estafador
+    delante de alguien que nunca escribió ese libro. Así que hace falta una prueba: el
+    sitio debe nombrar al autor (su apellido completo no basta por sí solo si es común,
+    de ahí el nombre entero o el dominio) o nombrar el título del libro.
+    """
+    texto = _texto_plano_sin_acentos(re.sub(r"<[^>]+>", " ", raw_html or ""))
+    if not texto:
+        return False
+
+    nombre_plano = _texto_plano_sin_acentos(autor)
+    if nombre_plano and nombre_plano in texto:
+        return True
+
+    # El dominio construido con su nombre también es prueba (marcelarios.es).
+    compacto = re.sub(r"[^a-z]", "", nombre_plano)
+    dom_compacto = re.sub(r"[^a-z]", "", _texto_plano_sin_acentos(dominio or ""))
+    if len(compacto) >= 8 and compacto in dom_compacto:
+        return True
+
+    # Los apellidos juntos también valen: "Gisella Meneses Olmos" puede aparecer como
+    # "Meneses Olmos" en su propia web.
+    partes = [p for p in nombre_plano.split() if len(p) > 3]
+    if len(partes) >= 2 and all(p in texto for p in partes[-2:]):
+        return True
+
+    # El título SOLO no basta, y esto no es teoría: en la corrida del 04-dic-2026 una
+    # fundación que menciona el tema del libro pasó por autora de ese libro. Una web que
+    # cite el título sin nombrar a quien lo escribió puede ser una librería, una reseña o
+    # una página del mismo tema. Si no se puede probar la PERSONA, no se le escribe.
+    return False
+
+
+def _buscar_web_de_autor(autor: str, titulo: str) -> list[str]:
+    """Candidatos a web propia del autor. Su correo nunca está en Amazon."""
+    # UNA consulta por autor, no tres. En la corrida del 04-dic-2026, tres consultas por
+    # cada uno de 23 autores fueron 69 peticiones en pocos minutos y el buscador respondió
+    # con su página de "anomaly / challenge": a partir de ahí devolvía resultados
+    # degradados y sin relación (zara.com para "Sara Navarro"), que es lo que hacía
+    # aparecer webs ajenas como si fueran del autor.
+    try:
+        return search_duckduckgo_urls(f'"{autor}" autor libro', max_results=6)
+    except Exception:
+        return []
+
+
+def descubrir_autores_amazon(
+    *, needed: int = 6, mercados: tuple[str, ...] = ("ES",), max_categorias: int = 3,
+    max_autores_por_corrida: int = 10, dry_run: bool = False,
+) -> dict[str, object]:
+    """Descubre autores autopublicados reales partiendo de Amazon, no de un buscador.
+
+    Camino: Amazon da nombre + título (y la prueba de que ya pagaron por publicar) ->
+    el buscador da su web -> la web da el correo -> MX confirma que puede recibirlo.
+    Si en cualquier paso no hay dato real, el autor se descarta: no se inventa nada.
+    """
+    database.init_db()
+    conocidos, _ = _read_db_state_readonly()
+    try:
+        cursor = int(database.get_settings().get("amazon_query_cursor", "0"))
+    except (ValueError, AttributeError):
+        cursor = 0
+
+    candidatos: list[dict[str, str]] = []
+    categorias_usadas = 0
+    busquedas = [b for b in AMAZON_BUSQUEDAS if b[1] in mercados] or list(AMAZON_BUSQUEDAS)
+    for paso in range(len(busquedas)):
+        if categorias_usadas >= max_categorias or len(candidatos) >= needed * 4:
+            break
+        query, mercado = busquedas[(cursor + paso) % len(busquedas)]
+        encontrados = amazon_buscar_autores(query, mercado=mercado)
+        categorias_usadas += 1
+        if encontrados:
+            candidatos.extend(encontrados)
+        time.sleep(random.uniform(1.5, 3.0))
+    database.update_settings(
+        {"amazon_query_cursor": str((cursor + max(1, categorias_usadas)) % max(1, len(busquedas)))})
+
+    items: list[dict[str, str]] = []
+    autores_vistos: set[str] = set()
+    sin_web = sin_correo = mx_malo = no_es_del_autor = 0
+    for cand in candidatos:
+        if len(items) >= needed or len(autores_vistos) >= max_autores_por_corrida:
+            break
+        autor = cand["autor"]
+        if autor.lower() in autores_vistos:
+            continue
+        autores_vistos.add(autor.lower())
+
+        time.sleep(random.uniform(2.0, 4.0))
+        dominios_vistos: set[str] = set()
+        raices = _extract_candidate_roots(
+            _buscar_web_de_autor(autor, cand["titulo"]), dominios_vistos, max_results=4)
+        if not raices:
+            sin_web += 1
+            continue
+
+        ficha = None
+        for raiz in raices:
+            dom = _domain_of(raiz)
+            if not dom or _is_blocked_domain(dom) or dom in conocidos:
+                continue
+            # Antes de gastar nada: ¿este sitio es de ESTE autor? Si no se puede probar,
+            # se descarta. Escribirle a un desconocido citando un libro que no escribió
+            # es peor que no escribirle.
+            try:
+                estado_web, html_web = _fetch_url(raiz, timeout=10)
+            except Exception:
+                continue
+            if estado_web != 200 or not _web_es_del_autor(html_web, autor, cand["titulo"], dom):
+                no_es_del_autor += 1
+                continue
+            try:
+                ficha = scrape_site_contact(raiz, "Autores Autopublicados", "autores-kdp-amazon",
+                                            query_origen=f"autor libro {cand.get('mercado') or ''}")
+            except Exception:
+                ficha = None
+            if ficha and (ficha.get("correo") or "").strip():
+                break
+            ficha = None
+        if not ficha:
+            sin_correo += 1
+            continue
+
+        correo = (ficha.get("correo") or "").strip().lower()
+        if correo in conocidos:
+            continue
+        if not verify_domain_mx(correo):
+            mx_malo += 1
+            continue
+
+        # El dossier lleva lo que hace vendible a este lead: su libro existe, se llama
+        # así, está en Amazon y por ahora solo en español.
+        dossier = (
+            f"AUTOR AUTOPUBLICADO (hallado en Amazon, no en un buscador).\n"
+            f"Libro: «{cand['titulo']}» — ASIN {cand['asin']}, edición Kindle en español.\n"
+            f"Ficha: https://{AMAZON_HOST_POR_MERCADO.get(cand['mercado'], 'www.amazon.es')}"
+            f"/dp/{cand['asin']}\n"
+            f"Categoría donde apareció: {cand['categoria']}.\n"
+            f"Señal de compra: ya pagó por publicar y el libro está vivo, por ahora solo "
+            f"en español.\n"
+            f"{ficha.get('dossier', '')}"
+        ).strip()
+        items.append({
+            "nombre": ficha.get("nombre") or autor,
+            "empresa": ficha.get("empresa") or autor,
+            "correo": correo,
+            "whatsapp": ficha.get("whatsapp", ""),
+            "nicho": "autores-kdp-amazon",
+            "servicio": "traduccion-libro-4-idiomas",
+            "website": ficha.get("website", ""),
+            "dossier": dossier,
+            "mercado": cand["mercado"],
+        })
+        conocidos.add(correo)
+        time.sleep(random.uniform(1.0, 2.2))
+    # Pausa entre autores aunque no se haya guardado ninguno: lo que limita esta fuente
+    # es el buscador, no Amazon.
+
+    guardados = 0 if dry_run else guardar_prospectos(items)
+    return {
+        "candidatos_amazon": len(candidatos), "categorias_consultadas": categorias_usadas,
+        "autores_evaluados": len(autores_vistos), "sin_web": sin_web,
+        "sin_correo": sin_correo, "mx_malo": mx_malo,
+        "web_no_era_del_autor": no_es_del_autor,
+        "listos": len(items), "guardados": guardados,
+        "items": items if dry_run else [],
+    }
+
+
 def guardar_prospectos(items: list[dict[str, str]]) -> int:
     """Mete en la cola lo descubierto. Corrido a mano, el buscador solo imprimía:
-    encontraba prospectos reales y los tiraba a la basura al terminar."""
+    encontraba prospectos reales y los tiraba a la basura al terminar.
+
+    Y es el ÚNICO portero de mercado del descubrimiento. El filtro de mercados activos vivía
+    solo dentro de `discover_new_prospects`, así que las otras tres fuentes —OSM, el rescate de
+    descartados y Amazon— seguían guardando prospectos de un mercado PAUSADO. El 2026-12-04,
+    con `CO` pausada, entraron igual dos leads colombianos (Coffidente, Bogotá; Círculo de
+    Poesía). No llegan a recibir correo —`list_cold_leads_for_agent` también filtra— pero
+    ensucian la cola y gastan el cupo de descubrimiento del día. Aquí pasan todas las fuentes,
+    así que la regla se aplica una vez y no hay cómo saltársela.
+    """
     database.init_db()
+    try:
+        mercados_ok = set(database.mercados_activos())
+    except Exception:
+        mercados_ok = set(database.MERCADOS_EXTERIOR)
     guardados = 0
     for row in items:
         correo = (row.get("correo") or "").strip().lower()
         if not correo:
+            continue
+        if (row.get("mercado") or "CO") not in mercados_ok:
             continue
         try:
             database.upsert_lead(
@@ -1670,6 +2459,7 @@ def guardar_prospectos(items: list[dict[str, str]]) -> int:
                 stage="nuevo_lead",
                 notes="Descubierto, analizado y verificado (MX OK) por El Socio",
                 website=row.get("website", ""), dossier=row.get("dossier", ""),
+                mercado=row.get("mercado", "CO"),
             )
             guardados += 1
         except Exception:
@@ -1687,6 +2477,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--osm", action="store_true",
                         help="Descubre por OpenStreetMap (negocios por categoría y ciudad) "
                              "y busca a la persona dentro de su sitio.")
+    parser.add_argument("--amazon", action="store_true",
+                        help="Descubre AUTORES autopublicados partiendo de Amazon (nombre y "
+                             "titulo real del libro), luego busca su web y su correo.")
+    parser.add_argument("--mercado", default="ES",
+                        help="Mercado para --amazon: ES (amazon.es, responde) o USA.")
     parser.add_argument("--rescatar-personas", action="store_true",
                         help="Vuelve a las empresas descartadas por publicar solo buzón "
                              "y busca a la persona en su sitio (equipo, nosotros, legal).")
@@ -1701,6 +2496,18 @@ def main(argv: list[str] | None = None) -> int:
         ))
         return 0
 
+
+    if args.amazon:
+        print(json.dumps(
+            descubrir_autores_amazon(
+                needed=max(1, args.needed),
+                mercados=(args.mercado.strip().upper(),),
+                max_categorias=max(1, args.max_queries // 4),
+                dry_run=args.dry_run,
+            ),
+            ensure_ascii=False, indent=2,
+        ))
+        return 0
 
     if args.rescatar_personas:
         print(json.dumps(

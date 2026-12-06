@@ -1,0 +1,47 @@
+[
+  {
+    "offset_seg": 0.05,
+    "dur_seg": 4.5653847,
+    "texto": "Estás nervioso, Roy, respira, esto va a ser rápido."
+  },
+  {
+    "offset_seg": 4.6153847,
+    "dur_seg": 5.0120194,
+    "texto": "Vives con tu mamá y con tu hermano mayor, Bill, guárdate ese nombre."
+  },
+  {
+    "offset_seg": 9.6274041,
+    "dur_seg": 3.5456732,
+    "texto": "A Bill lo acusan de algo grave con esa niña en el bosque."
+  },
+  {
+    "offset_seg": 13.1730774,
+    "dur_seg": 5.9975963,
+    "texto": "Encontramos la chaqueta de Bill empapada en sangre, y varios testigos lo vieron salir con ella."
+  },
+  {
+    "offset_seg": 19.1706737,
+    "dur_seg": 5.3245194,
+    "texto": "Roy se quiebra, Bill estaba en casa, yo me puse su chaqueta porque hacía frío."
+  },
+  {
+    "offset_seg": 24.4951932,
+    "dur_seg": 4.8677886,
+    "texto": "La llevé al bosque, se puso a gritar, y la golpeé para que se callara."
+  },
+  {
+    "offset_seg": 29.3629818,
+    "dur_seg": 3.7019232,
+    "texto": "Y la chaqueta manchada, la escondí debajo de mi cama."
+  },
+  {
+    "offset_seg": 33.064905,
+    "dur_seg": 5.3846155,
+    "texto": "Maldita sea, no debajo de tu cama, piensa, la escondiste en el bosque."
+  },
+  {
+    "offset_seg": 38.4495206,
+    "dur_seg": 6.0096156,
+    "texto": "Cuando te pregunten de verdad, tienes que recordarlo, perdón, ya lo sé, Bill."
+  }
+]

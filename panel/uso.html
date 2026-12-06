@@ -1,0 +1,291 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>El Socio · Uso de agentes</title>
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0a0a0a">
+<link rel="apple-touch-icon" href="assets/icono-180.png">
+<link rel="icon" href="assets/icono-180.png">
+<!-- Manifiesto propio: instalado en el S5 abre el CUPO, no el monitor, y a pantalla
+     completa (el del monitor arranca en /monitor.html). -->
+<link rel="manifest" href="/assets/uso.webmanifest">
+<style>
+  :root{
+    --bg:#0a0a0a; --card:#1c1c1e; --card2:#242427; --border:#2a2a2d;
+    --text:#f8fafc; --muted:#9a9aa2; --faint:#6b6b70;
+    --lui:#ff375f; --agy:#0a84ff; --api:#ffd60a; --ok:#32d74b; --err:#ff453a;
+    --pista:rgba(255,255,255,.08);
+  }
+  *{ box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html,body{ margin:0; background:var(--bg); color:var(--text);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
+    -webkit-font-smoothing:antialiased; }
+  body{ padding:env(safe-area-inset-top) 14px calc(30px + env(safe-area-inset-bottom));
+        max-width:560px; margin:0 auto; }
+  ::-webkit-scrollbar{ display:none; }
+  .mono{ font-family:ui-monospace,"SF Mono",Menlo,monospace; font-variant-numeric:tabular-nums;
+         white-space:nowrap; }
+  h1{ font-size:20px; margin:18px 0 2px; letter-spacing:-.02em; }
+  .sub{ color:var(--faint); font-size:11.5px; margin-bottom:14px; line-height:1.45; }
+  .card{ background:var(--card); border:1px solid var(--border); border-radius:18px;
+         padding:16px; margin-bottom:12px; }
+  .hero{ display:flex; align-items:center; gap:16px; }
+  .anillos{ flex:0 0 150px; }
+  .leyenda{ flex:1; min-width:0; display:flex; flex-direction:column; gap:12px; }
+  .lin{ display:flex; align-items:baseline; gap:8px; }
+  .punto{ width:10px; height:10px; border-radius:50%; flex:0 0 10px; }
+  .nom{ font-size:13px; font-weight:600; }
+  .pct{ margin-left:auto; font-size:19px; font-weight:800; letter-spacing:-.02em; }
+  .det{ font-size:11px; color:var(--muted); margin-left:18px; margin-top:2px; }
+  .frase{ margin-top:16px; padding-top:14px; border-top:1px solid var(--border);
+          font-size:14px; line-height:1.5; }
+  .frase b{ font-weight:700; }
+  .alerta{ color:var(--err); }
+  .bien{ color:var(--ok); }
+  .seccion{ font-size:12px; text-transform:uppercase; letter-spacing:.07em;
+            color:var(--faint); margin:22px 4px 8px; }
+  .barra{ height:6px; border-radius:999px; background:var(--pista); overflow:hidden; margin-top:8px; }
+  .barra>span{ display:block; height:100%; border-radius:999px; }
+  table{ width:100%; border-collapse:collapse; margin-top:6px; }
+  td{ padding:6px 0; font-size:12px; border-top:1px solid var(--border); color:var(--muted); }
+  td.num{ text-align:right; }
+  td:first-child{ color:var(--text); }
+  .cabe{ display:flex; justify-content:space-between; align-items:baseline; }
+  .grande{ font-size:22px; font-weight:800; letter-spacing:-.02em; }
+  .nota{ color:var(--faint); font-size:11px; line-height:1.5; margin-top:8px; }
+  .chip{ display:inline-block; border-radius:999px; padding:2px 9px; font-size:10.5px;
+         border:1px solid var(--border); color:var(--muted); }
+  .chip.plata{ border-color:rgba(255,214,10,.45); color:var(--api); }
+  .consejo{ font-size:13px; line-height:1.55; color:var(--text); padding:9px 0 9px 14px;
+            border-left:2px solid var(--agy); margin-bottom:8px; background:var(--card2);
+            border-radius:0 10px 10px 0; padding-right:10px; }
+  .corte{ display:flex; justify-content:space-between; font-size:12px; padding:6px 0;
+          border-top:1px solid var(--border); color:var(--muted); }
+  a{ color:var(--muted); font-size:12px; }
+  #pantalla{ position:fixed; right:14px; bottom:calc(14px + env(safe-area-inset-bottom));
+             width:46px; height:46px; border-radius:50%; border:1px solid var(--border);
+             background:rgba(28,28,30,.92); backdrop-filter:blur(8px); color:var(--muted);
+             font-size:19px; line-height:1; display:flex; align-items:center;
+             justify-content:center; cursor:pointer; z-index:50; }
+  #pantalla:active{ background:var(--card2); }
+  :fullscreen body, body:fullscreen{ background:var(--bg); }
+</style>
+</head>
+<body>
+  <h1>Uso de agentes</h1>
+  <div class="sub" id="pie">cargando…</div>
+  <div id="cuerpo"></div>
+  <div style="margin-top:20px"><a href="/monitor.html">← Monitor</a></div>
+  <button id="pantalla" aria-label="Pantalla completa" title="Pantalla completa">⛶</button>
+
+<script>
+const COLOR = { claude_code:'var(--lui)', claude_semana:'#ff9f0a',
+                antigravity_5h:'#32d74b', antigravity:'var(--agy)',
+                api_propia:'var(--api)' };
+const miles = n => Math.round(n||0).toLocaleString('es-CO');
+const corto = n => {               // 3.222.228 → "3,2M"; legible de un vistazo
+  n = n||0;
+  if (n >= 1e6) return (n/1e6).toFixed(1).replace('.',',') + 'M';
+  if (n >= 1e3) return Math.round(n/1e3) + 'k';
+  return miles(n);
+};
+const usd = n => '$' + (n||0).toFixed((n||0) < 1 ? 2 : 2);
+const valor = (a) => a.unidad === 'usd' ? usd(a.usado) : corto(a.usado);
+const tope  = (a) => a.unidad === 'usd' ? usd(a.tope)  : corto(a.tope);
+
+function anillosSVG(anillos){
+  const R = [59, 47, 35, 23], ANCHO = 10;
+  let aros = '';
+  anillos.forEach((a, i) => {
+    const r = R[i], c = 2 * Math.PI * r;
+    const llenado = c * Math.min(a.queda, 100) / 100;   // el anillo dibuja lo que QUEDA
+    aros += `<circle cx="75" cy="75" r="${r}" fill="none" stroke="var(--pista)" stroke-width="${ANCHO}"/>
+             <circle cx="75" cy="75" r="${r}" fill="none" stroke="${COLOR[a.bolsillo]}"
+               stroke-width="${ANCHO}" stroke-linecap="round"
+               stroke-dasharray="${llenado} ${c - llenado}"
+               transform="rotate(-90 75 75)"
+               style="transition:stroke-dasharray .6s cubic-bezier(.4,0,.2,1)"/>`;
+  });
+  return `<svg viewBox="0 0 150 150" width="150" height="150" aria-hidden="true">${aros}</svg>`;
+}
+
+function pintar(d){
+  const a = d.anillos, cc = a.find(x => x.bolsillo === 'claude_code');
+  const r = d.ritmo || {};
+  let h = '';
+
+  // ---- Anillos ----
+  h += `<div class="card hero"><div class="anillos">${anillosSVG(a)}</div><div class="leyenda">`;
+  a.forEach(x => {
+    h += `<div><div class="lin"><span class="punto" style="background:${COLOR[x.bolsillo]}"></span>
+          <span class="nom">${x.corto}</span>
+          <span class="pct" style="color:${COLOR[x.bolsillo]}">${Math.round(x.queda)}%</span></div>
+          <div class="det">${
+              x.unidad === 'pct' ? 'libre · vuelve ' + (x.reset || 'pronto')
+            : x.anclado ? 'leído a las ' + (x.leido||'').slice(11)
+                          + (x.sumado > 0 ? ' +' + x.sumado + '% medido' : '')
+            : 'usaste ' + valor(x) + ' de ' + tope(x)}</div></div>`;
+  });
+  h += '</div></div>';
+
+  // ---- La frase central, sin jerga ----
+  const p = d.proyeccion || {};
+  let frase;
+  if (cc.queda <= 0)
+    frase = `<span class="alerta">Se acabó el cupo.</span> Vuelve completo a las <b>${p.lleno_a}</b>.`;
+  else if (p.parado)
+    frase = `Te queda <b>${Math.round(cc.queda)}%</b> de cupo. No estás gastando nada,
+             así que se está recuperando solo: completo a las <b>${p.lleno_a}</b>.`;
+  else
+    frase = `Te queda <b>${Math.round(cc.queda)}%</b> de cupo.
+             Si seguimos a este ritmo se acaba cerca de las <b>${p.agota_a}</b>.
+             Si paramos ahora, vuelve completo a las <b>${p.lleno_a}</b>.`;
+  h += `<div class="card"><div class="frase">${frase}</div>
+        <div class="barra"><span style="width:${Math.max(2, cc.queda)}%;background:${COLOR.claude_code}"></span></div>
+        <div class="nota">${p.reinicio_fijo
+          ? 'El cupo de 5 horas se restablece completo a esa hora, no poco a poco.'
+          : 'Es una ventana que va corriendo: lo gastado hace 5 horas se devuelve solo.'}</div></div>`;
+
+  // ---- ¿Hace cuánto se leyó el número de Claude? ----
+  const leido = (cc.leido || '').slice(11);
+  if (cc.anclado){
+    const edadMin = Math.round((Date.now() - new Date(cc.leido.replace(' ','T')).getTime())/60000);
+    if (edadMin > 60)
+      h += `<div class="card"><div class="frase" style="font-size:13px">
+            El número de Claude es de las <b>${leido}</b> (hace ${Math.round(edadMin/60)} h).
+            Anthropic no lo deja leer por fuera: míralo en la app y actualízalo con
+            <span class="mono">calibrar_cupo.py --claude-5h N --claude-semana N</span>.</div></div>`;
+  }
+
+  // ---- Qué hacer ----
+  if (d.consejos && d.consejos.length){
+    h += '<div class="card"><div class="nom" style="margin-bottom:10px">Qué conviene hacer</div>';
+    d.consejos.forEach(c => h += `<div class="consejo">${c}</div>`);
+    h += '</div>';
+  }
+
+  // ---- Plata real ----
+  const api = d.bolsillos.find(x => x.bolsillo === 'api_propia');
+  h += `<div class="card"><div class="cabe"><span class="nom">Plata de verdad <span class="chip plata">saldo</span></span>
+          <span class="grande mono">${usd(d.gasto_real_usd)}</span></div>
+        <div class="nota">En ${d.dias} días: lo que gastó Lui trabajando solo contra la API.
+        Lo demás —${corto(d.bolsillos[0].total_tokens)} hablando conmigo y
+        ${corto(d.bolsillos[1].total_tokens)} de Antigravity— va por suscripción y por el plan:
+        gasta cupo, no dinero.</div></div>`;
+
+  // ---- Detalle por bolsillo ----
+  h += '<div class="seccion">En qué se fue · últimos ' + d.dias + ' días</div>';
+  d.bolsillos.forEach(x => {
+    h += `<div class="card"><div class="cabe"><span class="nom">${x.etiqueta}</span>
+            <span class="mono" style="color:${COLOR[x.bolsillo]};font-weight:700">${corto(x.total_tokens)} tok</span></div>`;
+    if (x.vacio) h += '<div class="nota">Sin registros todavía.</div>';
+    else {
+      h += '<table>';
+      x.modelos.forEach(m => h += `<tr><td>${m.modelo||'-'}</td>
+        <td class="num mono">${miles(m.llamadas)} ll.</td>
+        <td class="num mono">${corto(m.total)}</td></tr>`);
+      h += '</table>';
+    }
+    if (x.fallos) h += `<div class="nota alerta">${x.fallos} llamada(s) fallida(s).</div>`;
+    h += `<div class="nota">${x.nota}</div></div>`;
+  });
+
+  // ---- Cupo real de Antigravity ----
+  const ca = d.cupo_antigravity || {};
+  if (ca.ok){
+    h += '<div class="seccion">Cupo de Antigravity · en vivo</div><div class="card">';
+    ca.cubetas.forEach(b => {
+      const col = b.queda <= 10 ? 'var(--err)' : (b.queda <= 35 ? 'var(--api)' : 'var(--ok)');
+      h += `<div class="corte"><span>${b.grupo} · ${b.ventana === 'weekly' ? 'semana' : '5 h'}</span>
+            <span class="mono" style="color:${col}">${b.desactivada ? '—' : Math.round(b.queda)+'% libre'}</span></div>`;
+    });
+    h += `<div class="nota">Lo dice el propio CLI (<span class="mono">agy usage</span>),
+          leído a las ${ca.leido}. El que manda es el semanal.</div></div>`;
+  } else if (ca.motivo){
+    h += `<div class="card"><div class="nota alerta">No se pudo leer el cupo de Antigravity: ${ca.motivo}</div></div>`;
+  }
+
+  // ---- Cortes reales ----
+  if (d.cortes && d.cortes.length){
+    h += '<div class="seccion">Veces que te quedaste sin cupo</div><div class="card">';
+    d.cortes.forEach(c => h += `<div class="corte"><span class="mono">${c.cuando}</span>
+      <span>${c.tipo === 'five_hour' ? 'ventana de 5 h' : 'tope semanal'}</span></div>`);
+    h += '<div class="nota">Medido en los transcripts: son errores 429 reales, no estimación.</div></div>';
+  }
+
+  // ---- Esta conversación ----
+  const ses = d.bolsillos[0].conversacion_actual || {};
+  if (ses.total) h += `<div class="card"><div class="cabe"><span class="nom">Esta conversación</span>
+      <span class="grande mono">${corto(ses.total)}</span></div>
+      <div class="nota">${miles(ses.llamadas)} respuestas · ${corto(ses.salida)} tok escritos ·
+      equivale a ${usd(ses.costo_equiv_usd)} si se pagara por API.</div></div>`;
+
+  document.getElementById('cuerpo').innerHTML = h;
+  document.getElementById('pie').textContent =
+    `${d.generado} · Antigravity en vivo · Claude anclado a tu última lectura`;
+}
+
+async function cargar(){
+  try{
+    const res = await fetch('/api/uso', {headers:{'Accept':'application/json'}});
+    if(!res.ok) throw new Error('HTTP ' + res.status);
+    pintar(await res.json());
+  }catch(e){
+    document.getElementById('pie').innerHTML =
+      '<span style="color:var(--err)">No se pudo leer /api/uso: ' + e.message + '</span>';
+  }
+}
+cargar();
+setInterval(cargar, 60000);
+
+// --- Pantalla completa + pantalla despierta ---------------------------------
+// Esto es un tablero: si el celular se bloquea a los 30 s no sirve de nada. El
+// wake lock solo se puede pedir con la página visible, así que se vuelve a pedir
+// al regresar de segundo plano.
+const btn = document.getElementById('pantalla');
+let bloqueo = null;
+
+async function mantenerDespierto(){
+  try{
+    if ('wakeLock' in navigator && document.visibilityState === 'visible')
+      bloqueo = await navigator.wakeLock.request('screen');
+  }catch(e){ /* el navegador puede negarlo: no es motivo para romper nada */ }
+}
+
+function enPantallaCompleta(){
+  return document.fullscreenElement || document.webkitFullscreenElement;
+}
+
+btn.addEventListener('click', async () => {
+  try{
+    if (enPantallaCompleta()){
+      await (document.exitFullscreen?.() || document.webkitExitFullscreen?.());
+    } else {
+      const el = document.documentElement;
+      await (el.requestFullscreen?.() || el.webkitRequestFullscreen?.());
+      mantenerDespierto();
+    }
+  }catch(e){
+    // iOS en Safari no deja pantalla completa por API: se instala desde Compartir.
+    btn.title = 'Tu navegador no lo permite: instálalo en la pantalla de inicio';
+  }
+});
+
+document.addEventListener('fullscreenchange', () => {
+  btn.textContent = enPantallaCompleta() ? '⤡' : '⛶';
+});
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && enPantallaCompleta()) mantenerDespierto();
+});
+// Instalada como app ya arranca a pantalla completa: ahí el botón sobra.
+if (window.matchMedia('(display-mode: fullscreen)').matches ||
+    window.matchMedia('(display-mode: standalone)').matches){
+  btn.hidden = true;
+  mantenerDespierto();
+}
+</script>
+</body>
+</html>

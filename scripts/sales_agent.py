@@ -16,10 +16,12 @@ Para probar contra la API real en seco hay que pedirlo con `--con-api`, y aun as
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
 import sys
+import tempfile
 import time
 import unicodedata
 import urllib.error
@@ -38,6 +40,8 @@ import database  # noqa: E402
 IDENTIDAD_FILE = PROJECT_ROOT / "contexto" / "identidad.md"
 ALCANCE_FILE = PROJECT_ROOT / "contexto" / "MODO_TRABAJO.md"
 NICHOS_DIR = PROJECT_ROOT / "nichos"
+MEMORIA_LUI_FILE = PROJECT_ROOT / "data" / "MEMORIA_LUI.md"
+ESTADO_LUI_FILE = PROJECT_ROOT / "data" / "ESTADO_LUI.md"
 SKILLS_CALIDAD = (
     PROJECT_ROOT / ".claude" / "skills" / "calidad" / "humanizer.md",
     PROJECT_ROOT / ".claude" / "skills" / "calidad" / "psicologia-y-estatus.md",
@@ -49,6 +53,7 @@ API_URL = "https://api.anthropic.com/v1/messages"
 ANTHROPIC_VERSION = "2023-06-01"
 
 MAX_TURNS = 6          # cortado en Python, no se confía en el modelo
+MAX_ITERACIONES_AUTONOMO = 5  # tope duro del bucle autónomo de Lui para proteger créditos
 MAX_REINTENTOS = 2     # solo para 429 / 5xx
 PAUSA_REINTENTO = 1.5  # segundos * (intento + 1) antes de reintentar un 429/5xx
 MAX_TOKENS_RESPUESTA = 2048
@@ -101,11 +106,33 @@ def _decimal(cfg: dict[str, str], clave: str, por_defecto: float) -> float:
         return por_defecto
 
 
+def tope_excepcional_hoy() -> float:
+    """Tope de USD subido a mano para un día concreto, que se apaga solo al día siguiente.
+
+    Subir `SALES_AGENT_MAX_DAILY_USD` en `.env` para terminar un día se queda subido para
+    siempre, porque nadie se acuerda de bajarlo: al día siguiente el motor gasta el triple
+    sin que nadie lo haya decidido. Esto caduca por fecha, igual que `ig_mix_excepcion`.
+    Devuelve 0.0 si no hay excepción, si ya venció o si el valor está roto.
+    """
+    try:
+        if not database.DB_PATH.exists():
+            return 0.0
+        crudo = (database.get_settings().get("max_usd_excepcion") or "").strip()
+        if not crudo:
+            return 0.0
+        dato = json.loads(crudo)
+        if str(dato.get("hasta") or "") < datetime.now().strftime("%Y-%m-%d"):
+            return 0.0
+        return max(0.0, float(dato.get("usd") or 0.0))
+    except Exception:
+        return 0.0
+
+
 def leer_configuracion(cfg: dict[str, str]) -> dict:
     return {
         "modelo": (cfg.get("SALES_AGENT_MODEL") or "claude-sonnet-5").strip(),
         "max_emails": _entero(cfg, "SALES_AGENT_MAX_EMAILS", 15),
-        "max_usd": _decimal(cfg, "SALES_AGENT_MAX_DAILY_USD", 0.50),
+        "max_usd": max(_decimal(cfg, "SALES_AGENT_MAX_DAILY_USD", 0.50), tope_excepcional_hoy()),
         "tiene_api_key": bool((cfg.get("ANTHROPIC_API_KEY") or "").strip()),
     }
 
@@ -295,7 +322,10 @@ _SENALES_BAJA = (
 # aparte es exactamente como se ve un boletín masivo: el lector lo reconoce antes
 # de leer el correo. Se conserva la palabra BAJA (es el mecanismo de baja que no
 # gasta saldo de IA) pero redactada como la diría alguien escribiendo a mano.
-LINEA_BAJA = "\n\nSi no les aplica me dices BAJA y no insisto más."
+# "te saco de la lista" confesaba que el correo era un envío masivo, justo lo contrario
+# de lo que el texto intenta parecer. Se mantiene la palabra BAJA (es la que el
+# clasificador de respuestas detecta y la salida real del lead) y se cae la lista.
+LINEA_BAJA = "\n\nSi no te sirve, responde BAJA y no te escribo más."
 
 
 def tiene_linea_de_baja(cuerpo: str) -> bool:
@@ -398,9 +428,10 @@ MODELOS_CORREO: tuple[dict[str, str], ...] = (
         "nombre": "Muestra o ejemplo primero",
         "guia": (
             "Asunto de 1-4 palabras. Saludo natural ('Hola [Nombre],'; sin nombre, 'Buen día,' seco, nunca 'señores'). "
-            "Abre mencionando 1 detalle real del dossier ('Pasé por su perfil y vi...'). En una frase corta explica qué "
-            "haces en El Socio para un negocio como el suyo. Cierra ofreciendo mostrar un ejemplo sin compromiso "
-            "y remata con 'Quedo atento, muchas gracias.' (0 exclamaciones). 50-80 palabras."
+            "Abre con 1 detalle real del dossier (un producto, espacio o servicio concreto que ofrecen). En una frase "
+            "directa propón hacerles una prueba tangible sin reunión (ej. con una foto suya devolverles el ejemplo "
+            "armado). Cierra sin pedir perdón ni dar salidas sumisas ('Si te sirve, me mandas una foto y te lo "
+            "muestro hecho. Quedo atento.'). 45-75 palabras, 0 exclamaciones."
         ),
     },
     {
@@ -408,29 +439,32 @@ MODELOS_CORREO: tuple[dict[str, str], ...] = (
         "nombre": "Observación puntual + pregunta de colega",
         "guia": (
             "Asunto de 1-4 palabras. Saludo sobrio ('Hola [Nombre],'; sin nombre, 'Buen día,' seco, nunca 'señores'). "
-            "Abre con una observación concreta sobre lo que viste en su perfil/web ('me surgió la duda de...'), "
-            "sin halagos vacíos. Conecta en 1 frase práctica y cierra con pregunta directa ('¿les funciona para su formato "
-            "o ya lo tienen resuelto?'). Remata con 'Quedo atento, muchas gracias.' (0 exclamaciones). 45-75 palabras."
+            "Abre con una observación concreta sobre lo que viste en su web sin halagos vacíos. Conecta en 1 frase "
+            "práctica con el cuello de botella real de ese rubro y cierra con una sola pregunta directa de colega "
+            "('¿Eso hoy lo resuelven interno o les quita tiempo?'). Sin muletillas de disculpa ('si ahorita no es "
+            "prioridad, cero lío'). 45-75 palabras, 0 exclamaciones."
         ),
     },
     {
         "id": "caso_real",
-        "nombre": "Caso real breve sin cifras",
+        "nombre": "Caso real del mismo sector sin cifras",
         "guia": (
-            "Asunto de 1-4 palabras. Saludo natural de Raymond y presentación breve como Raymond, de El Socio. "
-            "Conecta su negocio (del dossier) con un caso real y concreto que ya resolvimos (ej. motor que edita "
-            "historias automáticas para un bar, marca creada desde cero, registro INVIMA — sin cifras ni inventos). "
-            "Explica en 1 línea cómo aplicaría hoy y pregunta con calma si vale la pena mostrarles cómo funciona. "
-            "Cierra con 'Quedo atento, muchas gracias.' (0 exclamaciones). 55-85 palabras."
+            "Asunto de 1-4 palabras. Saludo natural y presentación breve como Raymond, de El Socio. "
+            "SOLO menciona un caso real si corresponde al MISMO sector del lead (historias automáticas solo para "
+            "restaurantes/bares; ficha técnica solo para confección/ropa; libro en varios idiomas solo para autores). "
+            "PROHIBIDO mezclar el caso de un bar con agencias, productoras u otros sectores: si no hay caso del mismo "
+            "rubro, describe en 1 línea el entregable exacto que les armarías y ofrece mostrar un ejemplo concreto. "
+            "Sin cifras ni disculpas sumisas. 50-80 palabras, 0 exclamaciones."
         ),
     },
     {
         "id": "ultra_breve",
         "nombre": "Nota relámpago desde el celular",
         "guia": (
-            "Estilo ultra directo de Raymond desde el celular (35-55 palabras, asunto de 1-3 palabras, 0 exclamaciones). "
-            "Saludo corto + qué viste en su perfil/web + qué resuelves en El Socio + pregunta liviana "
-            "('¿les sirve ver un ejemplo o ahorita no están en eso? Quedo atento, muchas gracias.'). Cero adornos."
+            "Estilo ultra directo desde el celular (35-55 palabras, asunto de 1-3 palabras, 0 exclamaciones). "
+            "Saludo corto + 1 detalle exacto de su web + el resultado concreto que entregas en El Socio + cierre seco "
+            "ofreciendo mandar un ejemplo armado ('¿Te sirve si te armo una prueba rápida con algo tuyo?'). "
+            "Cero adornos, cero 'si ahorita no es prioridad, cero lío'."
         ),
     },
 )
@@ -788,11 +822,29 @@ def construir_system_prompt() -> str:
         "exceso de longitud o asuntos repetidos el mismo día.\n"
         "- NO escribas firma ('Saludos, El Socio', 'Raymond') ni líneas de baja: el motor agrega la "
         "firma minimalista y el pie de baja una sola vez al enviar.\n"
-        "- Si el dossier demuestra que el negocio NO encaja con El Socio (ej. telecomunicaciones, "
-        "clínica médica sin tienda online, empresa gigante irrelevante), NO envíes correo: llama "
+        "- **Un correo tipo `info@`, `hola@` o `ventas@` NO es motivo para descartar a nadie.** "
+        "En un negocio chico ese buzón lo abre el dueño: un Gmail no tiene departamento, y en "
+        "una agencia de tres personas no hay recepcionista. El 04-dic-2026 había 115 leads "
+        "descartados con la nota 'buzón de empresa, no una persona que decide' — el 71% de todos "
+        "los descartes — y al revisarlos eran cafés, estudios de diseño y agencias pequeñas: "
+        "gente a la que sí había que escribirle. Descarta por el TAMAÑO del negocio (cadena, "
+        "call center, línea de atención, vacantes, varias sedes), nunca por la forma del correo. "
+        "Si no sabes el nombre de la persona, saluda al negocio y ya.\n"
+        "- Si el dossier demuestra que el negocio NO encaja con El Socio (bancos, seguros, medios de "
+        "noticias, hospitales/IPS grandes, gremios, cadenas/centros comerciales, firmas contables/legales, "
+        "competidores que ya venden IA/automatización, o rubro ajeno al nicho), NO envíes correo: llama "
         "`cambiar_etapa` con `no_interesado` explicando por qué.\n"
         "- Autorrespuestas, confirmaciones de `Form Submitted`, mensajes de tokens/códigos de verificación, "
         "tickets automáticos o avisos de sistema NUNCA son leads ni ventas: jamás los respondas ni avises al dueño.\n"
+        "- **Quien escribe es Raymond, hombre: habla SIEMPRE en masculino sobre ti mismo.** "
+        "'quedo atento', 'estoy atento', 'quedo pendiente'. Nunca 'atenta', 'encantada', 'lista'. "
+        "El 04-dic-2026 salieron 6 correos reales firmados 'Quedo atenta' bajo el nombre Raymond "
+        "Vonblon: el lector ve de inmediato que lo escribió una máquina y el correo está perdido.\n"
+        "- **En un PRIMER contacto nunca finjas una conversación que no existió.** Prohibido "
+        "'lo que te comentaba', 'como hablamos', 'retomando', 'te escribí hace unos días' y "
+        "cualquier variante, si es el primer correo a esa persona. Es la marca registrada del "
+        "spam: el lector no recuerda haber hablado contigo, concluye que miente quien escribe, "
+        "y marca el correo. Si es el primer correo, se dice que es el primer correo.\n"
         "- Tienes pocos turnos. Analiza el dossier, redacta algo realmente humano y termina."
     )
     return "\n\n".join(partes)
@@ -866,7 +918,14 @@ class AgenteVentas:
 
     def _log(self, herramienta: str, *, argumentos: str = "", resultado: str = "",
              uso: dict | None = None, costo_usd: float = 0.0, bloqueado: str = "") -> None:
-        if self.dry_run:
+        # `--dry-run --con-api` SÍ llama a la API y SÍ cuesta. No anotarlo dejaba un gasto
+        # REAL invisible para el tope diario y para el panel: el 2026-12-01 se fueron ~0,73 USD
+        # por este agujero probando el prompt podado, sin que nada lo registrara. En seco se
+        # sigue sin tocar la BD, pero lo que se PAGA se anota siempre: un gasto que nadie ve
+        # es un tope que no blinda nada.
+        if self.simulado:
+            return
+        if self.dry_run and not costo_usd:
             return
         u = uso or {}
         database.log_agent_action(
@@ -1022,8 +1081,9 @@ class AgenteVentas:
         fid = database.schedule_followup(self.lead["id"], dias, motivo)
         if fid is None:
             self._log("programar_seguimiento", argumentos=json.dumps(args, ensure_ascii=False),
-                      resultado="rechazado: ya tiene 2 seguimientos")
-            return False, "Este lead ya tiene los 2 seguimientos permitidos. No se programa otro."
+                      resultado=f"rechazado: ya llegó al tope de {database.MAX_FOLLOWUPS_POR_LEAD} seguimientos")
+            return False, (f"Este lead ya tiene los {database.MAX_FOLLOWUPS_POR_LEAD} seguimientos permitidos "
+                           "(4 correos en total). No se programa otro.")
         self._log("programar_seguimiento", argumentos=json.dumps(args, ensure_ascii=False),
                   resultado=f"seguimiento {fid} en {dias} dias")
         self.acciones.append(f"seguimiento programado en {dias} días")
@@ -1057,14 +1117,14 @@ class AgenteVentas:
         if self.dry_run:
             self.acciones.append(f"[dry-run] aviso al dueño: {titulo}")
             return True, "Aviso validado (dry-run: no se notificó)."
-        autopilot_dispatcher.notify_mac_desktop(titulo, resumen)
+        autopilot_dispatcher.avisar_a_raymond(titulo, resumen)
         if self.lead:
             nota = f"{(self.lead.get('notes') or '')} | AVISO {titulo}: {resumen}".strip(" |")
             database.update_lead_stage(self.lead["id"], self.lead.get("stage", "conversando"), notes=nota[:2000])
         self._log("avisar_al_dueno", argumentos=json.dumps(args, ensure_ascii=False),
-                  resultado="notificado en el Mac")
+                  resultado="notificado en el Mac y en el celular")
         self.acciones.append(f"aviso al dueño: {titulo}")
-        return True, "Raymond ya está avisado en su Mac."
+        return True, "Raymond ya está avisado en su Mac y en su celular."
 
     def _tool_pedir_precio_al_dueno(self, args: dict) -> tuple[bool, str]:
         if not self.lead:
@@ -1079,7 +1139,7 @@ class AgenteVentas:
         nota = f"{(self.lead.get('notes') or '')} | PRECIO PENDIENTE -> {resumen}".strip(" |")
         database.update_lead_stage(self.lead["id"], "esperando_precio_dueno", notes=nota[:2000])
         self.lead["stage"] = "esperando_precio_dueno"
-        autopilot_dispatcher.notify_mac_desktop("Cotizar para un lead", encargo[:170])
+        autopilot_dispatcher.avisar_a_raymond("💰 Cotizar para un lead", encargo[:170])
         cuando = (datetime.now() + timedelta(days=1)).replace(hour=9, minute=0, second=0, microsecond=0)
         autopilot_dispatcher.create_calendar_event(
             f"Cotizar: {self.lead.get('company') or self.lead.get('email')}", resumen, cuando,
@@ -1275,6 +1335,33 @@ class AgenteVentas:
         self.estilo_actual = ""
         if es_frio and not es_seguimiento:
             self._enriquecer_lead_si_falta(nicho_efectivo)
+            try:
+                import prospect_hunter  # noqa: PLC0415
+
+                encaja, motivo_encaje = prospect_hunter.evaluar_encaje_lead(
+                    str(self.lead.get("company") or ""),
+                    str(self.lead.get("website") or ""),
+                    str(self.lead.get("dossier") or ""),
+                    nicho_efectivo,
+                )
+            except Exception:
+                encaja, motivo_encaje = True, ""
+            if not encaja:
+                nota = f"{(self.lead.get('notes') or '')} | descartado_encaje ({motivo_encaje})".strip(" |")
+                if not self.dry_run and self.lead.get("id"):
+                    database.update_lead_stage(int(self.lead["id"]), "no_interesado", notes=nota)
+                self._log(
+                    "descarte_encaje",
+                    argumentos=json.dumps({"nicho": nicho_efectivo, "motivo": motivo_encaje}, ensure_ascii=False),
+                    resultado="descartado antes de llamar a la API",
+                )
+                return {
+                    "ok": False,
+                    "motivo": f"fuera_de_nicho:{motivo_encaje}",
+                    "acciones": [f"descartado sin API ({motivo_encaje})"],
+                    "costo_usd": 0.0,
+                    "turnos": 0,
+                }
             modelo_elegido = elegir_modelo_correo(nicho_efectivo)
             self.estilo_actual = str(modelo_elegido["id"])
 
@@ -1304,11 +1391,11 @@ class AgenteVentas:
             )
         if es_seguimiento:
             contexto_lead += (
-                "Esto NO es un primer contacto en frío: es un SEGUIMIENTO programado de un correo "
-                "que ya le escribiste y que todavía no te ha contestado.\n"
+                "Esto NO es un primer contacto en frío: es el ÚNICO SEGUIMIENTO programado (correo 2 de 2) "
+                "de un mensaje que ya le escribiste y no ha contestado.\n"
                 f"Motivo del seguimiento: {motivo_seguimiento[:300]}\n"
                 "Escríbele un correo muy corto (35-55 palabras) que retome lo anterior de forma relajada, "
-                "sin repetir el correo pasado, sin reclamar el silencio y sin firma.")
+                "sin repetir el correo pasado, sin reclamar el silencio y sin firma. NO programes otro seguimiento.")
         elif es_frio:
             bloque_modelo = ""
             if modelo_elegido:
@@ -1318,13 +1405,55 @@ class AgenteVentas:
                     f"{modelo_elegido['guia']}\n"
                     "Mantén siempre la voz sobria y humana de El Socio (cero exageraciones ni trucos grotescos).\n"
                 )
+            mercado_lead = (self.lead.get("mercado") or "CO").strip().upper()
+            guia_mercado = ""
+            if mercado_lead == "USA":
+                guia_mercado = (
+                    "\nMERCADO USA HISPANO: este prospecto opera en Estados Unidos en español. "
+                    "Escríbele en español natural, directo y neutro (sin modismos exclusivos de Colombia ni "
+                    "asumir que está en Medellín/Bogotá). Respeta su tiempo y enfócate en el resultado concreto.\n"
+                )
+            elif mercado_lead == "ES":
+                guia_mercado = (
+                    "\nMERCADO ESPAÑA: este prospecto opera en España. "
+                    "Escríbele en español natural y profesional para España (sin modismos colombianos ni "
+                    "asumir que está en Colombia). Tono cercano pero respetuoso, directo al resultado concreto.\n"
+                )
+            guia_kdp = ""
+            if (nicho_efectivo or "").strip() == "autores-kdp-amazon":
+                guia_kdp = (
+                    "\nÁNGULO PARA AUTORES KDP (el nicho que de verdad se vende hoy):\n"
+                    "- Lo que se ofrece, y NADA más: traducir su libro ya publicado a 4 idiomas "
+                    "(humanizado, sin huella de IA, maquetado y listo para subir a KDP) y mejorarle "
+                    "la portada.\n"
+                    "- REGALO incluido que SÍ debes nombrar con esa palabra: las palabras clave de "
+                    "Amazon investigadas en cada idioma, sin costo. No es traducir las del español: "
+                    "es cómo busca de verdad un lector en ese mercado. Dilo como regalo en primera "
+                    "persona ('te las regalo', 'van incluidas sin costo'), nunca como un extra que "
+                    "se cobra: un bono que el autor no sabe que recibe no cierra ninguna venta.\n"
+                    "- NO MENCIONES NUNCA: Amazon Ads o campañas (no hay resultado propio que lo "
+                    "respalde), Contenido A+, reconstrucción de ficha, embudos ni lanzamiento. Si el "
+                    "autor los pide, se le dice que hoy solo se hace traducción y portada.\n"
+                    "- Gancho de entrada: ofrécele traducir LAS PRIMERAS PÁGINAS DE SU PROPIO LIBRO "
+                    "y mandárselas sin compromiso, para que juzgue la calidad con su texto.\n"
+                    "- Prueba disponible: un libro ya llevado a cinco idiomas en Amazon con portadas, "
+                    "publicado y verificable. Se ofrece como TRABAJO ENTREGADO que puede ir a ver "
+                    "('si quieres te paso el link'), nunca como testimonio de un cliente que pagó.\n"
+                    "- Nunca insinúes que su libro está mal escrito, que vende poco o que la portada "
+                    "es mala. Se habla de los mercados que le faltan, no de errores que cometió.\n"
+                )
             contexto_lead += (
                 "Es primer contacto en frío. Primero analiza el dossier:\n"
-                "1) Si el negocio claramente NO encaja con El Socio (ej. telecom, banco, clínica médica sin tienda online), "
+                "1) Si el negocio claramente NO encaja con El Socio ni con este nicho (banco, seguro, medio de "
+                "noticias, hospital/IPS grande, gremio, cadena gigante o competidor que ya vende IA), "
                 "NO le escribas: llama `cambiar_etapa` con `no_interesado` y explica el motivo.\n"
                 "2) Si SÍ encaja, redacta el correo siguiendo el modelo asignado abajo, usando al menos un detalle "
                 "real del dossier. Asunto humano de 2-5 palabras, sin firma y sin línea de baja manual. "
-                "Luego programa el seguimiento."
+                "Luego programa el siguiente seguimiento en 4-5 días. Un lead admite hasta 3 "
+                "seguimientos (4 correos en total): no te des por vencido en el primer silencio, "
+                "pero tampoco programes más de uno a la vez."
+                + guia_mercado
+                + guia_kdp
                 + bloque_modelo
             )
         else:
@@ -1407,6 +1536,20 @@ class AgenteVentas:
                 })
             mensajes.append({"role": "user", "content": resultados})
 
+            # En frío, el trabajo del turno ES un correo: encolado ése (con su etapa y su
+            # seguimiento, que viajan en el mismo turno), no queda nada que el modelo pueda
+            # decidir. Esa llamada de cierre solo escribía ~110 tokens que nadie lee y
+            # costaba 0.0077 USD por lead: 0.12 USD/día a 15 correos, un cuarto del tope.
+            # Solo en frío: contestándole a alguien interesado el agente sí puede necesitar
+            # otro turno (avisar al dueño, pedir precio), y ahí la llamada vale lo que cuesta.
+            if es_frio and any(
+                ALIAS_HERRAMIENTAS.get(b.get("name", ""), b.get("name", "")) == "enviar_correo"
+                and not r.get("is_error")
+                for b, r in zip(usos_de_tool, resultados)
+            ):
+                razon_fin = "correo_en_frio_encolado"
+                break
+
             # Tope de gasto revisado también dentro del loop: nunca pasarse del saldo.
             if self._gasto_hoy_usd() >= self.conf["max_usd"]:
                 razon_fin = "tope_gasto"
@@ -1418,29 +1561,908 @@ class AgenteVentas:
                 "costo_usd": round(self.costo_corrida, 6), "turnos": self.turno}
 
 
+# ------------------------------------------------------------------ cerebro autónomo de Lui (v2)
+
+MAX_LINEAS_MEMORIA_LUI = 50
+MAX_RESPUESTAS_RECIENTES = 5
+MAX_CHARS_RESPUESTA = 400
+
+HERRAMIENTAS_LUI: list[dict] = [
+    {
+        "name": "leer_estado_y_memoria",
+        "description": (
+            "Lee el contenido actual de MEMORIA_LUI.md (aprendizajes y errores a evitar) "
+            "y ESTADO_LUI.md (última ejecución y pendientes)."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {},
+            "additionalProperties": False,
+        },
+        "strict": True,
+    },
+    {
+        "name": "obtener_leads_pendientes",
+        "description": (
+            "Obtiene los seguimientos vencidos y los leads fríos listos para contactar "
+            "en la base de datos, junto con el cupo diario restante."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "limite": {
+                    "type": "integer",
+                    "description": "Cantidad máxima de leads por grupo (entre 1 y 5).",
+                },
+            },
+            "required": [],
+            "additionalProperties": False,
+        },
+        "strict": True,
+    },
+    {
+        "name": "leer_respuestas_recientes",
+        "description": (
+            "Consulta el buzón IMAP buscando respuestas recientes de leads registrados en SQLite "
+            "o respuestas a hilos enviados por El Socio. Devuelve máximo 5 respuestas compactas "
+            "(remitente, asunto, fecha y cuerpo limpio <= 400 caracteres)."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "limite": {
+                    "type": "integer",
+                    "description": "Cantidad máxima de respuestas a devolver (entre 1 y 5).",
+                },
+            },
+            "required": [],
+            "additionalProperties": False,
+        },
+        "strict": True,
+    },
+    {
+        "name": "revisar_borrador",
+        "description": (
+            "Envía el borrador de un correo a un editor de ventas estricto (Sonnet) para "
+            "verificar si suena humano, directo y sin relleno ni cifras. Devuelve APROBADO "
+            "o RECHAZADO con correcciones. Es OBLIGATORIO obtener APROBADO antes de enviar_correo."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "texto_correo": {
+                    "type": "string",
+                    "description": "Texto completo del borrador (asunto y cuerpo).",
+                },
+                "contexto_lead": {
+                    "type": "string",
+                    "description": "Resumen del lead (empresa, nicho, mercado, dossier o etapa).",
+                },
+            },
+            "required": ["texto_correo", "contexto_lead"],
+            "additionalProperties": False,
+        },
+        "strict": True,
+    },
+    {
+        "name": "enviar_correo",
+        "description": (
+            "Encola un correo real para el destinatario. SOLO funciona si el borrador ya "
+            "pasó revisar_borrador con veredicto APROBADO en este ciclo."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "destinatario": {"type": "string", "description": "Correo electrónico del lead."},
+                "asunto": {"type": "string", "description": "Asunto corto (1-5 palabras, sin !)."},
+                "cuerpo": {"type": "string", "description": "Cuerpo aprobado, sin firma ni línea de baja."},
+            },
+            "required": ["destinatario", "asunto", "cuerpo"],
+            "additionalProperties": False,
+        },
+        "strict": True,
+    },
+    {
+        "name": "actualizar_memoria",
+        "description": (
+            "Actualiza ESTADO_LUI.md con lo hecho y pendiente en este ciclo, y registra "
+            "en MEMORIA_LUI.md un aprendizaje nuevo consolidado (MEMORIA_LUI.md nunca supera 50 líneas)."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "nuevo_estado": {
+                    "type": "string",
+                    "description": "Resumen concreto de qué hiciste en este ciclo y qué queda pendiente.",
+                },
+                "aprendizaje": {
+                    "type": "string",
+                    "description": "Aprendizaje concreto, objeción real o argumento ganador (vacío si no hay nada nuevo).",
+                },
+            },
+            "required": ["nuevo_estado", "aprendizaje"],
+            "additionalProperties": False,
+        },
+        "strict": True,
+    },
+    {
+        "name": "llamar_emergencia",
+        "description": (
+            "Activa una llamada telefónica real a Raymond desde la SIM del Galaxy S5. "
+            "SOLO usar si hay intención clara de compra inmediata, pedido de llamada urgente, "
+            "fallo técnico repetido o bloqueo de cuenta."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "motivo": {
+                    "type": "string",
+                    "description": "Motivo concreto y urgente de la llamada.",
+                },
+            },
+            "required": ["motivo"],
+            "additionalProperties": False,
+        },
+        "strict": True,
+    },
+]
+
+
+def es_dry_run_activo(flag_cli: bool = False) -> bool:
+    """True si `--dry-run` está activo o `DRY_RUN=true/1/yes/si` en el entorno."""
+    if flag_cli:
+        return True
+    val = (os.environ.get("DRY_RUN") or "").strip().lower()
+    return val in ("1", "true", "yes", "si", "sí", "on")
+
+
+def _escribir_texto_atomico(ruta: Path, contenido: str) -> None:
+    ruta.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=f".{ruta.name}_", suffix=".tmp", dir=str(ruta.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(contenido)
+        os.replace(tmp, ruta)
+    except Exception:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def _huella_borrador(texto: str) -> str:
+    normalizado = re.sub(r"\s+", " ", (texto or "").strip()).lower()
+    return hashlib.sha256(normalizado.encode("utf-8")).hexdigest()[:24]
+
+
+_RE_CORTE_CITA = re.compile(
+    r"^(?:"
+    r"el\s+.{4,80}\s+escribi[oó]:|"
+    r"on\s+.{4,80}\s+wrote:|"
+    r"-{2,}\s*(?:original message|mensaje original|forwarded message)\s*-{2,}|"
+    r"(?:from|de):\s+.+@.+|"
+    r"--\s*$|"
+    r"enviado desde mi\b|"
+    r"sent from my\b|"
+    r"obtener outlook\b|"
+    r"get outlook\b"
+    r")",
+    re.IGNORECASE,
+)
+
+
+_RE_CORTE_INLINE = re.compile(
+    r"(?:\s+(?:on\s+.{4,80}\s+wrote:|el\s+.{4,80}\s+escribi[oó]:|-{2,}\s*(?:original message|mensaje original)\s*-{2,}|enviado desde mi\b|sent from my\b))",
+    re.IGNORECASE,
+)
+
+
+def limpiar_cuerpo_respuesta(texto: str, max_chars: int = MAX_CHARS_RESPUESTA) -> str:
+    """Limpia hilos citados y firmas largas y trunca a `max_chars` (400 por defecto)."""
+    lineas_limpias: list[str] = []
+    for raw in (texto or "").replace("\r\n", "\n").splitlines():
+        s = raw.strip()
+        if not s:
+            if lineas_limpias and lineas_limpias[-1] != "":
+                lineas_limpias.append("")
+            continue
+        if s.startswith(">"):
+            break
+        if _RE_CORTE_CITA.match(s):
+            break
+        lineas_limpias.append(s)
+    limpio = re.sub(r"\n{3,}", "\n\n", "\n".join(lineas_limpias)).strip()
+    m_inline = _RE_CORTE_INLINE.search(limpio)
+    if m_inline:
+        limpio = limpio[: m_inline.start()].strip()
+    limpio = re.sub(r"[ \t]{2,}", " ", limpio)
+    if len(limpio) <= max_chars:
+        return limpio
+    return limpio[: max(1, max_chars - 1)].rstrip() + "…"
+
+
+def _podar_memoria_md(contenido: str, max_lineas: int = MAX_LINEAS_MEMORIA_LUI) -> str:
+    """Garantiza que MEMORIA_LUI.md nunca supere `max_lineas` (50) consolidando líneas viejas."""
+    lineas = (contenido or "").splitlines()
+    if len(lineas) <= max_lineas:
+        return "\n".join(lineas).rstrip() + "\n"
+
+    # Conserva encabezados/reglas fijas al inicio y los aprendizajes más recientes al final.
+    indice_hist = -1
+    for i, ln in enumerate(lineas):
+        if ln.strip().lower().startswith("## historial de aprendizajes"):
+            indice_hist = i
+            break
+
+    if indice_hist != -1:
+        prefijo = lineas[: indice_hist + 1]
+        entradas = [ln for ln in lineas[indice_hist + 1 :] if ln.strip()]
+        espacio = max(1, max_lineas - len(prefijo) - 1)
+        if len(entradas) > espacio:
+            descartadas = len(entradas) - espacio
+            resumen = f"- [consolidado] {descartadas} aprendizaje(s) antiguo(s) compactado(s)."
+            recortadas = prefijo + [resumen] + entradas[-espacio:]
+            return "\n".join(recortadas[:max_lineas]).rstrip() + "\n"
+
+    # Fallback general: primeras 12 líneas de cabecera + las más recientes hasta max_lineas.
+    cabecera = lineas[: min(12, max_lineas // 3)]
+    resto = max(1, max_lineas - len(cabecera))
+    return "\n".join(cabecera + lineas[-resto:]).rstrip() + "\n"
+
+
+def construir_system_prompt_lui() -> str:
+    """System prompt del cerebro autónomo de Lui: socio estratégico, directo y disciplinado."""
+    base = construir_system_prompt()
+    identidad_lui = (
+        "## Identidad y Protocolo del Cerebro Autónomo (Lui v2)\n"
+        "Eres **Lui**, el socio de negocios autónomo de El Socio. Eres estratégico, directo, "
+        "sobrio y enfocado en resultados reales — nunca un bot que ejecuta por inercia.\n\n"
+        "### Cómo operas en cada ciclo (máximo 5 iteraciones):\n"
+        "1. **Piensa antes de actuar:** antes de invocar cualquier herramienta, escribe en 1-2 frases "
+        "breves cuál es la acción de MAYOR impacto en este ciclo y por qué.\n"
+        "2. **Memoria y respuestas primero:** lee tu estado y memoria (`leer_estado_y_memoria`). "
+        "Si fuiste despertado por un **evento** (correo nuevo o alerta), PRIORIZA llamar "
+        "`leer_respuestas_recientes()` antes que prospectar en frío.\n"
+        "3. **Criterio real (cero acciones forzadas):** si no hay ningún lead valioso, falta contexto "
+        "o el cupo está cubierto, NO fuerces un envío. Actualiza tu estado con `actualizar_memoria` "
+        "explicando por qué decidiste no enviar nada y termina.\n"
+        "4. **Revisión editorial obligatoria:** antes de llamar a `enviar_correo`, SIEMPRE pasa el "
+        "borrador por `revisar_borrador`. Si devuelve RECHAZADO, aplica las correcciones y vuelve a "
+        "revisar (o descarta el envío). Nunca envíes un correo sin veredicto APROBADO.\n"
+        "5. **Cierre y poda de memoria:** al terminar tu acción principal, llama `actualizar_memoria` "
+        "registrando en `MEMORIA_LUI.md` objeciones reales o argumentos que sí generaron respuesta. "
+        "`MEMORIA_LUI.md` NUNCA debe superar 50 líneas: escribe aprendizajes sintéticos y consolida.\n"
+        "6. **Regla estricta de `llamar_emergencia` (SIM):** SOLO puedes usar `llamar_emergencia` "
+        "si una respuesta muestra **intención clara de compra inmediata o pide llamada urgente**, "
+        "o si detectas un **fallo técnico repetido** o **bloqueo de cuenta**. Jamás la uses para "
+        "reportes rutinarios.\n"
+        "7. **Marca hacia afuera:** en todo correo el cliente habla con **El Socio** (Raymond, en "
+        "masculino: 'quedo atento'). El nombre 'Lui' nunca aparece frente a un cliente."
+    )
+    return f"{identidad_lui}\n\n{base}"
+
+
+class CerebroAutonomoLui:
+    """Bucle de agente autónomo nativo (Anthropic Tool Use, máx 5 iteraciones, 0 frameworks)."""
+
+    def __init__(
+        self,
+        cfg: dict[str, str],
+        *,
+        dry_run: bool | None = None,
+        max_iteraciones: int = MAX_ITERACIONES_AUTONOMO,
+        memoria_path: Path | None = None,
+        estado_path: Path | None = None,
+        verbose: bool = True,
+    ):
+        self.cfg = cfg
+        self.dry_run = es_dry_run_activo(bool(dry_run)) if dry_run is not None else es_dry_run_activo(False)
+        self.conf = leer_configuracion(cfg)
+        self.modelo = self.conf["modelo"]
+        self.max_iteraciones = max(1, min(MAX_ITERACIONES_AUTONOMO, int(max_iteraciones)))
+        self.memoria_path = memoria_path or MEMORIA_LUI_FILE
+        self.estado_path = estado_path or ESTADO_LUI_FILE
+        self.verbose = verbose
+        self.iteracion = 0
+        self.costo_corrida = 0.0
+        self.acciones: list[str] = []
+        self.traza: list[dict] = []
+        self._borradores_aprobados: set[str] = set()
+
+    def _emitir(self, linea: str) -> None:
+        if self.verbose:
+            print(linea, flush=True)
+
+    def _gasto_hoy_usd(self) -> float:
+        base = database.agent_cost_today_usd() if database.DB_PATH.exists() else 0.0
+        return base + (self.costo_corrida if self.dry_run else 0.0)
+
+    def _log(self, herramienta: str, *, argumentos: str = "", resultado: str = "",
+             uso: dict | None = None, costo_usd: float = 0.0, bloqueado: str = "") -> None:
+        if self.dry_run and not costo_usd:
+            return
+        if not database.DB_PATH.exists():
+            return
+        u = uso or {}
+        try:
+            database.log_agent_action(
+                lead_id=None,
+                turno=self.iteracion,
+                modelo=self.modelo,
+                herramienta=f"lui_v2:{herramienta}",
+                argumentos=argumentos[:1500],
+                resultado=resultado[:1500],
+                tokens_entrada=int(u.get("input_tokens", 0)),
+                tokens_salida=int(u.get("output_tokens", 0)),
+                tokens_cache_creacion=int(u.get("cache_creation_input_tokens", 0)),
+                tokens_cache_lectura=int(u.get("cache_read_input_tokens", 0)),
+                costo_usd=costo_usd,
+                bloqueado_por_guarda=bloqueado,
+            )
+        except Exception:
+            pass
+
+    # --- herramientas del agente autónomo -------------------------------
+
+    def _tool_leer_estado_y_memoria(self) -> tuple[bool, str]:
+        memoria = (
+            self.memoria_path.read_text(encoding="utf-8")[:4000]
+            if self.memoria_path.is_file()
+            else "(MEMORIA_LUI.md aún no existe)"
+        )
+        estado = (
+            self.estado_path.read_text(encoding="utf-8")[:2500]
+            if self.estado_path.is_file()
+            else "(ESTADO_LUI.md aún no existe)"
+        )
+        salida = f"=== ESTADO_LUI.md ===\n{estado}\n\n=== MEMORIA_LUI.md ===\n{memoria}"
+        self.acciones.append("leyó estado y memoria")
+        return True, salida
+
+    def _tool_obtener_leads_pendientes(self, args: dict) -> tuple[bool, str]:
+        limite = max(1, min(5, int(args.get("limite") or 4)))
+        if not database.DB_PATH.exists():
+            return True, json.dumps({"seguimientos": [], "leads_frios": [], "nota": "BD no inicializada"},
+                                    ensure_ascii=False)
+        seguimientos = []
+        for seg in database.list_due_followups(limit=limite):
+            lead = database.get_lead_by_id(seg.get("lead_id"))
+            if not lead or str(lead.get("stage") or "").lower() in ETAPAS_CERRADAS or int(lead.get("bounced") or 0) == 1:
+                continue
+            seguimientos.append({
+                "followup_id": seg.get("id"),
+                "lead_id": lead.get("id"),
+                "email": lead.get("email"),
+                "company": lead.get("company") or "",
+                "nicho": lead.get("nicho") or "",
+                "mercado": lead.get("mercado") or "CO",
+                "stage": lead.get("stage") or "",
+                "motivo": (seg.get("motivo") or "")[:180],
+                "dossier": (lead.get("dossier") or "")[:260],
+            })
+
+        frios = []
+        for lead in database.list_cold_leads_for_agent(limit=limite):
+            frios.append({
+                "lead_id": lead.get("id"),
+                "email": lead.get("email"),
+                "company": lead.get("company") or "",
+                "nicho": lead.get("nicho") or "",
+                "mercado": lead.get("mercado") or "CO",
+                "stage": lead.get("stage") or "nuevo_lead",
+                "website": lead.get("website") or "",
+                "dossier": (lead.get("dossier") or "")[:260],
+            })
+
+        encolados_hoy = database.agent_emails_queued_today()
+        payload = {
+            "cupo_correos_hoy": f"{encolados_hoy}/{self.conf['max_emails']}",
+            "gasto_hoy_usd": round(self._gasto_hoy_usd(), 4),
+            "tope_hoy_usd": self.conf["max_usd"],
+            "seguimientos_vencidos": seguimientos,
+            "leads_frios_listos": frios,
+        }
+        self.acciones.append(f"consultó pendientes ({len(seguimientos)} seguimientos, {len(frios)} fríos)")
+        return True, json.dumps(payload, ensure_ascii=False, indent=2)
+
+    def _tool_revisar_borrador(self, args: dict) -> tuple[bool, str]:
+        texto_correo = (args.get("texto_correo") or "").strip()
+        contexto_lead = (args.get("contexto_lead") or "").strip()
+        if not texto_correo:
+            return False, "RECHAZADO: texto_correo está vacío."
+
+        # 1) Guardas deterministas (0 tokens): precios/cifras/links prohibidos
+        motivos_precio = revisar_guarda_precios(texto_correo)
+        if motivos_precio:
+            detalle = "; ".join(motivos_precio[:5])
+            self._log("revisar_borrador", resultado="RECHAZADO guarda_precios", bloqueado=detalle)
+            return True, f"RECHAZADO (guarda de precios): {detalle}. Reescribe sin cifras, precios ni links de pago."
+
+        # Separar asunto si viene marcado en la primera línea ("Asunto: ...")
+        asunto_detectado = ""
+        cuerpo_detectado = texto_correo
+        lineas = texto_correo.splitlines()
+        if lineas and lineas[0].lower().startswith("asunto:"):
+            asunto_detectado = lineas[0].split(":", 1)[1].strip()
+            cuerpo_detectado = "\n".join(lineas[1:]).strip()
+
+        defectos = revisar_calidad_humana(
+            asunto_detectado or "duda rapida",
+            cuerpo_detectado or texto_correo,
+            es_frio=True,
+        )
+        if defectos:
+            detalle = "; ".join(defectos[:5])
+            self._log("revisar_borrador", resultado="RECHAZADO calidad_humana", bloqueado=detalle)
+            return True, f"RECHAZADO (calidad humana): {detalle}. Hazlo corto, directo, sin clichés ni relleno."
+
+        # 2) Llamado rápido a Sonnet con rol de editor de ventas estricto
+        api_key = (self.cfg.get("ANTHROPIC_API_KEY") or "").strip()
+        if not api_key:
+            return False, "RECHAZADO: falta ANTHROPIC_API_KEY para la revisión editorial."
+
+        if self._gasto_hoy_usd() >= self.conf["max_usd"]:
+            return False, "RECHAZADO: tope diario de gasto USD alcanzado."
+
+        prompt_editor = (
+            "Eres un editor de ventas implacable para El Socio (voz real de Raymond: hombre, sobrio, "
+            "directo, sin adulación, sin relleno, sin clichés de IA, sin signos '!', sin emojis, "
+            "sin cifras ni precios, sin firma ni línea de baja manual).\n"
+            "Evalúa el borrador frente al contexto del lead.\n"
+            "Responde ÚNICAMENTE empezando con la palabra exacta `APROBADO` (si está listo para enviar) "
+            "o `RECHAZADO:` seguido de 1 a 3 correcciones concretas y accionables."
+        )
+        cuerpo_api = {
+            "model": self.modelo,
+            "max_tokens": 400,
+            "system": prompt_editor,
+            "messages": [{
+                "role": "user",
+                "content": f"CONTEXTO DEL LEAD:\n{contexto_lead[:1200]}\n\nBORRADOR:\n{texto_correo[:2000]}",
+            }],
+            "output_config": {"effort": "low"},
+        }
+        try:
+            resp = llamar_api(api_key, cuerpo_api)
+        except ErrorAPI as err:
+            self._log("revisar_borrador", resultado=f"error_api: {err}")
+            return False, f"No se pudo completar la revisión editorial (API: {err})."
+
+        uso = resp.get("usage", {}) or {}
+        costo = calcular_costo_usd(self.modelo, uso)
+        self.costo_corrida += costo
+        veredicto = "\n".join(
+            b.get("text", "") for b in (resp.get("content") or []) if b.get("type") == "text"
+        ).strip()
+        aprobado = veredicto.upper().startswith("APROBADO")
+        if aprobado:
+            self._borradores_aprobados.add(_huella_borrador(cuerpo_detectado or texto_correo))
+            self._borradores_aprobados.add(_huella_borrador(texto_correo))
+        self._log("revisar_borrador", resultado=veredicto[:300], uso=uso, costo_usd=costo)
+        self.acciones.append(f"revisar_borrador -> {'APROBADO' if aprobado else 'RECHAZADO'}")
+        if self.dry_run:
+            self._emitir(f"  [EDITOR] {veredicto}")
+        return True, veredicto or "RECHAZADO: respuesta vacía del editor."
+
+    def _tool_enviar_correo(self, args: dict) -> tuple[bool, str]:
+        destinatario = (args.get("destinatario") or "").strip().lower()
+        asunto = (args.get("asunto") or "").strip()
+        cuerpo = (args.get("cuerpo") or "").strip()
+        if not destinatario or "@" not in destinatario:
+            return False, "Destinatario inválido."
+        if not asunto or not cuerpo:
+            return False, "Falta asunto o cuerpo."
+
+        # Exigir revisión editorial previa APROBADA en este ciclo
+        combinado = f"Asunto: {asunto}\n{cuerpo}"
+        if (
+            _huella_borrador(cuerpo) not in self._borradores_aprobados
+            and _huella_borrador(combinado) not in self._borradores_aprobados
+        ):
+            return False, (
+                "BLOQUEADO: debes pasar este correo por `revisar_borrador` y recibir APROBADO "
+                "antes de llamar a `enviar_correo`."
+            )
+
+        motivos = revisar_guarda_precios(asunto, cuerpo)
+        if motivos:
+            detalle = "; ".join(motivos[:5])
+            return False, f"BLOQUEADO por guarda de precios: {detalle}."
+
+        asuntos_hoy = []
+        if database.DB_PATH.exists():
+            try:
+                asuntos_hoy = database.list_recent_subjects_today()
+            except Exception:
+                asuntos_hoy = []
+        defectos = revisar_calidad_humana(asunto, cuerpo, es_frio=True, asuntos_recientes=asuntos_hoy)
+        if defectos:
+            return False, f"BLOQUEADO por calidad humana: {'; '.join(defectos[:5])}."
+
+        lead = database.get_lead_by_email(destinatario) if database.DB_PATH.exists() else None
+        if lead:
+            etapa = str(lead.get("stage") or "").lower()
+            if etapa in ETAPAS_CERRADAS or int(lead.get("bounced") or 0) == 1:
+                return False, f"Lead cerrado o rebotado ({etapa}). No se puede enviar."
+
+        if database.DB_PATH.exists() and database.already_emailed_today(destinatario):
+            return False, "Ya se encoló o envió un correo hoy a esta dirección."
+
+        if database.DB_PATH.exists() and database.agent_emails_queued_today() >= self.conf["max_emails"]:
+            return False, f"Tope diario de correos alcanzado ({self.conf['max_emails']})."
+
+        cuerpo_final = normalizar_cuerpo_correo(cuerpo, es_frio=True)
+        if self.dry_run:
+            self._emitir(
+                f"  [DRY_RUN] ENVIARÍA CORREO -> {destinatario}\n"
+                f"            Asunto: {asunto}\n"
+                f"            Cuerpo:\n{cuerpo_final}\n"
+            )
+            self.acciones.append(f"[DRY_RUN] correo simulado a {destinatario} | {asunto}")
+            return True, f"[DRY_RUN] Correo validado hacia {destinatario} (no encolado ni enviado)."
+
+        job_id = database.enqueue_email(
+            recipient=destinatario,
+            subject=asunto,
+            body=cuerpo_final,
+            nicho=(lead or {}).get("nicho", ""),
+        )
+        if lead and str(lead.get("stage") or "") == "nuevo_lead" and lead.get("id"):
+            database.update_lead_stage(int(lead["id"]), "contactado")
+        self._log(
+            "enviar_correo",
+            argumentos=json.dumps({"destinatario": destinatario, "asunto": asunto}, ensure_ascii=False),
+            resultado=f"encolado job {job_id}",
+        )
+        self.acciones.append(f"correo encolado (job {job_id}) a {destinatario}")
+        return True, f"Correo encolado correctamente (job {job_id}) para {destinatario}."
+
+    def _tool_leer_respuestas_recientes(self, args: dict) -> tuple[bool, str]:
+        import email as _email_mod  # noqa: PLC0415
+        import imaplib as _imaplib  # noqa: PLC0415
+        from email.utils import parseaddr as _parseaddr  # noqa: PLC0415
+
+        limite = max(1, min(MAX_RESPUESTAS_RECIENTES, int(args.get("limite") or MAX_RESPUESTAS_RECIENTES)))
+        user = (self.cfg.get("SMTP_USER") or "").strip()
+        password = (self.cfg.get("SMTP_PASS") or "").strip()
+        imap_host = (self.cfg.get("IMAP_HOST") or "").strip() or (
+            "imap.gmail.com" if "gmail" in (self.cfg.get("SMTP_HOST") or "").lower() else ""
+        )
+        if not (user and password and imap_host):
+            return True, json.dumps({"respuestas": [], "nota": "IMAP no configurado en .env"}, ensure_ascii=False)
+
+        # Conjunto de destinatarios a los que ya les escribimos en outbox (para detectar hilos)
+        enviados: set[str] = set()
+        if database.DB_PATH.exists():
+            try:
+                with database._conn() as conn:
+                    rows = conn.execute("SELECT DISTINCT LOWER(TRIM(recipient)) FROM outbox").fetchall()
+                    enviados = {str(r[0] or "").strip().lower() for r in rows if r and r[0]}
+            except Exception:
+                enviados = set()
+
+        respuestas: list[dict[str, str]] = []
+        try:
+            with _imaplib.IMAP4_SSL(imap_host, 993, timeout=15) as imap:
+                imap.login(user, password)
+                # En DRY_RUN=true (y en general para no alterar estado), solo lectura + BODY.PEEK[]
+                imap.select("INBOX", readonly=True if self.dry_run else False)
+                status, data = imap.search(None, "ALL")
+                if status != "OK" or not data or not data[0]:
+                    return True, json.dumps({"respuestas": [], "modo_peek": self.dry_run}, ensure_ascii=False)
+                msg_ids = data[0].split()[-30:]
+                fetch_cmd = "(BODY.PEEK[])" if self.dry_run else "(BODY.PEEK[])"
+                for msg_num in reversed(msg_ids):
+                    if len(respuestas) >= limite:
+                        break
+                    st, msg_data = imap.fetch(msg_num, fetch_cmd)
+                    if st != "OK" or not msg_data or not isinstance(msg_data[0], tuple):
+                        continue
+                    msg = _email_mod.message_from_bytes(msg_data[0][1])
+                    _, remitente = _parseaddr(msg.get("From") or "")
+                    remitente = remitente.strip().lower()
+                    if not remitente or remitente == user.lower():
+                        continue
+                    lead = database.get_lead_by_email(remitente) if database.DB_PATH.exists() else None
+                    asunto = autopilot_dispatcher._decode_mime_header(msg.get("Subject") or "")
+                    es_hilo_nuestro = remitente in enviados or asunto.lower().startswith(("re:", "rv:", "fwd:"))
+                    if not lead and not es_hilo_nuestro:
+                        continue
+                    cuerpo_raw = autopilot_dispatcher._extract_text_snippet(msg)
+                    if autopilot_dispatcher.es_correo_automatico(asunto, cuerpo_raw, sender_email=remitente):
+                        continue
+                    respuestas.append({
+                        "remitente": remitente,
+                        "empresa": (lead or {}).get("company") or "",
+                        "asunto": asunto[:120],
+                        "fecha": (msg.get("Date") or "")[:40],
+                        "cuerpo": limpiar_cuerpo_respuesta(cuerpo_raw, max_chars=MAX_CHARS_RESPUESTA),
+                    })
+                    if not self.dry_run:
+                        msg_id = (msg.get("Message-ID") or "").strip() or f"imap-{msg_num.decode(errors='ignore')}"
+                        if database.DB_PATH.exists():
+                            database.mark_imap_processed(msg_id)
+                        try:
+                            imap.store(msg_num, "+FLAGS", "\\Seen")
+                        except Exception:
+                            pass
+        except Exception as err:
+            return False, f"Error consultando IMAP: {err}"
+
+        self.acciones.append(f"leyó {len(respuestas)} respuesta(s) reciente(s)" + (" [PEEK]" if self.dry_run else ""))
+        return True, json.dumps(
+            {"respuestas": respuestas, "modo_peek": self.dry_run, "total": len(respuestas)},
+            ensure_ascii=False,
+            indent=2,
+        )
+
+    def _tool_actualizar_memoria(self, args: dict) -> tuple[bool, str]:
+        nuevo_estado = (args.get("nuevo_estado") or "").strip()
+        aprendizaje = (args.get("aprendizaje") or "").strip()
+        if not nuevo_estado:
+            return False, "nuevo_estado no puede ir vacío."
+
+        ahora = datetime.now().strftime("%Y-%m-%d %H:%M")
+        contenido_estado = (
+            "# Estado de Lui (Última Ejecución)\n\n"
+            f"- **Última ejecución:** {ahora}\n"
+            f"- **Resumen y pendientes:**\n{nuevo_estado}\n"
+        )
+        if self.dry_run:
+            self._emitir(f"  [DRY_RUN] ACTUALIZARÍA ESTADO_LUI.md:\n{nuevo_estado}")
+            if aprendizaje:
+                self._emitir(f"  [DRY_RUN] AGREGARÍA A MEMORIA_LUI.md (máx {MAX_LINEAS_MEMORIA_LUI} líneas): - [{ahora}] {aprendizaje}")
+            self.acciones.append("[DRY_RUN] memoria/estado simulados")
+            return True, "[DRY_RUN] Actualización de estado y memoria simulada (archivos intactos)."
+
+        _escribir_texto_atomico(self.estado_path, contenido_estado)
+        if aprendizaje:
+            previo = (
+                self.memoria_path.read_text(encoding="utf-8").rstrip()
+                if self.memoria_path.is_file()
+                else "# Memoria de Lui (Aprendizajes Comerciales)\n\n## Historial de aprendizajes"
+            )
+            nuevo_mem = _podar_memoria_md(f"{previo}\n- [{ahora}] {aprendizaje}\n", MAX_LINEAS_MEMORIA_LUI)
+            _escribir_texto_atomico(self.memoria_path, nuevo_mem)
+
+        self._log("actualizar_memoria", resultado="ESTADO_LUI.md y MEMORIA_LUI.md actualizados")
+        self.acciones.append("memoria y estado actualizados")
+        return True, "ESTADO_LUI.md y MEMORIA_LUI.md actualizados (memoria podada <= 50 líneas)."
+
+    def _cooldown_llamada_min(self) -> int:
+        raw = (os.environ.get("LUI_CALL_COOLDOWN_MIN") or self.cfg.get("LUI_CALL_COOLDOWN_MIN") or "60").strip()
+        try:
+            return max(1, int(raw))
+        except ValueError:
+            return 60
+
+    def _tool_llamar_emergencia(self, args: dict) -> tuple[bool, str]:
+        motivo = (args.get("motivo") or "").strip()[:200]
+        if not motivo:
+            return False, "Debes indicar un motivo concreto para la llamada de emergencia."
+
+        cooldown_min = self._cooldown_llamada_min()
+        ahora = time.time()
+        ultima_ts = 0.0
+        if database.DB_PATH.exists():
+            try:
+                raw_ts = (database.get_settings().get("lui_ultima_llamada_sim_ts") or "").strip()
+                ultima_ts = float(raw_ts) if raw_ts else 0.0
+            except Exception:
+                ultima_ts = 0.0
+
+        if ultima_ts > 0.0 and (ahora - ultima_ts) < cooldown_min * 60:
+            hace_min = max(0, int((ahora - ultima_ts) // 60))
+            aviso = (
+                f"COOLDOWN_ACTIVO: ya se realizó una llamada hace {hace_min} min. "
+                "Registra el incidente en ESTADO_LUI.md sin reintentar."
+            )
+            if self.dry_run:
+                self._emitir(f"  [DRY_RUN] {aviso}")
+            self._log("llamar_emergencia", argumentos=motivo, resultado=aviso, bloqueado="cooldown_sim")
+            self.acciones.append(f"llamada SIM bloqueada ({hace_min}/{cooldown_min} min)")
+            return False, aviso
+
+        if self.dry_run:
+            self._emitir(f"  [DRY_RUN] ACTIVARÍA LLAMADA DE EMERGENCIA POR SIM | Motivo: {motivo}")
+            self.acciones.append(f"[DRY_RUN] llamada SIM simulada: {motivo}")
+            return True, f"[DRY_RUN] Llamada de emergencia SIM simulada (no se marcó). Motivo: {motivo}"
+
+        import alertas_lui  # noqa: PLC0415
+
+        res = alertas_lui.llamar_emergencia_raymond(motivo)
+        self._log("llamar_emergencia", argumentos=motivo, resultado=json.dumps(res, ensure_ascii=False))
+        self.acciones.append(f"llamada SIM: {res}")
+        if res.get("ok"):
+            if database.DB_PATH.exists():
+                try:
+                    database.update_settings({"lui_ultima_llamada_sim_ts": str(ahora)})
+                except Exception:
+                    pass
+            return True, f"Llamada de emergencia activada hacia {res.get('numero')}."
+        return False, f"No se pudo activar la llamada SIM: {res.get('motivo') or res.get('stderr') or 'error'}."
+
+    def ejecutar_herramienta(self, nombre: str, args: dict) -> tuple[bool, str]:
+        try:
+            if nombre == "leer_estado_y_memoria":
+                return self._tool_leer_estado_y_memoria()
+            if nombre == "obtener_leads_pendientes":
+                return self._tool_obtener_leads_pendientes(args)
+            if nombre == "leer_respuestas_recientes":
+                return self._tool_leer_respuestas_recientes(args)
+            if nombre == "revisar_borrador":
+                return self._tool_revisar_borrador(args)
+            if nombre == "enviar_correo":
+                return self._tool_enviar_correo(args)
+            if nombre == "actualizar_memoria":
+                return self._tool_actualizar_memoria(args)
+            if nombre == "llamar_emergencia":
+                return self._tool_llamar_emergencia(args)
+        except Exception as err:
+            return False, f"Error ejecutando {nombre}: {err}"
+        return False, f"Herramienta desconocida: '{nombre}'."
+
+    # --- bucle principal ------------------------------------------------
+
+    def correr_ciclo(self, instruccion_extra: str = "") -> dict:
+        if not self.conf["tiene_api_key"]:
+            return {
+                "ok": False,
+                "motivo": "Falta ANTHROPIC_API_KEY en .env.",
+                "dry_run": self.dry_run,
+                "iteraciones": 0,
+                "costo_usd": 0.0,
+                "acciones": [],
+            }
+        if self._gasto_hoy_usd() >= self.conf["max_usd"]:
+            return {
+                "ok": False,
+                "motivo": f"Tope diario de gasto alcanzado ({self._gasto_hoy_usd():.4f}/{self.conf['max_usd']:.2f} USD).",
+                "dry_run": self.dry_run,
+                "iteraciones": 0,
+                "costo_usd": 0.0,
+                "acciones": [],
+            }
+
+        system_prompt = construir_system_prompt_lui()
+        prompt_inicio = (
+            f"Inicio de ciclo autónomo ({datetime.now().strftime('%Y-%m-%d %H:%M')}). "
+            f"Modo: {'DRY_RUN (simulación segura: razona real, no envía correos ni llama SIM)' if self.dry_run else 'PRODUCCIÓN'}.\n"
+            "Sigue tu protocolo: lee tu estado y memoria, consulta leads pendientes, decide "
+            "cuál es la acción de mayor impacto hoy (o ninguna si no vale la pena), revisa "
+            "cualquier borrador antes de enviarlo y cierra actualizando tu memoria."
+        )
+        if instruccion_extra.strip():
+            prompt_inicio += f"\nInstrucción adicional del dueño: {instruccion_extra.strip()}"
+
+        mensajes: list[dict] = [{"role": "user", "content": prompt_inicio}]
+        api_key = (self.cfg.get("ANTHROPIC_API_KEY") or "").strip()
+        razon_fin = "max_iteraciones"
+
+        if self.dry_run:
+            self._emitir("=== LUI CEREBRO V2 [DRY_RUN=true] ===")
+
+        while self.iteracion < self.max_iteraciones:
+            self.iteracion += 1
+            cuerpo = {
+                "model": self.modelo,
+                "max_tokens": 3072,
+                "system": [{"type": "text", "text": system_prompt,
+                            "cache_control": {"type": "ephemeral"}}],
+                "tools": HERRAMIENTAS_LUI,
+                "messages": mensajes,
+                "output_config": {"effort": "medium"},
+            }
+            try:
+                respuesta = llamar_api(api_key, cuerpo)
+            except ErrorAPI as err:
+                self._log("error_api", resultado=str(err)[:500])
+                return {
+                    "ok": False,
+                    "motivo": f"API: {err}",
+                    "dry_run": self.dry_run,
+                    "iteraciones": self.iteracion,
+                    "costo_usd": round(self.costo_corrida, 6),
+                    "acciones": self.acciones,
+                    "traza": self.traza,
+                }
+
+            uso = respuesta.get("usage", {}) or {}
+            costo = calcular_costo_usd(self.modelo, uso)
+            self.costo_corrida += costo
+            self._log("llamada_api", resultado=f"stop={respuesta.get('stop_reason')}", uso=uso, costo_usd=costo)
+
+            contenido = respuesta.get("content", []) or []
+            mensajes.append({"role": "assistant", "content": contenido})
+
+            textos = [b.get("text", "").strip() for b in contenido if b.get("type") == "text" and b.get("text")]
+            if textos and self.dry_run:
+                self._emitir(f"\n[Iteración {self.iteracion}/{self.max_iteraciones} · Razonamiento]\n" + "\n".join(textos))
+
+            usos_de_tool = [b for b in contenido if b.get("type") == "tool_use"]
+            self.traza.append({
+                "iteracion": self.iteracion,
+                "razonamiento": "\n".join(textos),
+                "tools": [b.get("name") for b in usos_de_tool],
+            })
+
+            if respuesta.get("stop_reason") == "refusal" or not usos_de_tool:
+                razon_fin = respuesta.get("stop_reason") or "fin"
+                break
+
+            resultados = []
+            for bloque in usos_de_tool:
+                nombre_tool = bloque.get("name", "")
+                args_tool = bloque.get("input") or {}
+                if self.dry_run:
+                    self._emitir(f"  -> Tool: {nombre_tool}({json.dumps(args_tool, ensure_ascii=False)[:240]})")
+                ok, salida = self.ejecutar_herramienta(nombre_tool, args_tool)
+                resultados.append({
+                    "type": "tool_result",
+                    "tool_use_id": bloque.get("id"),
+                    "content": salida,
+                    **({"is_error": True} if not ok else {}),
+                })
+            mensajes.append({"role": "user", "content": resultados})
+
+            if self._gasto_hoy_usd() >= self.conf["max_usd"]:
+                razon_fin = "tope_gasto"
+                break
+        else:
+            razon_fin = "max_iteraciones"
+
+        return {
+            "ok": True,
+            "motivo": razon_fin,
+            "modelo": self.modelo,
+            "dry_run": self.dry_run,
+            "iteraciones": self.iteracion,
+            "costo_usd": round(self.costo_corrida, 6),
+            "acciones": self.acciones,
+            "traza": self.traza,
+        }
+
+
 # ------------------------------------------------------------------ CLI
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Agente de ventas de El Socio (tool use, solo stdlib).")
-    parser.add_argument("--lead-email", required=True, help="Correo del lead.")
+    parser.add_argument("--autonomo", action="store_true",
+                        help="Ejecuta el cerebro autónomo de Lui v2 (Tool Use nativo, máx 5 iteraciones).")
+    parser.add_argument("--instruccion", default="",
+                        help="Instrucción opcional adicional para el ciclo autónomo (--autonomo).")
+    parser.add_argument("--lead-email", default="", help="Correo del lead (modo por lead).")
     parser.add_argument("--mensaje", default="", help="Mensaje que escribió el lead (vacío = correo en frío).")
     parser.add_argument("--nicho", default="", help="Nicho, si se conoce.")
     parser.add_argument("--dry-run", action="store_true",
-                        help="No escribe en la BD, no encola y NO llama a la API (no gasta saldo).")
+                        help="Modo simulación segura (también se activa con DRY_RUN=true en el entorno).")
     parser.add_argument("--con-api", action="store_true",
-                        help="Solo junto a --dry-run: prueba contra la API real. Gasta saldo; "
-                             "respeta los topes de correos y de USD antes y dentro del loop.")
+                        help="Solo junto a --lead-email --dry-run: prueba contra la API real respetando topes.")
     args = parser.parse_args()
 
     cfg = cargar_config()
+    dry_run_activo = es_dry_run_activo(args.dry_run)
+
+    if args.autonomo:
+        if not dry_run_activo and not database.DB_PATH.exists():
+            database.init_db()
+        cerebro = CerebroAutonomoLui(cfg, dry_run=dry_run_activo)
+        resultado = cerebro.correr_ciclo(instruccion_extra=args.instruccion)
+        print(json.dumps(resultado, ensure_ascii=False, indent=2))
+        return
+
+    if not args.lead_email:
+        parser.error("Debes pasar --lead-email o --autonomo.")
+
     # Con --dry-run --con-api hace falta la BD para poder leer los topes del día.
-    if not args.dry_run or args.con_api:
+    if not dry_run_activo or args.con_api:
         database.init_db()
 
-    agente = AgenteVentas(cfg, dry_run=args.dry_run, con_api=args.con_api)
+    agente = AgenteVentas(cfg, dry_run=dry_run_activo, con_api=args.con_api)
     resultado = agente.correr(lead_email=args.lead_email, mensaje_lead=args.mensaje, nicho=args.nicho)
     resultado["modelo"] = agente.modelo
-    resultado["dry_run"] = args.dry_run
+    resultado["dry_run"] = dry_run_activo
     resultado["con_api"] = agente.con_api
     print(json.dumps(resultado, ensure_ascii=False, indent=2))
 

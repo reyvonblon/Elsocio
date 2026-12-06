@@ -36,7 +36,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -45,6 +45,7 @@ if str(PROJECT_ROOT / "scripts") not in sys.path:
 
 import autopilot_dispatcher  # noqa: E402
 import content_manager  # noqa: E402
+import reel_plan  # noqa: E402
 import database  # noqa: E402
 import sales_agent  # noqa: E402
 
@@ -107,8 +108,55 @@ def cargar_config_ig() -> dict[str, str]:
     return cfg
 
 
+def excepcion_de_mix() -> dict | None:
+    """Un mix distinto para unos días concretos, guardado en `settings.ig_mix_excepcion`.
+
+    Existe porque una tanda de reels hecha a mano no cabe en el mix orgánico: Raymond pidió
+    3 Reels + 1 Historia dos días seguidos para sacar las seis muestras. **Caduca sola** por
+    fecha — nadie tiene que acordarse de devolver el mix a la normalidad, que es justo el
+    tipo de trabajo manual que no queremos dejarle.
+    """
+    if not database.DB_PATH.exists():
+        return None
+    try:
+        crudo = (database.get_settings().get("ig_mix_excepcion") or "").strip()
+    except Exception:  # noqa: BLE001 — sin BD se usa el mix de siempre
+        return None
+    if not crudo:
+        return None
+    try:
+        datos = json.loads(crudo)
+    except ValueError:
+        return None
+    if str(datos.get("hasta", "")) < date.today().isoformat():
+        return None
+    return datos
+
+
+def publicar_desde() -> str:
+    """Fecha a partir de la cual se puede publicar ('' = ya). Caduca sola."""
+    if not database.DB_PATH.exists():
+        return ""
+    try:
+        desde = (database.get_settings().get("ig_publicar_desde") or "").strip()
+    except Exception:  # noqa: BLE001
+        return ""
+    return desde if desde > date.today().isoformat() else ""
+
+
 def limites_diarios_ig(cfg: dict[str, str]) -> dict[str, object]:
     """Topes diarios de publicación (por defecto: 2 Reels + 1 Post + 2 Historias = 5/día)."""
+    exc = excepcion_de_mix()
+    if exc:
+        por_tipo = {t: int(exc.get(t, 0)) for t in ("video", "post", "historia", "carrusel")}
+        return {
+            "total": sum(por_tipo.values()),
+            "usa_por_tipo": True,
+            "por_tipo": por_tipo,
+            "min_interval_min": int(exc.get("min_interval_min",
+                                            sales_agent._entero(cfg, "IG_MIN_INTERVAL_MINUTES", 75))),
+            "excepcion_hasta": exc.get("hasta", ""),
+        }
     max_videos = sales_agent._entero(cfg, "IG_DAILY_VIDEOS", 2)
     max_posts = sales_agent._entero(cfg, "IG_DAILY_POSTS", 1)
     max_historias = sales_agent._entero(cfg, "IG_DAILY_STORIES", 2)
@@ -170,8 +218,16 @@ def verificar_acceso_ig(cfg: dict[str, str] | None = None) -> dict[str, object]:
         return {"puede_publicar": False, "motivo": "falta_token",
                 "arreglo": "No hay IG_ACCESS_TOKEN en .env."}
     base = _url_base_graph(cfg)
+    # `debug_token` se consulta con el token de APP cuando hay credenciales. Un token de usuario
+    # del sistema NO puede inspeccionarse a sí mismo: Meta responde "(#100) You must provide an
+    # app access token, or a user access token that is an owner or developer of the app".
+    # Pasó en vivo el 2026-11-29 al instalar el primer SUAT. Sin credenciales de app se cae al
+    # propio token, que es lo que funcionaba con los tokens de usuario.
+    app_id = (cfg.get("IG_APP_ID") or "").strip()
+    app_secret = (cfg.get("IG_APP_SECRET") or "").strip()
+    inspector = f"{app_id}|{app_secret}" if app_id and app_secret else token
     try:
-        d = _graph_get(f"{base}/debug_token", {"input_token": token}, token).get("data", {})
+        d = _graph_get(f"{base}/debug_token", {"input_token": token}, inspector).get("data", {})
     except ErrorIG as exc:
         detalle = str(exc)
         # Caso real del 2026-11-26: la app está en modo Desarrollo y el dueño del token no tiene
@@ -282,12 +338,22 @@ GH_PAGES_MAX_ARCHIVOS = 15  # conserva solo los últimos N; poda los viejos en c
 GH_PAGES_TIMEOUT_DEPLOY_SEG = 90
 
 
-def _ejecutar_git(args: list[str]) -> str:
+def _ejecutar_git(args: list[str], *, timeout: int = 30,
+                  env: dict[str, str] | None = None) -> str:
     resultado = subprocess.run(
-        ["git", *args], cwd=str(PROJECT_ROOT), check=True, timeout=30,
-        capture_output=True, text=True,
+        ["git", *args], cwd=str(PROJECT_ROOT), check=True, timeout=timeout,
+        capture_output=True, text=True, env=env,
     )
     return resultado.stdout
+
+
+def _nombres_de_media_en_remoto(base: str) -> list[str]:
+    """Qué archivos tiene hoy `docs/ig-media/` en el commit remoto `base`."""
+    try:
+        salida = _ejecutar_git(["ls-tree", "--name-only", f"{base}:docs/ig-media"])
+    except subprocess.CalledProcessError:
+        return []  # la carpeta todavía no existe en el remoto
+    return [n.strip().rstrip("/") for n in salida.splitlines() if n.strip()]
 
 
 def _podar_media_vieja_github_pages() -> list[str]:
@@ -304,33 +370,65 @@ def _podar_media_vieja_github_pages() -> list[str]:
 
 def subir_a_github_pages(ruta: Path) -> str:
     """Alternativa propia y confiable a servicios gratis de terceros: publica el archivo en
-    `docs/ig-media/` (el mismo GitHub Pages que ya sirve la landing) con un commit+push que
-    SOLO toca esa carpeta, y espera a que el deploy esté en vivo antes de devolver la URL
-    (Meta tiene que poder bajarla ya mismo, no en un rato)."""
+    `docs/ig-media/` (el mismo GitHub Pages que ya sirve la landing) y espera a que el deploy
+    esté en vivo antes de devolver la URL (Meta tiene que poder bajarla ya mismo).
+
+    El commit se construye con plumbing SOBRE `origin/main` y se empuja por su sha:
+    `commit-tree` + `push <sha>:main`. Así no toca la rama en la que esté el repo, ni el índice,
+    ni el working tree. Antes hacía `git add` + `commit` + `push HEAD:main`, y eso rompía de dos
+    formas que pasaron en vivo el 2026-11-29: trabajando en una rama (`reels-coherencia`) el push
+    salía rechazado por *non-fast-forward* y NADA se publicaba, y de paso los commits de media
+    caían dentro de la rama de trabajo.
+    """
     GH_PAGES_DOCS_DIR.mkdir(parents=True, exist_ok=True)
     destino = GH_PAGES_DOCS_DIR / ruta.name
-    shutil.copy2(ruta, destino)
-    borrados = _podar_media_vieja_github_pages()
-    rel_nuevo = str(destino.relative_to(PROJECT_ROOT))
+    if destino.resolve() != ruta.resolve():
+        shutil.copy2(ruta, destino)
+    _podar_media_vieja_github_pages()
+    conservar = {p.name for p in GH_PAGES_DOCS_DIR.glob("*") if p.is_file()}
 
-    try:
-        _ejecutar_git(["add", "--", rel_nuevo, *borrados])
-        pendiente = subprocess.run(
-            ["git", "diff", "--cached", "--quiet"], cwd=str(PROJECT_ROOT), timeout=15,
-        ).returncode != 0
-        if pendiente:
-            _ejecutar_git(["commit", "-m", f"Media IG: {ruta.name}"])
-            # `-c http.version=HTTP/1.1 -c http.postBuffer=524288000`: sin esto, el push de
-            # binarios (video/imagen) corta la conexión a mitad con "unexpected disconnect
-            # while reading sideband packet" en esta red — probado y confirmado en vivo.
-            _ejecutar_git([
-                "-c", "http.version=HTTP/1.1", "-c", "http.postBuffer=524288000",
-                "push", "origin", "HEAD:main",
-            ])
-    except subprocess.CalledProcessError as exc:
-        raise ErrorIG(f"git falló publicando en GitHub Pages: {(exc.stderr or '')[:300]}") from None
-    except subprocess.TimeoutExpired:
-        raise ErrorIG("git tardó demasiado publicando en GitHub Pages.") from None
+    ultimo_error = ""
+    for intento in range(2):  # si otra sesión empuja entre el fetch y el push, se reintenta
+        try:
+            _ejecutar_git(["fetch", "origin", "main"], timeout=120)
+            base = _ejecutar_git(["rev-parse", "origin/main"]).strip()
+            indice = PROJECT_ROOT / ".git" / f"index-ig-media-{os.getpid()}"
+            indice.unlink(missing_ok=True)
+            entorno = {**os.environ, "GIT_INDEX_FILE": str(indice)}
+            try:
+                _ejecutar_git(["read-tree", base], env=entorno)
+                blob = _ejecutar_git(["hash-object", "-w", "--", str(destino)],
+                                     timeout=120).strip()
+                _ejecutar_git(["update-index", "--add", "--cacheinfo",
+                               f"100644,{blob},docs/ig-media/{ruta.name}"], env=entorno)
+                for nombre in _nombres_de_media_en_remoto(base):
+                    if nombre != ruta.name and nombre not in conservar:
+                        _ejecutar_git(["update-index", "--force-remove",
+                                       f"docs/ig-media/{nombre}"], env=entorno)
+                arbol = _ejecutar_git(["write-tree"], env=entorno, timeout=120).strip()
+            finally:
+                indice.unlink(missing_ok=True)
+
+            arbol_base = _ejecutar_git(["rev-parse", f"{base}^{{tree}}"]).strip()
+            if arbol != arbol_base:
+                commit = _ejecutar_git(
+                    ["commit-tree", arbol, "-p", base, "-m", f"Media IG: {ruta.name}"]
+                ).strip()
+                # `-c http.version=HTTP/1.1 -c http.postBuffer=524288000`: sin esto, el push de
+                # binarios (video/imagen) corta la conexión a mitad con "unexpected disconnect
+                # while reading sideband packet" en esta red — probado y confirmado en vivo.
+                _ejecutar_git([
+                    "-c", "http.version=HTTP/1.1", "-c", "http.postBuffer=524288000",
+                    "push", "origin", f"{commit}:main",
+                ], timeout=600)
+                _ejecutar_git(["fetch", "origin", "main"], timeout=120)
+            break
+        except subprocess.CalledProcessError as exc:
+            ultimo_error = ((exc.stderr or "") + (exc.stdout or ""))[:300]
+            if intento == 1:
+                raise ErrorIG(f"git falló publicando en GitHub Pages: {ultimo_error}") from None
+        except subprocess.TimeoutExpired:
+            raise ErrorIG("git tardó demasiado publicando en GitHub Pages.") from None
 
     url = f"{GH_PAGES_BASE_URL}/{urllib.parse.quote(ruta.name)}"
     desde = time.time()
@@ -621,6 +719,92 @@ def obtener_mejores_horas_ig(cfg: dict[str, str] | None = None, *, forzar: bool 
     return {"ok": True, "mejores_horas_utc": mejores_utc, "por_hora": por_hora}
 
 
+# ------------------------------------------------ las franjas fijas del reel
+#
+# Raymond, 30-nov, viendo que los tres reels del día habían salido a las 10:49, 12:11 y 14:47:
+# *"las horas están raras, siento que los 2 reels fuertes siempre deberían ser 1pm y 6pm"*, y
+# *"si hay otro que va a salir extra por cualquier motivo, que salga a las 8pm"*.
+#
+# Tenía razón y la causa no era la que parecía. La hora la decidía `_mejor_momento_para_publicar`
+# con `ig_mejores_horas_utc` —las seis horas con más seguidores conectados según Meta— pero esa
+# métrica NUNCA LLEGÓ: `online_followers` no se sirve para cuentas con pocos seguidores, así que
+# el ajuste estaba vacío y la función devolvía «sin_datos_de_horario_aun» = publica ya. Lo único
+# que separaba las piezas era la pausa orgánica de 75 min, y por eso el día entero salía en
+# bloque por la mañana: en cuanto había piezas listas, fuera.
+#
+# Las franjas fijas MANDAN sobre el aprendizaje de Meta. Si algún día esa métrica empieza a
+# llegar, no puede mover la publicación de la 1pm: un horario que el dueño eligió no se negocia
+# con un promedio, y además lo que Meta mide es cuándo hay gente conectada, no cuándo esa gente
+# se para a ver un reel de venta.
+FRANJAS_REEL = (13, 18, 20)   # hora LOCAL: los dos fuertes y el extra
+
+# Cuánto sigue abierta una franja después de su hora.
+#
+# No es un margen de cortesía: el cerebro late cada 15 min y el Mac puede estar dormido, en
+# render o sin internet justo a la hora en punto. Con una ventana de dos horas una franja
+# perdida se recupera sola; sin ella, un portátil cerrado a la 1pm se come el reel del día.
+# No llega a pisar la franja siguiente porque la de las 18:00 cierra a las 20:00, que es
+# justo cuando abre la del extra.
+MINUTOS_FRANJA = 120
+
+# Antesala: cuánto antes de una franja se le deja de dar sitio a las piezas menores.
+#
+# No basta con que la franja gane a la pausa. El 2026-12-01 una historia salió 12:40, y aunque
+# el reel de la 1pm ya no se desplaza, publicar una pieza menor veinte minutos antes del ancla
+# del día gasta el alcance justo donde hacía falta. La antesala es de la pausa orgánica (75
+# min) para que la pieza menor salga ANTES de ella o después del reel, nunca en medio.
+MINUTOS_ANTESALA_FRANJA = 75
+
+
+def _en_antesala_de_franja(ahora: datetime | None = None) -> int | None:
+    """La franja de reel que empieza dentro de la antesala, o None."""
+    ahora = ahora or datetime.now()
+    for hora in sorted(FRANJAS_REEL):
+        inicio = ahora.replace(hour=hora, minute=0, second=0, microsecond=0)
+        if inicio - timedelta(minutes=MINUTOS_ANTESALA_FRANJA) <= ahora < inicio:
+            return hora
+    return None
+
+
+def _franja_de_reel(ahora: datetime | None = None) -> int | None:
+    """La franja abierta en este momento, o None si no toca reel."""
+    ahora = ahora or datetime.now()
+    for hora in sorted(FRANJAS_REEL, reverse=True):
+        inicio = ahora.replace(hour=hora, minute=0, second=0, microsecond=0)
+        if inicio <= ahora < inicio + timedelta(minutes=MINUTOS_FRANJA):
+            return hora
+    return None
+
+
+def _reel_ya_salio_en_franja(franja: int, ahora: datetime | None = None) -> bool:
+    """¿Ya se publicó un reel en esta franja de hoy?
+
+    Se cuenta por la hora REAL de publicación y no con un contador aparte: así el sistema no
+    puede desincronizarse con la realidad, y si una franja se perdió del todo no se "debe"
+    nada — cada franja da un reel o ninguno, nunca dos seguidos para ponerse al día.
+    """
+    ahora = ahora or datetime.now()
+    inicio = ahora.replace(hour=franja, minute=0, second=0, microsecond=0)
+    fin = inicio + timedelta(minutes=MINUTOS_FRANJA)
+    try:
+        publicados = database.list_content(estado="publicado", limit=40)
+    except Exception:  # noqa: BLE001 — sin BD legible, que no bloquee la publicación
+        return False
+    for pieza in publicados:
+        if str(pieza.get("tipo") or "").strip().lower() != "video":
+            continue
+        marca = str(pieza.get("published_at") or "").strip()
+        if not marca:
+            continue
+        try:
+            cuando = datetime.strptime(marca[:19], "%Y-%m-%d %H:%M:%S")
+        except ValueError:
+            continue
+        if inicio <= cuando < fin:
+            return True
+    return False
+
+
 def _mejor_momento_para_publicar(cfg: dict[str, str]) -> tuple[bool, str]:
     """True si ahora es buena hora (o no hay dato aún). False = esperar una hora mejor hoy."""
     if not database.DB_PATH.exists():
@@ -813,6 +997,9 @@ def publicar_pieza_ig(
                 "video_url": url_publica,
                 "caption": caption_final,
                 "share_to_feed": "true",
+                # El frame 0 cae en plena animación de entrada (opacidad ~0): sin esto IG
+                # usa ese frame negro como portada. 1.2s ya pasó la entrada del primer bloque.
+                "thumb_offset": "1200",
             }
         elif tipo_pieza == "historia":
             # Meta Graph API oficial: STORIES no admite `caption` ni `share_to_feed`.
@@ -871,6 +1058,84 @@ def publicar_pieza_ig(
     return {"publicado": True, "id": content_id, "tipo": tipo_pieza, "ig_media_id": ig_media_id}
 
 
+def _reels_publicados(limite: int = 3) -> list[dict]:
+    """Los últimos reels que ya salieron, con su plan leído de la nota."""
+    if not database.DB_PATH.exists():
+        return []
+    salida = []
+    for fila in database.list_content(estado="publicado", limit=25):
+        if str(fila.get("tipo")) != "video":
+            continue
+        plan = (content_manager.leer_socio(fila.get("nota")) or {}).get("plan") or {}
+        salida.append({"id": fila.get("id"), "plan": plan,
+                       "nicho": str(fila.get("nicho") or "").strip().lower(),
+                       "gancho": str(fila.get("gancho") or "")})
+        if len(salida) >= limite:
+            break
+    return salida
+
+
+def _por_que_se_parece(pieza: dict, publicados: list[dict]) -> str:
+    """'' si este reel puede salir; si no, a cuál se parece y en qué.
+
+    LA ÚLTIMA RED, y existe por una pregunta de Raymond que no tenía buena respuesta: *"¿qué
+    tal suba 2-3 reels exactamente iguales si estoy ocupado y no puedo auditar en 3-4 días?"*.
+
+    Todas las defensas anteriores —el plan de seis ejes, las cuotas, el nicho, el banco de
+    ángulos, la guarda de ganchos— corren cuando la pieza se ESCRIBE. Si alguna falla o se
+    salta (una pieza vieja que estaba en cola, un guion metido a mano, un arreglo a medias),
+    nadie vuelve a mirar antes de que Instagram lo reciba. Esto mira justo ahí, en la puerta,
+    que es el único sitio donde da igual cómo llegó la pieza hasta aquí.
+
+    No borra nada: la pieza se queda en la cola esperando y suena el celular.
+    """
+    if str(pieza.get("tipo")) != "video" or not publicados:
+        return ""
+    plan = (content_manager.leer_socio(pieza.get("nota")) or {}).get("plan") or {}
+    nicho = str(pieza.get("nicho") or "").strip().lower()
+    gancho = str(pieza.get("gancho") or "")
+    for previo in publicados:
+        if plan and previo["plan"]:
+            iguales = [c for c in reel_plan.CAMPOS
+                       if str(plan.get(c, "")) == str(previo["plan"].get(c, ""))]
+            if len(iguales) > reel_plan.MAX_COINCIDENCIAS:
+                return (f"coincide en {len(iguales)} de {len(reel_plan.CAMPOS)} campos del plan "
+                        f"con el reel #{previo['id']} ({', '.join(iguales)})")
+        if nicho and nicho == previo["nicho"]:
+            return f"mismo nicho '{nicho}' que el reel #{previo['id']}, que es el anterior publicado"
+        motivo = reel_plan.parecido_a_alguno(gancho, [previo["gancho"]])
+        if motivo:
+            return f"el gancho {motivo}"
+    return ""
+
+
+def _intentar_pieza_de_emergencia(cfg: dict[str, str]) -> dict:
+    """Escribe y renderiza una pieza nueva cuando el portero dejó la cola vacía.
+
+    Es el "o que genere otro" de la regla. Respeta todas las guardas del cerebro —incluido el
+    presupuesto—, así que si no hay saldo simplemente devuelve el motivo y el ciclo se queda
+    sin publicar ese turno, que es el último recurso y no el primero.
+    """
+    try:
+        import content_brain  # noqa: PLC0415 — import perezoso: solo en el caso raro
+        cerebro = content_brain.CerebroContenido(cfg)
+        res = cerebro.crear_pieza_del_dia(tipo_forzado="video", renderizar=True)
+        return {"creada": bool(res.get("creada")), "motivo": str(res.get("motivo") or "")}
+    except Exception as exc:  # noqa: BLE001 — nunca puede tumbar el ciclo de publicación
+        return {"creada": False, "motivo": str(exc)[:160]}
+
+
+def _avisar_reel_frenado(pieza: dict, motivo: str) -> None:
+    """Suena el celular: es el caso en el que Raymond NO está mirando el perfil."""
+    try:
+        autopilot_dispatcher.notify_mac_desktop(
+            "Lui frenó un reel por repetido",
+            f"#{pieza.get('id')}: {motivo[:150]}. Queda en REVISION: decides tú si va o se borra.",
+        )
+    except Exception:  # noqa: BLE001 — un aviso que falla no puede tumbar la publicación
+        pass
+
+
 def _elegir_pieza_para_publicar(listas: list[dict], cfg: dict[str, str]) -> dict | None:
     """Elige la pieza más antigua cuyo formato aún tenga cupo hoy, alternando respecto a la última."""
     if not listas:
@@ -910,6 +1175,12 @@ def ciclo_publicacion_autonoma(*, cfg: dict[str, str] | None = None, dry_run: bo
     est = estado_ig(cfg)
     if not est["auto_publish"]:
         return {"ejecutado": False, "dry_run": dry_run, "razon": "modo_preview_esperando_aprobacion", "estado": est}
+    # Encender la publicación hoy para que empiece MAÑANA: sin esto, dejar la tanda lista una
+    # noche hacía que saliera esa misma noche. La fecha se deja de mirar sola cuando pasa.
+    desde = publicar_desde()
+    if desde:
+        return {"ejecutado": False, "dry_run": dry_run,
+                "razon": f"publicacion_programada_para_{desde}", "estado": est}
     if not est["credenciales_listas"] and not dry_run:
         return {"ejecutado": False, "dry_run": dry_run, "razon": "sin_credenciales_ig", "estado": est}
     if int(est["publicados_hoy"]) >= int(est["max_daily_posts"]):
@@ -921,13 +1192,37 @@ def ciclo_publicacion_autonoma(*, cfg: dict[str, str] | None = None, dry_run: bo
         except Exception:
             pass  # el aprendizaje de horario nunca debe bloquear la publicación
 
-    es_buen_momento, razon_horario = _mejor_momento_para_publicar(cfg)
-    if not es_buen_momento:
-        return {"ejecutado": False, "dry_run": dry_run, "razon": razon_horario, "estado": est}
+    # LAS FRANJAS FIJAS MANDAN. Si estamos dentro de una, no se le pregunta a Meta: un horario
+    # que el dueño eligió no se negocia con un promedio de seguidores conectados.
+    franja = _franja_de_reel()
+    if franja is None:
+        # La antesala es regla de HORARIO, así que se decide aquí y no después de la pausa:
+        # puesta más abajo, la pausa la tapaba y el motivo que salía era el equivocado.
+        antesala = _en_antesala_de_franja()
+        if antesala is not None:
+            return {
+                "ejecutado": False,
+                "dry_run": dry_run,
+                "razon": f"antesala_del_reel_de_las_{antesala}",
+                "franjas": list(FRANJAS_REEL),
+                "estado": est,
+            }
+        es_buen_momento, razon_horario = _mejor_momento_para_publicar(cfg)
+        if not es_buen_momento:
+            return {"ejecutado": False, "dry_run": dry_run, "razon": razon_horario, "estado": est}
 
     # Pausa orgánica entre publicaciones del mismo día para no saturar en un solo minuto.
+    #
+    # PERO la franja de reel le gana. Arriba dice "las franjas fijas MANDAN" y aquí se las
+    # pisaba: el 2026-12-01 una historia salió 12:40 y con 75 min de pausa el reel de la 1pm
+    # se iba a las 13:55 — la franja que eligió el dueño, perdida por una pieza menor. La
+    # pausa existe para no saturar, no para desplazar el ancla del día. Solo cede si ese reel
+    # todavía no salió: ya publicado uno en la franja, la pausa vuelve a mandar.
     lims = limites_diarios_ig(cfg)
     min_pausa = int(lims["min_interval_min"])
+    franja_manda = franja is not None and not _reel_ya_salio_en_franja(franja)
+    if franja_manda:
+        min_pausa = 0
     if min_pausa > 0 and int(est["publicados_hoy"]) > 0 and database.DB_PATH.exists():
         ultima_dt = database.last_ig_published_datetime()
         if ultima_dt and (datetime.now() - ultima_dt) < timedelta(minutes=min_pausa):
@@ -954,9 +1249,72 @@ def ciclo_publicacion_autonoma(*, cfg: dict[str, str] | None = None, dry_run: bo
     if not listas:
         return {"ejecutado": False, "dry_run": dry_run, "razon": "sin_piezas_generadas", "estado": est}
 
+    # El filtro de franja se aplica a la LISTA DE CANDIDATAS y no a la pieza ya elegida: si el
+    # reel no puede salir ahora pero hay una historia lista, la historia sale. Al revés —elegir
+    # primero y bloquear después— un reel fuera de hora dejaría el día sin publicar nada aunque
+    # hubiera otra cosa que sí podía salir.
+    #
+    # Y las franjas son SOLO para el reel. Una historia dura 24 h, no compite por el sitio del
+    # feed ni por la misma atención, así que se queda como estaba: puede salir cuando toque.
+    if franja is None or _reel_ya_salio_en_franja(franja):
+        sin_reels = [p for p in listas if str(p.get("tipo") or "").strip().lower() != "video"]
+        if not sin_reels:
+            proxima = next((h for h in sorted(FRANJAS_REEL) if h > datetime.now().hour), FRANJAS_REEL[0])
+            return {
+                "ejecutado": False,
+                "dry_run": dry_run,
+                "razon": (f"reel_ya_publicado_en_la_franja_de_las_{franja}"
+                          if franja is not None else f"esperando_franja_de_reel_{proxima}"),
+                "franjas": list(FRANJAS_REEL),
+                "estado": est,
+            }
+        listas = sin_reels
+
+    # EL PORTERO DE LA PUERTA, y la regla de Raymond que manda sobre él:
+    #
+    #   "que sí publique, pero los que ya están en cola y que pasen el portero, o que genere
+    #    otro, y que el copiado quede pendiente de revisión... porque en una cuenta con gran
+    #    flujo un día sin publicar es más peligroso que 20 días sin publicar en una chica."
+    #
+    # Así que esto NO es un freno de publicación: es un desvío. El reel parecido se aparta a
+    # `revision` —ni se publica ni se borra, decide Raymond— y el ciclo sigue con la siguiente
+    # pieza de la cola que sí pase. Quedarse sin publicar es el último recurso, no el primero.
+    publicados = _reels_publicados()
+    frenados: list[dict] = []
+    for pieza in list(listas):
+        motivo = _por_que_se_parece(pieza, publicados)
+        if not motivo:
+            continue
+        frenados.append({"id": pieza.get("id"), "motivo": motivo})
+        listas = [x for x in listas if x is not pieza]
+        if not dry_run:
+            # A `revision`: fuera del ciclo (o se reintentaría cada quince minutos y llenaría
+            # el celular de avisos) pero sin tirarla, que la pieza está buena y pagada.
+            try:
+                database.update_content(
+                    int(pieza["id"]), estado="revision",
+                    nota=f"{pieza.get('nota') or ''}\n[frenado] {motivo}".strip())
+            except Exception:  # noqa: BLE001 — si no se puede aparcar, al menos no se publica
+                pass
+            _avisar_reel_frenado(pieza, motivo)
+
+    if not listas:
+        # Nada que publicar después del desvío. ANTES de rendirse se intenta escribir una
+        # pieza nueva: un día sin publicar es justo lo que esta regla no quiere pagar. Si no
+        # hay saldo o el cerebro no puede, ahí sí se avisa y se espera.
+        nueva = _intentar_pieza_de_emergencia(cfg) if not dry_run else {}
+        if nueva.get("creada"):
+            listas = database.list_content(estado="generado", limit=25)
+            listas = [p for p in listas if not _por_que_se_parece(p, publicados)]
+        if not listas:
+            return {"ejecutado": False, "dry_run": dry_run,
+                    "razon": "reels_frenados_y_sin_repuesto",
+                    "frenados": frenados, "repuesto": nueva, "estado": est}
+
     elegida = _elegir_pieza_para_publicar(listas, cfg)
     if not elegida:
-        return {"ejecutado": False, "dry_run": dry_run, "razon": "tope_por_tipo_ig_alcanzado", "estado": est}
+        return {"ejecutado": False, "dry_run": dry_run, "razon": "tope_por_tipo_ig_alcanzado",
+                "frenados": frenados, "estado": est}
 
     res = publicar_pieza_ig(int(elegida["id"]), cfg=cfg, dry_run=dry_run)
     if not dry_run:

@@ -1,0 +1,159 @@
+{
+  "skills": {
+    "banner-design": {
+      "commit": "d13dcbe5d2ebc8c31b9bc140614fe3ca55e2634f",
+      "computedHash": "4b22f6f48afc6fcd72e6f3ae106a4dca11b33b88221efded1f5c62d8f9afb50d",
+      "skillPath": ".claude/skills/banner-design/SKILL.md",
+      "source": "nextlevelbuilder/ui-ux-pro-max-skill",
+      "sourceType": "github"
+    },
+    "brand": {
+      "commit": "d13dcbe5d2ebc8c31b9bc140614fe3ca55e2634f",
+      "computedHash": "b721d41906980d52b9563fe81ecc0fb39785ac12151b936a8080e11c4d4c7b8f",
+      "skillPath": ".claude/skills/brand/SKILL.md",
+      "source": "nextlevelbuilder/ui-ux-pro-max-skill",
+      "sourceType": "github"
+    },
+    "design": {
+      "commit": "d13dcbe5d2ebc8c31b9bc140614fe3ca55e2634f",
+      "computedHash": "9ae95b3297d9fb2ab5149e46d4819183072f9c977fa9db3df1d87686c57850c3",
+      "skillPath": ".claude/skills/design/SKILL.md",
+      "source": "nextlevelbuilder/ui-ux-pro-max-skill",
+      "sourceType": "github"
+    },
+    "design-system": {
+      "commit": "d13dcbe5d2ebc8c31b9bc140614fe3ca55e2634f",
+      "computedHash": "41abb7818299cebc9268427cde906e0b382a1710ded84719c1adbf1b21e04a74",
+      "skillPath": ".claude/skills/design-system/SKILL.md",
+      "source": "nextlevelbuilder/ui-ux-pro-max-skill",
+      "sourceType": "github"
+    },
+    "frontend-design": {
+      "commit": "e4bb5d960d87126ff3b3a8af1a104b7db67560ba",
+      "computedHash": "83485963700bcf11d5bf78118facb301676b69d918fee2e45a95e7f1a2840f6c",
+      "skillPath": "skills/frontend-design/SKILL.md",
+      "source": "anthropics/skills",
+      "sourceType": "github"
+    },
+    "remotion-best-practices": {
+      "commit": "a3f4098a2afd0e13f6a6f8c8760e275f75457ea9",
+      "computedHash": "269ff3a2eef0fcbb17e01ee5dbf1488438156e60091703f65932185fca239728",
+      "skillPath": "skills/remotion-best-practices/SKILL.md",
+      "source": "remotion-dev/skills",
+      "sourceType": "github"
+    },
+    "remotion-captions": {
+      "commit": "a3f4098a2afd0e13f6a6f8c8760e275f75457ea9",
+      "computedHash": "25753a6f91013f5f9141109173a5adb2313613dcd6a99ba6e47c1f1350d831c5",
+      "skillPath": "skills/remotion-captions/SKILL.md",
+      "source": "remotion-dev/skills",
+      "sourceType": "github"
+    },
+    "remotion-create": {
+      "commit": "a3f4098a2afd0e13f6a6f8c8760e275f75457ea9",
+      "computedHash": "c0efb53c12e6cd08b364179bac63f786d954be3a966972c3aa48a8994394bb94",
+      "skillPath": "skills/remotion-create/SKILL.md",
+      "source": "remotion-dev/skills",
+      "sourceType": "github"
+    },
+    "remotion-docs": {
+      "commit": "a3f4098a2afd0e13f6a6f8c8760e275f75457ea9",
+      "computedHash": "fc7ce0e9b7d1b847484f48fd9305e44463e2995b7d8a19aefef0fa81a12c93d9",
+      "skillPath": "skills/remotion-docs/SKILL.md",
+      "source": "remotion-dev/skills",
+      "sourceType": "github"
+    },
+    "remotion-elements": {
+      "commit": "a3f4098a2afd0e13f6a6f8c8760e275f75457ea9",
+      "computedHash": "d5b32cd2c6085cde92750f0fc972288207e41adebfa755d23d18d98d5c7ebd5d",
+      "skillPath": "skills/remotion-elements/SKILL.md",
+      "source": "remotion-dev/skills",
+      "sourceType": "github"
+    },
+    "remotion-interactivity": {
+      "commit": "a3f4098a2afd0e13f6a6f8c8760e275f75457ea9",
+      "computedHash": "29e92af8b1ba4ca89e939f5a8f52e5d257c69b1cc68ceb4576f9764d214176e2",
+      "skillPath": "skills/remotion-interactivity/SKILL.md",
+      "source": "remotion-dev/skills",
+      "sourceType": "github"
+    },
+    "remotion-license": {
+      "commit": "a3f4098a2afd0e13f6a6f8c8760e275f75457ea9",
+      "computedHash": "ebce324360283256ea60c30ed4251e8a72a6005f3f232ef6682706531c25a54d",
+      "skillPath": "skills/remotion-license/SKILL.md",
+      "source": "remotion-dev/skills",
+      "sourceType": "github"
+    },
+    "remotion-maps": {
+      "commit": "a3f4098a2afd0e13f6a6f8c8760e275f75457ea9",
+      "computedHash": "5d52ed6c043488eb570d3f925ea356de812d3d5214b27fdad68477e0c944441f",
+      "skillPath": "skills/remotion-maps/SKILL.md",
+      "source": "remotion-dev/skills",
+      "sourceType": "github"
+    },
+    "remotion-markup": {
+      "commit": "a3f4098a2afd0e13f6a6f8c8760e275f75457ea9",
+      "computedHash": "7203452651b1edaafd61c74b3f350ea6ba2b6b03be6ea3d38fe1a0c998b313c6",
+      "skillPath": "skills/remotion-markup/SKILL.md",
+      "source": "remotion-dev/skills",
+      "sourceType": "github"
+    },
+    "remotion-multimedia": {
+      "commit": "a3f4098a2afd0e13f6a6f8c8760e275f75457ea9",
+      "computedHash": "85fed69a46d8b49f2bb5e668f8884d3f7800e35253310013fdf276fe0db8dcbf",
+      "skillPath": "skills/remotion-multimedia/SKILL.md",
+      "source": "remotion-dev/skills",
+      "sourceType": "github"
+    },
+    "remotion-render": {
+      "commit": "a3f4098a2afd0e13f6a6f8c8760e275f75457ea9",
+      "computedHash": "7d25456c4bef616ed1abe735febb8a061408bee4eca6df0ac118b436db4c6707",
+      "skillPath": "skills/remotion-render/SKILL.md",
+      "source": "remotion-dev/skills",
+      "sourceType": "github"
+    },
+    "remotion-saas": {
+      "commit": "a3f4098a2afd0e13f6a6f8c8760e275f75457ea9",
+      "computedHash": "0cff6e20ac032e4aa2550aaec40f4bbaea0d24b27a6a3c8ee2f074c60a0cb9be",
+      "skillPath": "skills/remotion-saas/SKILL.md",
+      "source": "remotion-dev/skills",
+      "sourceType": "github"
+    },
+    "remotion-studio": {
+      "commit": "a3f4098a2afd0e13f6a6f8c8760e275f75457ea9",
+      "computedHash": "4cc6a4cb0670acbf0b7ff48c7435f45e904d459cda05d91ec050fda975d95980",
+      "skillPath": "skills/remotion-studio/SKILL.md",
+      "source": "remotion-dev/skills",
+      "sourceType": "github"
+    },
+    "remotion-upgrade": {
+      "commit": "a3f4098a2afd0e13f6a6f8c8760e275f75457ea9",
+      "computedHash": "ef70077c9c394e442e832f712cc919733220cd7e81fb1ab76052ead5a1aa65ca",
+      "skillPath": "skills/remotion-upgrade/SKILL.md",
+      "source": "remotion-dev/skills",
+      "sourceType": "github"
+    },
+    "slides": {
+      "commit": "d13dcbe5d2ebc8c31b9bc140614fe3ca55e2634f",
+      "computedHash": "059825b15a508a5f1533ab646f968ffcbcdbb8eadd76c2d122151bfbcf19d287",
+      "skillPath": ".claude/skills/slides/SKILL.md",
+      "source": "nextlevelbuilder/ui-ux-pro-max-skill",
+      "sourceType": "github"
+    },
+    "ui-styling": {
+      "commit": "d13dcbe5d2ebc8c31b9bc140614fe3ca55e2634f",
+      "computedHash": "3f83a2e04d71198be3095a47555d35822e43b6e2015e95b5a4cd2bd8177ae2e0",
+      "skillPath": ".claude/skills/ui-styling/SKILL.md",
+      "source": "nextlevelbuilder/ui-ux-pro-max-skill",
+      "sourceType": "github"
+    },
+    "ui-ux-pro-max": {
+      "commit": "d13dcbe5d2ebc8c31b9bc140614fe3ca55e2634f",
+      "computedHash": "8d403d1d53310c6d3066e2395a1a2598c83855cafc6f3b61d56308bfb6d30e0e",
+      "skillPath": ".claude/skills/ui-ux-pro-max/SKILL.md",
+      "source": "nextlevelbuilder/ui-ux-pro-max-skill",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}

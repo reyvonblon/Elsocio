@@ -1,9 +1,25 @@
 .DS_Store
 .env
+.env.*
+!.env.example
+*.pem
+*.key
+tools/s5/
+.wrangler/
+**/.wrangler/
 data/*.db
+# WAL: SQLite deja estos dos al lado de la base. Son estado de la maquina, nunca
+# del repo, y committearlos es exactamente como se mezclan dos bases distintas.
+data/*.db-wal
+data/*.db-shm
+data/*.tmp_pull*
+data/*.tmp_push*
 data/*.csv
 data/*.log
 data/*.lock
+data/*.json
+data/muestras_*/
+clientes/
 RELEVO_CONTEXTO_*.md
 panel/mensajes.html
 __pycache__/
@@ -13,6 +29,8 @@ redes/video-logo/out/
 
 # Multimedia pesada: nunca entra a Git (solo vive local)
 contexto/referencias_video/*.mov
+# Las hojas de contacto de una referencia se regeneran con extraer_formato.py
+contexto/referencias_video/analisis/
 contexto/referencias_video/*.mp4
 redes/posts/*.png
 redes/posts/*.jpg
@@ -21,3 +39,14 @@ redes/voz/*.m4a
 redes/voz/*.mp3
 redes/voz/*.wav
 redes/video-logo/out/
+
+# Hojas de contacto de los reels: se regeneran en 25 s con `remotion still ContactoSocio`
+redes/hojas/*
+# Excepcion: las hojas de los lotes de piezas SI se guardan. No son una referencia que se
+# regenera sola — son la prueba de como se ve cada objeto del repertorio, y la unica forma
+# de saber si una pieza nueva se parece a las que ya hay sin volver a renderizarlas todas.
+!redes/hojas/lote*.png
+data/uso_cache.json
+
+# copias de seguridad de ediciones puntuales
+*.bak

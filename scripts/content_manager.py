@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -37,13 +38,23 @@ if str(PROJECT_ROOT / "scripts") not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT / "scripts"))
 
 import autopilot_dispatcher  # noqa: E402
-import database  # noqa: E402
+import casos  # noqa: E402
+import database
+import reel_plan
+import reel_visual  # noqa: E402
 import sales_agent  # noqa: E402
 
 REDES_DIR = PROJECT_ROOT / "redes"
 GENERAR_POST = REDES_DIR / "generar_post.sh"
 GENERAR_VIDEO = REDES_DIR / "generar_video.sh"
 GENERAR_HISTORIA = REDES_DIR / "generar_historia.sh"
+RENDER_LIGERO_S5 = PROJECT_ROOT / "scripts" / "render_ligero_s5.py"
+
+
+def _corriendo_en_s5() -> bool:
+    """El S5 (Termux/Android) no puede correr Chrome/Node/Remotion: usa su propio
+    renderizador nativo (Pillow+FFmpeg). En el Mac esto es siempre False."""
+    return Path("/data/data/com.termux").exists()
 GENERAR_CARRUSEL = REDES_DIR / "generar_carrusel.sh"
 CARRUSELES_DIR = REDES_DIR / "carruseles"
 
@@ -53,7 +64,12 @@ MIN_LAMINAS_CARRUSEL = 3
 MAX_LAMINAS_CARRUSEL = 6
 CIERRE_CARRUSEL_DEFECTO = "Escríbenos tu caso por mensaje directo"
 
-# Un reel de El Socio: gancho en pantalla desde el frame 1, estructura A vs B (5-8 bloques -> 18-28 s).
+# Un reel de El Socio: gancho en pantalla desde el frame 1, estructura A vs B.
+# Esto es el techo TÉCNICO (lo que el motor y los recortes de este módulo aguantan), no el
+# presupuesto: cuántos bloques y cuántas palabras lleva un reel lo manda el eje `ritmo` del plan
+# en `reel_plan.PRESUPUESTO_RITMO` / `reel_plan.revisar_presupuesto()`, que rechaza mucho antes
+# de llegar aquí. Hasta el 2026-11-30 este 8 era el único límite y por eso los seis primeros
+# guiones salieron todos con 8 bloques: el modelo satura el techo que encuentra.
 MAX_BLOQUES = 8
 TIMEOUT_RENDER = 1800  # segundos; el render por frames en este Mac puede tardar ~15-20 min en reels largos
 
@@ -74,6 +90,10 @@ MAX_LARGO_ETIQUETA = 22
 _MARCA_REEL = "[reel]"
 # Los planos (una toma de cámara por frase) viajan en su propia línea como JSON compacto.
 _MARCA_PLANOS = "[planos]"
+# El plan de seis ejes y el remate de la tarjeta final, del formato `socio`. Va en su propia
+# línea como JSON porque el remate es una frase con comas y puntos: no cabe en el formato
+# `clave=valor; clave=valor` de `[reel]` sin pelearse con los separadores.
+_MARCA_SOCIO = "[socio]"
 
 # Vocabulario del motor `ReelMundo` (`redes/video-logo/src/ReelMundo.tsx` y `mundo/interiores.tsx`).
 # Si se agrega una toma, un foco o una tarjeta allá, se agrega aquí.
@@ -90,11 +110,27 @@ TODOS_LOS_FOCOS = frozenset(f for lista in FOCOS.values() for f in lista)
 
 # Formatos de Reel (cada uno aprendido de una referencia, ver `contexto/guia-estilo-video.md` §6, §10, §11).
 # Todos usan la misma voz, la misma línea de tiempo y el mismo cierre de venta; cambia lo que se ve.
-FORMATOS = ("mundo", "collage", "duelo")
+FORMATOS = ("socio", "objetos", "mundo", "collage", "duelo")
+# Formatos que entran en la rotación automática. `duelo` sigue existiendo y se puede pedir a mano
+# (`--formato duelo`), pero está fuera hasta rediseñarlo: sus dos paneles se ven vacíos en dos
+# tercios y en el gancho el lado bueno sale rotulado "DEVUELTO" igual que el malo. Con uno de cada
+# tres reels saliendo así, el piso de calidad del feed lo marcaba él. Para devolverlo: añadirlo aquí.
+# 2026-11-28: queda UN solo formato en rotación, `objetos` (`src/ReelObjetos.tsx`).
+# Los tres anteriores dibujaban gente, y Raymond frenó los seis intentos por lo mismo: con
+# código no se llega a la calidad de una referencia dibujada a mano. `objetos` no dibuja a
+# nadie — el protagonista es una ficha, una bandeja, una agenda, un plano — que además es
+# justo lo que El Socio vende. Siguen existiendo y se pueden pedir a mano (`--formato mundo`).
+# 2026-11-28 (tarde): entra `socio` (`src/ReelSocio.tsx`) y sale `objetos` de la rotación.
+# `objetos` tenía toda su variación indexada por nicho y adivinaba el visual con expresiones
+# regulares sobre la frase ya escrita; por eso todos los reels salían iguales y la animación no
+# coincidía con la voz. En `socio` el cerebro escribe QUÉ SE VE y CÓMO SE MUEVE junto a cada
+# frase, y el plan de seis ejes lo elige `reel_plan.py` (no el modelo). Sigue pidiéndose a mano
+# con `--formato objetos`.
+FORMATOS_EN_ROTACION = ("socio",)
 # Objetos-metáfora del formato collage (`redes/video-logo/src/ReelCollage.tsx`).
 OBJETOS_COLLAGE = (
     "iman", "pecera", "diana", "clasificadora", "tostadora", "embudo", "agenda", "reloj", "papeles",
-    "telefono", "etiqueta", "pantalla", "ficha", "plano", "camara", "cajas", "maquina",
+    "telefono", "etiqueta", "pantalla", "ficha", "plano", "camara", "cajas", "maquina", "producto",
 )
 MAX_LARGO_TOOLTIP = 26
 _SEP_CAMPOS = ";"
@@ -141,13 +177,18 @@ def normalizar_etiquetas(etiquetas: list[str] | None) -> list[str]:
     return limpias[:MAX_ETIQUETAS]
 
 
-def normalizar_planos(planos: list | None) -> list[dict]:
+def normalizar_planos(planos: list | None, formato: str = "") -> list[dict]:
     """Limpia la lista de planos (una toma por frase: gancho, bloques..., cierre).
 
     Es tolerante a propósito: un campo con un valor que el motor no conoce se descarta y el
     motor lo deduce de las palabras de la frase. Lo que NO se limpia es el texto del tooltip:
     si trae una cifra, la guarda de precios bloquea la pieza entera (no se maquilla).
     """
+    if formato == "socio":
+        # El storyboard de `socio` tiene su propio vocabulario (`reel_visual`) y se valida
+        # entero, no campo a campo: un plano al que le falte lo suyo TUMBA la pieza en vez de
+        # quedarse a medias. Aquí solo se recorta el largo.
+        return [b for b in (planos or [])[: MAX_BLOQUES + 2] if isinstance(b, dict) and b.get("ve")]
     limpios: list[dict] = []
     for bruto in (planos or [])[: MAX_BLOQUES + 2]:
         if not isinstance(bruto, dict):
@@ -180,6 +221,26 @@ def normalizar_planos(planos: list | None) -> list[dict]:
     return limpios if any(limpios) else []
 
 
+def _textos_socio(guion: str, planos: list[dict], socio: dict | None) -> list[str]:
+    """Todo lo que se LEE en pantalla de un reel `socio`, para que lo revise la guarda.
+
+    El motor viejo solo tenía tooltips; `socio` escribe números, barras, burbujas de chat y
+    títulos de pantalla partida. Si la guarda solo mirara la voz, un precio podría colarse
+    pintado en el cuadro.
+    """
+    frases = [l for l in (guion or "").splitlines() if l.strip()]
+    try:
+        armado = reel_visual.construir_visuales(frases, planos, {"visual": ""})
+        textos = reel_visual.textos_en_pantalla(armado["visuales"])
+    except reel_visual.VisualInvalido:
+        # Aquí no se valida el storyboard (eso lo hace el cerebro y luego `generar`); si no se
+        # puede armar, se revisa lo que haya en crudo para no dejar pasar texto sin mirar.
+        textos = [str(v) for plano in planos for v in plano.values() if isinstance(v, str)]
+    if socio and socio.get("remate"):
+        textos.append(str(socio["remate"]))
+    return textos
+
+
 def tooltips_de(planos: list[dict] | None) -> list[str]:
     """Textos que acaban quemados en el video como tooltip: pasan por la guarda igual que todo."""
     return [p["tooltip"] for p in (planos or []) if isinstance(p, dict) and p.get("tooltip")]
@@ -189,14 +250,14 @@ def nota_humana(nota: str | None) -> str:
     """La nota tal como la escribió una persona, sin las líneas de configuración."""
     lineas = [
         l for l in (nota or "").splitlines()
-        if not l.strip().startswith(_MARCA_REEL) and not l.strip().startswith(_MARCA_PLANOS)
+        if not l.strip().startswith((_MARCA_REEL, _MARCA_PLANOS, _MARCA_SOCIO))
     ]
     return "\n".join(lineas).strip()
 
 
 def componer_nota(
     nota: str | None, escena: str, etiquetas: list[str], planos: list[dict] | None = None,
-    formato: str = "",
+    formato: str = "", socio: dict | None = None,
 ) -> str:
     """Mete escena, etiquetas, formato y planos en `nota` sin pisar lo que escribió una persona."""
     humano = nota_humana(nota)
@@ -212,7 +273,22 @@ def componer_nota(
         lineas.append(f"{_MARCA_REEL} " + f"{_SEP_CAMPOS} ".join(campos))
     if planos:
         lineas.append(f"{_MARCA_PLANOS} " + json.dumps(planos, ensure_ascii=False, separators=(",", ":")))
+    if socio:
+        lineas.append(f"{_MARCA_SOCIO} " + json.dumps(socio, ensure_ascii=False, separators=(",", ":")))
     return "\n".join(lineas)
+
+
+def leer_socio(nota: str | None) -> dict:
+    """El plan de seis ejes y el remate guardados en la nota ({} si la pieza no es `socio`)."""
+    for linea in (nota or "").splitlines():
+        linea = linea.strip()
+        if linea.startswith(_MARCA_SOCIO):
+            try:
+                datos = json.loads(linea[len(_MARCA_SOCIO):].strip())
+                return datos if isinstance(datos, dict) else {}
+            except (ValueError, TypeError):
+                return {}
+    return {}
 
 
 def leer_formato(nota: str | None) -> str:
@@ -238,28 +314,38 @@ def formatos_recientes(limite: int = 12) -> list[str]:
 
 
 def elegir_formato(sugerido: str = "", recientes: list[str] | None = None) -> str:
-    """Rotación: nunca dos reels seguidos con el mismo formato.
+    """Qué formato le toca a este reel.
 
-    Se respeta lo que sugiera el cerebro si no repite el último. Si repite (o no sugiere nada),
-    gana el formato menos usado en la última vuelta, para que el feed no se vea siempre igual.
+    Se respeta lo que sugiera el cerebro si está EN ROTACIÓN y no repite el último. Un formato
+    fuera de rotación no sale por aquí ni aunque lo sugieran: para forzarlo está
+    `generar --formato <x>`, que acepta cualquiera de `FORMATOS`.
+
+    Desde el 2026-11-28 la rotación tiene un solo miembro (`objetos`), así que la regla de
+    "nunca dos reels seguidos iguales" queda en suspenso: no hay contra qué alternar hasta que
+    entre un formato nuevo. Por eso se devuelve el único candidato aunque repita.
     """
     recientes = formatos_recientes() if recientes is None else recientes
     ultimo = recientes[0] if recientes else ""
     sugerido = (sugerido or "").strip().lower()
-    if sugerido in FORMATOS and sugerido != ultimo:
+    if sugerido in FORMATOS_EN_ROTACION and (sugerido != ultimo or len(FORMATOS_EN_ROTACION) == 1):
         return sugerido
-    ventana = recientes[: len(FORMATOS) * 2]
-    candidatos = [f for f in FORMATOS if f != ultimo] or list(FORMATOS)
-    return min(candidatos, key=lambda f: (ventana.count(f), FORMATOS.index(f)))
+    ventana = recientes[: len(FORMATOS_EN_ROTACION) * 2]
+    candidatos = [f for f in FORMATOS_EN_ROTACION if f != ultimo] or list(FORMATOS_EN_ROTACION)
+    return min(candidatos, key=lambda f: (ventana.count(f), FORMATOS_EN_ROTACION.index(f)))
 
 
-def leer_planos(nota: str | None) -> list[dict]:
-    """Saca los planos guardados en la nota. Si la línea está rota, se ignora (el motor deduce)."""
+def leer_planos(nota: str | None, formato: str = "") -> list[dict]:
+    """Saca los planos guardados en la nota. Si la línea está rota, se ignora (el motor deduce).
+
+    El formato se deduce de la propia nota cuando no se pasa: cada motor tiene su vocabulario
+    de storyboard, y limpiar el de `socio` con las reglas del viejo lo dejaba en nada.
+    """
+    formato = formato or leer_formato(nota)
     for linea in (nota or "").splitlines():
         linea = linea.strip()
         if linea.startswith(_MARCA_PLANOS):
             try:
-                return normalizar_planos(json.loads(linea[len(_MARCA_PLANOS):].strip()))
+                return normalizar_planos(json.loads(linea[len(_MARCA_PLANOS):].strip()), formato)
             except (ValueError, TypeError):
                 return []
     return []
@@ -400,14 +486,21 @@ def encolar(
     *, tipo: str, gancho: str, guion: str = "", caption: str = "",
     nicho: str = "", nota: str = "", escena: str = "", etiquetas: list[str] | None = None,
     planos: list[dict] | None = None, formato: str = "", dry_run: bool = False,
+    socio: dict | None = None,
 ) -> dict:
     """Mete una pieza en la cola. La guarda corre ANTES de tocar la BD."""
     escena_ok = normalizar_escena(escena)
     etiquetas_ok = normalizar_etiquetas(etiquetas)
-    planos_ok = normalizar_planos(planos) if tipo == "video" else []
-    formato_ok = elegir_formato(formato) if tipo == "video" else ""
-    _exigir_guarda(gancho, guion, caption, etiquetas_ok + tooltips_de(planos_ok))
-    nota_final = componer_nota(nota, escena_ok, etiquetas_ok, planos_ok, formato_ok)
+    # Un formato pedido a mano se respeta aunque esté fuera de la rotación — igual que en
+    # `generar`. La rotación gobierna lo que sale SOLO; pedir `mundo` explícitamente es una
+    # decisión de quien llama, y además cada motor tiene su propio vocabulario de storyboard:
+    # pasar por la rotación aquí descartaba los planos del motor que se estaba pidiendo.
+    formato_ok = (formato if formato in FORMATOS else elegir_formato(formato)) if tipo == "video" else ""
+    planos_ok = normalizar_planos(planos, formato_ok) if tipo == "video" else []
+    socio_ok = dict(socio) if (socio and formato_ok == "socio") else None
+    extra = tooltips_de(planos_ok) if formato_ok != "socio" else _textos_socio(guion, planos_ok, socio_ok)
+    _exigir_guarda(gancho, guion, caption, etiquetas_ok + extra)
+    nota_final = componer_nota(nota, escena_ok, etiquetas_ok, planos_ok, formato_ok, socio_ok)
     if dry_run:
         return {
             "encolado": False, "dry_run": True, "tipo": tipo, "gancho": gancho,
@@ -483,8 +576,35 @@ def nicho_visual(nicho: str | None, textos: list[str]) -> str:
     return mejor
 
 
-def cierre_de_venta(nicho: str | None, textos: list[str]) -> str:
-    """'No seas el Taller A. Sé el Taller B.' — siempre nombra el mismo lugar que mostró el reel."""
+# Cierre del formato `objetos`: una sola frase que nombra el OBJETO que resuelve, porque eso
+# es lo que el reel muestra en su última escena. El cierre de A/B pertenece a los formatos que
+# partían la pantalla en dos; aquí no hay dos lados, y decir "no seas el Taller A" sobre una
+# ficha en pantalla es hablar de algo que no se ve — justo lo que prohíbe `director-de-video.md`.
+_SOLUCION_POR_NICHO = {
+    "fichas-tecnicas-ropa": "Con una ficha, el taller deja de adivinar.",
+    "modelado-3d-espacios": "Con un render, ves el espacio antes de pagarlo.",
+    "ecommerce-catalogo-visual": "Con fotos de verdad, el catálogo se defiende solo.",
+    "automatizacion-agencias-estudios": "Con un proceso que corre solo, tu equipo vuelve a atender cuentas.",
+    "home-staging-inmobiliario": "Amoblado, el mismo inmueble se entiende y se visita.",
+    "cocinas-closets-render": "Con una imagen antes de cortar, nadie rehace una puerta.",
+    "agente-whatsapp-citas": "Con alguien que conteste a cualquier hora, la agenda se llena sola.",
+    "catalogo-mayorista-digital": "Con un catálogo al día, el pedido no se cae por el archivo.",
+}
+
+
+def cierre_de_venta(nicho: str | None, textos: list[str], formato: str = "") -> str:
+    """El cierre hablado del reel. Depende del formato, porque depende de lo que se VE.
+
+    - `objetos`: nombra el objeto que resuelve (es lo que está en pantalla en esa escena).
+    - el resto: 'No seas el Taller A. Sé el Taller B.', que solo tiene sentido con la pantalla
+      partida en dos.
+    """
+    if formato == "objetos":
+        clave = (nicho or "").strip().lower()
+        solucion = _SOLUCION_POR_NICHO.get(clave)
+        if not solucion:
+            solucion = _SOLUCION_POR_NICHO[nicho_visual(nicho, textos)]
+        return f"{solucion} {LINEA_MARCA}"
     articulo, lugar = _LOTE_POR_NICHO[nicho_visual(nicho, textos)]
     return f"No seas {articulo} {lugar} A. Sé {articulo} {lugar} B. {LINEA_MARCA}"
 
@@ -538,16 +658,38 @@ def generar(
         else normalizar_etiquetas(etiquetas_nota)
     )
 
-    planos_ok = normalizar_planos(planos) if planos is not None else leer_planos(pieza["nota"])
     formato_ok = (formato if formato in FORMATOS else leer_formato(pieza["nota"])) or "mundo"
+    planos_ok = (normalizar_planos(planos, formato_ok) if planos is not None
+                 else leer_planos(pieza["nota"], formato_ok))
+    socio_ok = leer_socio(pieza["nota"]) if formato_ok == "socio" else {}
 
     _exigir_guarda(
         pieza["gancho"], pieza["guion"] or "", pieza["caption"] or "",
-        etiquetas_ok + tooltips_de(planos_ok))
+        etiquetas_ok + (_textos_socio(pieza["guion"] or "", planos_ok, socio_ok)
+                        if formato_ok == "socio" else tooltips_de(planos_ok)))
 
     nombre = f"content_{content_id:04d}"
+    entorno_render: dict[str, str] = {}
     if pieza["tipo"] == "post":
-        cmd = [str(GENERAR_POST), pieza["gancho"], nombre]
+        cap_crudo = (pieza.get("caption") or "").strip()
+        primera_linea = cap_crudo.splitlines()[0].strip() if cap_crudo else ""
+        sub_post = primera_linea[:115] if primera_linea and primera_linea.lower() != (pieza["gancho"] or "").strip().lower() else ""
+        badge_post = _badge_de_nicho(pieza.get("nicho"))
+        tema_post = "crema" if (int(content_id) % 2 == 0) else "oscuro"
+        nicho_post = (pieza.get("nicho") or "").strip()
+        variante_post = str(int(content_id) // 2)
+        if _corriendo_en_s5():
+            cmd = [
+                "python3", str(RENDER_LIGERO_S5), "post",
+                "--frase", pieza["gancho"], "--nombre", nombre,
+                "--subtexto", sub_post, "--badge", badge_post,
+                "--tema", tema_post, "--nicho", nicho_post, "--variante", variante_post,
+            ]
+        else:
+            cmd = [
+                str(GENERAR_POST), pieza["gancho"], nombre,
+                sub_post, badge_post, tema_post, nicho_post, variante_post,
+            ]
         salida = REDES_DIR / "posts" / f"{nombre}.png"
     elif pieza["tipo"] == "historia":
         subtexto = " ".join(_bloques_de(pieza["guion"])[:2])
@@ -558,19 +700,72 @@ def generar(
         )
         badge_hist = _badge_de_nicho(pieza.get("nicho"))
         tema_hist = "crema" if (int(content_id) % 2 == 0) else "oscuro"
-        cmd = [str(GENERAR_HISTORIA), pieza["gancho"], nombre, subtexto, cierre_hist, badge_hist, tema_hist]
+        nicho_hist = (pieza.get("nicho") or "").strip()
+        variante_hist = str(int(content_id) // 2)
+        if _corriendo_en_s5():
+            cmd = [
+                "python3", str(RENDER_LIGERO_S5), "historia",
+                "--gancho", pieza["gancho"], "--nombre", nombre,
+                "--subtexto", subtexto, "--cierre", cierre_hist,
+                "--badge", badge_hist, "--tema", tema_hist,
+                "--nicho", nicho_hist, "--variante", variante_hist,
+            ]
+        else:
+            cmd = [
+                str(GENERAR_HISTORIA), pieza["gancho"], nombre, subtexto, cierre_hist,
+                badge_hist, tema_hist, nicho_hist, variante_hist,
+            ]
         salida = REDES_DIR / "historias" / f"{nombre}.png"
     elif pieza["tipo"] == "carrusel":
         props_carrusel = {
             "laminas": laminas_carrusel(pieza["gancho"], pieza["guion"] or ""),
             "badge": _badge_de_nicho(pieza.get("nicho")),
             "tema": "crema" if (int(content_id) % 2 == 0) else "oscuro",
+            "nicho": (pieza.get("nicho") or "").strip(),
+            "variante": int(content_id) // 2,
         }
-        cmd = [str(GENERAR_CARRUSEL), json.dumps(props_carrusel, ensure_ascii=False), nombre]
+        if _corriendo_en_s5():
+            cmd = [
+                "python3", str(RENDER_LIGERO_S5), "carrusel",
+                "--props", json.dumps(props_carrusel, ensure_ascii=False), "--nombre", nombre,
+            ]
+        else:
+            cmd = [str(GENERAR_CARRUSEL), json.dumps(props_carrusel, ensure_ascii=False), nombre]
         salida = CARRUSELES_DIR / f"{nombre}_01.png"
+    elif formato_ok == "socio":
+        # En `socio` el guion YA trae el cierre como última línea, escrito por el cerebro con el
+        # tipo de cierre que pedía el plan. No se le encaja la frase de venta de siempre: era
+        # justo lo que hacía que el último plano de todos los reels fuera idéntico.
+        lineas = _bloques_de(pieza["guion"])
+        if len(lineas) < 2:
+            return {"generado": False, "error": "un reel `socio` necesita bloques y una línea de cierre"}
+        frases = [pieza["gancho"], *lineas]
+        plan = dict(socio_ok.get("plan") or reel_plan.proponer())
+        try:
+            armado = reel_visual.construir_visuales(frases, planos_ok, plan)
+        except reel_visual.VisualInvalido as exc:
+            return {"generado": False, "error": f"storyboard inservible: {exc}"}
+        props_reel = {
+            "plan": plan,
+            "gancho": pieza["gancho"],
+            "bloques": lineas[:-1],
+            "cierre": lineas[-1],
+            "remate": socio_ok.get("remate") or LINEA_MARCA,
+            "nicho": (pieza.get("nicho") or "").strip(),
+            "numero": int(content_id),
+            "formato": formato_ok,
+            **armado,
+        }
+        props = json.dumps(props_reel, ensure_ascii=False)
+        if _corriendo_en_s5():
+            cmd = ["python3", str(RENDER_LIGERO_S5), "reel", "--props", props, "--nombre", nombre]
+        else:
+            cmd = [str(GENERAR_VIDEO), "--reel", props, nombre]
+            entorno_render["REEL_MOTOR"] = "ReelSocio"
+        salida = REDES_DIR / "video-logo" / "out" / f"{nombre}.mp4"
     else:
         bloques_reel = _bloques_de(pieza["guion"])
-        cierre_reel = cierre_de_venta(pieza.get("nicho"), [pieza["gancho"], *bloques_reel])
+        cierre_reel = cierre_de_venta(pieza.get("nicho"), [pieza["gancho"], *bloques_reel], formato_ok)
         props_reel = {
             "gancho": pieza["gancho"],
             "bloques": bloques_reel,
@@ -583,7 +778,14 @@ def generar(
         if planos_ok:
             props_reel["planos"] = planos_ok
         props = json.dumps(props_reel, ensure_ascii=False)
-        cmd = [str(GENERAR_VIDEO), "--reel", props, nombre]
+        if _corriendo_en_s5():
+            cmd = ["python3", str(RENDER_LIGERO_S5), "reel", "--props", props, "--nombre", nombre]
+        else:
+            cmd = [str(GENERAR_VIDEO), "--reel", props, nombre]
+            # `objetos` es una composición propia, no un formato dentro de `Reel`: el elector arma
+            # las escenas desde el mismo guion (gancho + bloques + cierre) que ya va en las props.
+            if formato_ok == "objetos":
+                entorno_render["REEL_MOTOR"] = "ReelObjetos"
         salida = REDES_DIR / "video-logo" / "out" / f"{nombre}.mp4"
 
     if dry_run:
@@ -593,15 +795,34 @@ def generar(
         }
 
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=TIMEOUT_RENDER)
+        proc = subprocess.run(
+            cmd, capture_output=True, text=True, timeout=TIMEOUT_RENDER,
+            env={**os.environ, **entorno_render} if entorno_render else None,
+        )
     except (OSError, subprocess.SubprocessError) as exc:
         return {"generado": False, "error": str(exc)[:200]}
     if proc.returncode != 0:
         return {"generado": False, "error": (proc.stderr or proc.stdout or "")[-400:]}
 
+    if formato_ok == "socio" and socio_ok.get("plan"):
+        # El registro anti-repetición solo cuenta lo que de verdad se renderizó. Anotarlo al
+        # encolar haría que una pieza fallida bloqueara su combinación para siempre.
+        try:
+            reel_plan.escribir_entrada(socio_ok["plan"], pieza.get("nicho") or "",
+                                       pieza["gancho"], content_id=int(content_id))
+        except Exception as exc:  # noqa: BLE001 — el registro no puede tumbar un render bueno
+            print(f"aviso: no se pudo anotar en reels_log.md: {exc}")
+        caso_usado = socio_ok["plan"].get("caso")
+        if caso_usado:
+            # El ángulo se quema aquí y no al encolar: si el render falla, el ángulo sigue libre.
+            try:
+                casos.registrar(caso_usado["caso"], caso_usado["angulo"], content_id)
+            except Exception as exc:  # noqa: BLE001
+                print(f"aviso: no se pudo anotar en casos_log.md: {exc}")
+
     nota_final = componer_nota(
         pieza["nota"], escena_ok, etiquetas_ok, planos_ok,
-        formato_ok if pieza["tipo"] == "video" else "")
+        formato_ok if pieza["tipo"] == "video" else "", socio_ok or None)
     database.update_content(
         content_id, estado="generado", archivo=str(salida),
         nota=nota_final if nota_final != (pieza["nota"] or "") else None,

@@ -1,0 +1,82 @@
+[
+  {
+    "offset_seg": 0.05,
+    "dur_seg": 5.0015459,
+    "texto": "Acepté cuidar una bodega de noche porque pagaban tres veces más de lo normal."
+  },
+  {
+    "offset_seg": 5.0515459,
+    "dur_seg": 4.2912367,
+    "texto": "El guardia anterior solo me dejó una nota amarilla en el monitor."
+  },
+  {
+    "offset_seg": 9.3427826,
+    "dur_seg": 1.6365977,
+    "texto": "con tres reglas."
+  },
+  {
+    "offset_seg": 10.9793804,
+    "dur_seg": 6.8556694,
+    "texto": "Regla uno: a las dos de la mañana, apaga las luces del pasillo B y no mires la cámara cuatro."
+  },
+  {
+    "offset_seg": 17.8350499,
+    "dur_seg": 5.9278345,
+    "texto": "Regla dos: si tocan la puerta de carga después de las tres, no preguntes quién es."
+  },
+  {
+    "offset_seg": 23.7628844,
+    "dur_seg": 6.13402,
+    "texto": "Regla tres: si el teléfono de recepción suena más de tres veces, desconéctalo."
+  },
+  {
+    "offset_seg": 29.8969044,
+    "dur_seg": 3.1958759,
+    "texto": "Pensé que era una broma para asustar al nuevo."
+  },
+  {
+    "offset_seg": 33.0927804,
+    "dur_seg": 3.6469068,
+    "texto": "Hasta que dieron las dos y diecisiete de la madrugada."
+  },
+  {
+    "offset_seg": 36.7396873,
+    "dur_seg": 2.6546389,
+    "texto": "La cámara cuatro se encendió sola."
+  },
+  {
+    "offset_seg": 39.3943263,
+    "dur_seg": 5.0128861,
+    "texto": "En el pasillo B no había nadie, pero la puerta de carga estaba abierta."
+  },
+  {
+    "offset_seg": 44.4072124,
+    "dur_seg": 4.0463913,
+    "texto": "Y justo en ese momento, el teléfono empezó a sonar."
+  },
+  {
+    "offset_seg": 48.4536038,
+    "dur_seg": 3.9432986,
+    "texto": "Uno, dos, tres timbres, y no paró."
+  },
+  {
+    "offset_seg": 52.3969024,
+    "dur_seg": 5.2835046,
+    "texto": "Tengo el cable en la mano, pero escucho pasos en el pasillo B, qué hago?"
+  },
+  {
+    "offset_seg": 57.6804071,
+    "dur_seg": 4.6520614,
+    "texto": "Opción A: Desconecto el teléfono y me encierro en la cabina."
+  },
+  {
+    "offset_seg": 62.3324685,
+    "dur_seg": 4.536082,
+    "texto": "Opción B: Contesto la llamada para saber quién está afuera."
+  },
+  {
+    "offset_seg": 66.8685506,
+    "dur_seg": 4.1881439,
+    "texto": "Comenta A o B, lo que más se vote pasa en la parte dos."
+  }
+]

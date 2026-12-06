@@ -25,7 +25,9 @@ if str(PROJECT_ROOT / "scripts") not in sys.path:
 
 import autopilot_dispatcher  # noqa: E402
 import content_brain  # noqa: E402
-import content_manager  # noqa: E402
+import content_manager
+import casos  # noqa: E402
+import reel_plan  # noqa: E402
 import database  # noqa: E402
 import ig_publisher  # noqa: E402
 import instalar_piloto  # noqa: E402
@@ -34,6 +36,7 @@ import panel_server  # noqa: E402
 import prospect_hunter  # noqa: E402
 import sales_agent  # noqa: E402
 import socio_cerebro  # noqa: E402
+import tunel_panel  # noqa: E402
 import voice_engine  # noqa: E402
 
 DB_REAL = PROJECT_ROOT / "data" / "el_socio.db"
@@ -73,6 +76,41 @@ class BaseAutonoma(unittest.TestCase):
         self.mock_render = self.p_run_cm.start()
         database.init_db()
 
+        # `reels_log.md` es un archivo REAL del proyecto, igual que la BD: si una prueba lo
+        # escribe, bloquea combinaciones de verdad y el render siguiente se cae con
+        # "ya salió 2 veces en los últimos 12". Pasó el 2026-11-28 y tumbó dos muestras.
+        self.reels_log = Path(self.tmp.name) / "reels_log.md"
+        self.parche_log = mock.patch.object(reel_plan, "LOG", self.reels_log)
+        self.parche_log.start()
+        self.addCleanup(self.parche_log.stop)
+
+        # `casos_log.md` es lo mismo para el banco de casos: un ángulo anotado por una prueba
+        # queda quemado PARA SIEMPRE (un ángulo se usa una vez y no vuelve). Pasó el 30-nov:
+        # las pruebas se comieron cuatro ángulos reales antes de que nadie publicara nada.
+        self.casos_log = Path(self.tmp.name) / "casos_log.md"
+        self.parche_casos = mock.patch.object(casos, "LOG", self.casos_log)
+        self.parche_casos.start()
+        self.addCleanup(self.parche_casos.stop)
+
+        # `guiones.json` es el tercero de la lista, y se sumó el 30-nov: desde que el cerebro
+        # también mira los guiones ESCRITOS A MANO para no repetirlos (eran invisibles y podía
+        # escribir dos veces el mismo reel), una prueba que leyera el archivo real se
+        # encontraría los ocho nichos del proyecto bloqueados y fallaría por algo que no tiene
+        # nada que ver con lo que prueba.
+        self.guiones = Path(self.tmp.name) / "guiones.json"
+        self.guiones.write_text("{}", encoding="utf-8")
+        self.parche_guiones = mock.patch.object(reel_plan, "GUIONES", self.guiones)
+        self.parche_guiones.start()
+        self.addCleanup(self.parche_guiones.stop)
+
+        # El plan de seis ejes es aleatorio por diseño (dentro de lo que permite el registro),
+        # que es lo que queremos en producción y lo que haría inestables estas pruebas.
+        self.parche_plan = mock.patch.object(
+            reel_plan, "proponer_varios",
+            side_effect=lambda n, semilla=None: [dict(PLAN_PRUEBA) for _ in range(n)])
+        self.parche_plan.start()
+        self.addCleanup(self.parche_plan.stop)
+
         self.addCleanup(self._verificar_reales_intactos, huella(DB_REAL), huella(RESULTADOS_REAL))
         self.addCleanup(self.p_run_cm.stop)
         self.addCleanup(self.p_res2.stop)
@@ -86,6 +124,239 @@ class BaseAutonoma(unittest.TestCase):
 
 
 # ----------------------------------------- 1. Nichos sin precios y Landing
+class TestAutoresDeAmazon(unittest.TestCase):
+    """El descubrimiento de autores parte de Amazon, que es donde están de verdad.
+
+    Un buscador web preguntado por "autor libro contacto" devuelve medios que ESCRIBEN
+    sobre libros: el 04-dic-2026 los 4 únicos leads del nicho KDP eran El Comercio,
+    Xataka y una app. En Amazon, en cambio, el autor ya demostró que paga por publicar.
+    Estas pruebas usan HTML fijo: no tocan la red.
+    """
+
+    # Estructura real de una tarjeta de resultado de amazon.es (diciembre 2026).
+    def _tarjeta(self, asin: str, titulo: str, autor: str) -> str:
+        return (
+            f'data-asin="{asin}"'
+            f'<h2 aria-label="{titulo}" class="a-size-medium"><span>{titulo}</span></h2></a> '
+            f'<div class="a-row a-size-base a-color-secondary"><div class="a-row">'
+            f'<span class="a-size-base">de </span>'
+            f'<span class="a-size-base">{autor}</span>'
+            f'<span class="a-letter-space"></span>'
+        )
+
+    def _doc(self, filas) -> str:
+        return "<html><body>" + "".join(
+            self._tarjeta(a, t, au) for a, t, au in filas) + 'data-asin="ZZZZZZZZZZ"</body></html>'
+
+    def test_extrae_autor_y_titulo_reales(self) -> None:
+        doc = self._doc([
+            ("B0AAAAAAAA", "Construye hábitos inquebrantables: crea rutinas", "René Torres Jugo"),
+            ("B0BBBBBBBB", "Tu fuerza te pertenece: autoestima y hábitos", "Daniel Mayoral Moreno"),
+        ])
+        with mock.patch.object(prospect_hunter, "_fetch_url", return_value=(200, doc)):
+            res = prospect_hunter.amazon_buscar_autores("libro habitos", mercado="ES")
+        self.assertEqual([r["autor"] for r in res],
+                         ["René Torres Jugo", "Daniel Mayoral Moreno"])
+        self.assertEqual(res[0]["asin"], "B0AAAAAAAA")
+        self.assertIn("hábitos inquebrantables", res[0]["titulo"])
+        self.assertEqual(res[0]["mercado"], "ES")
+
+    def test_descarta_autores_de_editorial_grande(self) -> None:
+        """Un autor con editorial detrás ya tiene quien le traduzca: no es cliente."""
+        doc = self._doc([
+            ("B0CCCCCCCC", "Deja de ser tú: la mente crea la realidad", "Joe Dispenza"),
+            ("B0DDDDDDDD", "El poder de merecer: un método de cuatro pasos", "Claudia Martínez"),
+        ])
+        with mock.patch.object(prospect_hunter, "_fetch_url", return_value=(200, doc)):
+            res = prospect_hunter.amazon_buscar_autores("libro coaching", mercado="ES")
+        self.assertEqual([r["autor"] for r in res], ["Claudia Martínez"])
+
+    def test_exige_titulo_en_espanol(self) -> None:
+        """La búsqueda mezcla inglés y portugués aunque se le pida es_ES."""
+        doc = self._doc([
+            ("B0EEEEEEEE", "The Habit Trap: Start the New Year off right", "Markham Heid"),
+            ("B0FFFFFFFF", "Quem Agradece Não Reclama: o segredo do mindset", "Michel Helal"),
+            ("B0GGGGGGGG", "Empieza ahora: principios para recuperar tu tiempo", "Carlos Margheritti"),
+        ])
+        with mock.patch.object(prospect_hunter, "_fetch_url", return_value=(200, doc)):
+            res = prospect_hunter.amazon_buscar_autores("libro productividad", mercado="ES")
+        self.assertEqual([r["autor"] for r in res], ["Carlos Margheritti"])
+
+    def test_descarta_lo_que_no_es_nombre_de_persona(self) -> None:
+        for basura in ("Vendido por:", "A.M. A.M.", "Edición en Inglés", "X", "Varios autores",
+                       "Autor 123", "de"):
+            with self.subTest(basura=basura):
+                self.assertFalse(prospect_hunter._amz_nombre_valido(basura))
+        for bueno in ("Marcelo Cruz", "César García-Rincón de Castro", "Laura Falces"):
+            with self.subTest(bueno=bueno):
+                self.assertTrue(prospect_hunter._amz_nombre_valido(bueno))
+
+    def test_amazon_caido_no_rompe_nada(self) -> None:
+        """amazon.com devuelve 503 a cualquier petición sin navegador: no es excepción."""
+        with mock.patch.object(prospect_hunter, "_fetch_url", return_value=(503, "")):
+            self.assertEqual(prospect_hunter.amazon_buscar_autores("x", mercado="USA"), [])
+
+    def test_sin_correo_real_el_autor_no_entra(self) -> None:
+        """Cero datos inventados: sin web o sin correo verificado, el autor se descarta."""
+        doc = self._doc([("B0HHHHHHHH", "El método de la claridad: guía para tu vida",
+                          "Gisella Meneses Olmos")])
+        with mock.patch.object(prospect_hunter, "_fetch_url", return_value=(200, doc)), \
+             mock.patch.object(prospect_hunter, "search_duckduckgo_urls", return_value=[]), \
+             mock.patch.object(prospect_hunter, "guardar_prospectos") as guardar, \
+             mock.patch.object(prospect_hunter.time, "sleep"):
+            res = prospect_hunter.descubrir_autores_amazon(
+                needed=2, mercados=("ES",), max_categorias=1, dry_run=True)
+        self.assertEqual(res["listos"], 0)
+        self.assertEqual(res["sin_web"], 1)
+        guardar.assert_not_called()
+
+    def test_el_dossier_lleva_el_libro_para_que_el_correo_sea_concreto(self) -> None:
+        doc = self._doc([("B0IIIIIIII", "Volver a empezar: hábitos para la vida", "Marcela Ríos")])
+        ficha = {"nombre": "Marcela Ríos", "empresa": "Marcela Ríos", "correo": "hola@marcelarios.es",
+                 "website": "https://marcelarios.es", "dossier": "Coach de hábitos.", "whatsapp": ""}
+        with mock.patch.object(prospect_hunter, "_fetch_url", return_value=(200, doc)), \
+             mock.patch.object(prospect_hunter, "search_duckduckgo_urls",
+                               return_value=["https://marcelarios.es/"]), \
+             mock.patch.object(prospect_hunter, "scrape_site_contact", return_value=ficha), \
+             mock.patch.object(prospect_hunter, "verify_domain_mx", return_value=True), \
+             mock.patch.object(prospect_hunter.time, "sleep"):
+            res = prospect_hunter.descubrir_autores_amazon(
+                needed=1, mercados=("ES",), max_categorias=1, dry_run=True)
+        self.assertEqual(res["listos"], 1)
+        item = res["items"][0]
+        self.assertEqual(item["correo"], "hola@marcelarios.es")
+        self.assertEqual(item["nicho"], "autores-kdp-amazon")
+        self.assertEqual(item["mercado"], "ES")
+        # Sin el título real, el correo en frío vuelve a ser genérico.
+        self.assertIn("Volver a empezar", item["dossier"])
+        self.assertIn("B0IIIIIIII", item["dossier"])
+        self.assertIn("solo en español", item["dossier"])
+
+    def test_no_le_escribe_a_un_desconocido_citando_un_libro_que_no_escribio(self) -> None:
+        """La web hallada debe ser PROBABLEMENTE del autor, o el autor se descarta.
+
+        Preguntado por el nombre de un autor real, el buscador devolvió zoominfo,
+        corporationwiki y un periódico. Sin esta prueba el motor tomaba el primer sitio
+        con correo y le escribía "vi que tu libro X está en Amazon" a alguien que nunca
+        escribió ese libro: no es un correo perdido, es quedar como un estafador.
+        """
+        ph = prospect_hunter
+        titulo = "Empieza ahora: principios para recuperar tu tiempo"
+        self.assertTrue(ph._web_es_del_autor(
+            "<html><h1>Carlos Margheritti</h1><p>Autor. Contacto</p></html>",
+            "Carlos Margheritti", titulo, "carlosm.es"))
+        # El dominio armado con su nombre también es prueba.
+        self.assertTrue(ph._web_es_del_autor(
+            "<html>Bienvenido a mi sitio</html>", "Marcela Rios", titulo, "marcelarios.es"))
+        # Los apellidos juntos bastan: en su propia web puede firmar solo así.
+        self.assertTrue(ph._web_es_del_autor(
+            "<html>Blog de Meneses Olmos, psicologa</html>",
+            "Gisella Meneses Olmos", titulo, "gmo.es"))
+        # El título SOLO no basta, y no es teoría: en la corrida del 04-dic-2026 una
+        # fundación que menciona el tema del libro pasó por autora de ese libro. Una web
+        # que cite el título sin nombrar a quien lo escribió puede ser una librería, una
+        # reseña o una página del mismo tema.
+        for basura in ("<html>ZoomInfo company directory. Find contacts.</html>",
+                       "<html>CorporationWiki: buscar empresas</html>",
+                       "<html>Publimetro: noticias de hoy</html>",
+                       "<html>Fundacion Kairos: Empieza ahora es nuestro lema</html>",
+                       ""):
+            with self.subTest(basura=basura[:28]):
+                self.assertFalse(ph._web_es_del_autor(
+                    basura, "Carlos Margheritti", titulo, "zoominfo.com"))
+
+    def test_una_web_ajena_no_se_convierte_en_lead(self) -> None:
+        """De punta a punta: el buscador devuelve basura y NO sale ningún lead."""
+        ph = prospect_hunter
+        doc = self._doc([("B0JJJJJJJJ", "Empieza ahora: recupera tu tiempo", "Carlos Margheritti")])
+        ficha_ajena = {"nombre": "ZoomInfo", "empresa": "ZoomInfo",
+                       "correo": "sales@empresa-ajena.com", "website": "https://empresa-ajena.com",
+                       "dossier": "", "whatsapp": ""}
+        with mock.patch.object(ph, "_fetch_url", side_effect=lambda url, **kw: (
+                (200, doc) if "amazon" in url else (200, "<html>ZoomInfo directory</html>"))), \
+             mock.patch.object(ph, "search_duckduckgo_urls",
+                               return_value=["https://empresa-ajena.com/"]), \
+             mock.patch.object(ph, "scrape_site_contact", return_value=ficha_ajena) as raspar, \
+             mock.patch.object(ph, "verify_domain_mx", return_value=True), \
+             mock.patch.object(ph.time, "sleep"):
+            res = ph.descubrir_autores_amazon(
+                needed=1, mercados=("ES",), max_categorias=1, dry_run=True)
+        self.assertEqual(res["listos"], 0)
+        self.assertEqual(res["web_no_era_del_autor"], 1)
+        # Ni se gastó el raspado del sitio ajeno.
+        raspar.assert_not_called()
+
+    def test_un_buzon_de_negocio_chico_lo_lee_el_dueno(self) -> None:
+        """`info@` NO descarta a nadie por sí solo: decide el tamaño del negocio.
+
+        La regla vieja ("buzón de empresa, no una persona que decide") es de empresa
+        grande y se le aplicaba a micro-negocios: el 04-dic-2026 había 115 leads
+        descartados así, el 71% de TODOS los descartes, y al revisarlos a mano eran
+        cafés, estudios de diseño y agencias de tres personas. Buscarles "la persona
+        real" no sirvió (0 de 10): esa persona no existe en su web porque el buzón ES
+        la persona.
+        """
+        ph = prospect_hunter
+        chico = "<html>Somos un estudio de diseño. Portafolio. Contacto.</html>"
+        grande = ("<html>Trabaja con nosotros. Nuestras sedes. PQRS. "
+                  "Línea de atención al cliente.</html>")
+
+        # Dominio gratuito = negocio chico, sin discusión: un Gmail no tiene departamento.
+        self.assertTrue(ph.buzon_lo_lee_el_dueno("cafealtoperfil@gmail.com", grande))
+        # Dominio propio + web sin señales de recepción = el dueño lo abre.
+        self.assertTrue(ph.buzon_lo_lee_el_dueno("info@plusdigitalweb.com", chico))
+        self.assertTrue(ph.buzon_lo_lee_el_dueno("tato@tatoestudio.com", chico))
+        # Con señales de empresa con filtro humano, ahí sí se descarta.
+        self.assertFalse(ph.buzon_lo_lee_el_dueno("info@granempresa.com", grande))
+        self.assertFalse(ph.buzon_lo_lee_el_dueno("", chico))
+
+    def test_el_rescate_solo_mira_descartados_por_buzon(self) -> None:
+        """Volver a un lead descartado por NO ENCAJAR es gastar una visita en balde.
+
+        La consulta decía buscar "los descartados por publicar buzón" y en realidad
+        tomaba cualquier `no_interesado` ordenado por el más reciente: repasaba un
+        diario, una clínica y un gremio —ya decididos— y no llegaba nunca a los que sí
+        tenían arreglo. Medido: 8 dominios revisados, 8 que no debían estar ahí.
+        """
+        import sqlite3
+        import tempfile
+
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        db = Path(tmp.name) / "p.db"
+        with mock.patch.object(database, "DB_PATH", db):
+            database.init_db()
+            casos = [
+                ("si@chico.com", "Buzón", "Descartado: buzón de empresa, no una persona.", 1),
+                ("no@diario.com", "Diario", "No encaja: es un medio de noticias.", 0),
+                ("no@rival.com", "Rival", "Es un competidor: vende lo mismo.", 0),
+                ("no@sinweb.com", "Sin web", "Descartado: buzón de empresa.", 0),  # sin website
+            ]
+            for correo, empresa, notas, _ in casos:
+                database.upsert_lead(
+                    name="", company=empresa, email=correo, nicho="x", source="t",
+                    stage="no_interesado", notes=notas,
+                    website="" if empresa == "Sin web" else f"https://{correo.split('@')[1]}")
+            hallados = {f["email"] for f in database.leads_descartados_por_buzon(limit=50)}
+        self.assertEqual(hallados, {"si@chico.com"})
+
+    def test_espana_y_mexico_ya_no_estan_bloqueados(self) -> None:
+        """La ficha pedía esos autores y el buscador los tiraba por su dominio."""
+        for dom in ("marcelarios.es", "autorcoach.mx", "libro.com.mx"):
+            with self.subTest(dom=dom):
+                self.assertFalse(prospect_hunter._is_blocked_domain(dom))
+        # Pero el Estado, las universidades y los medios siguen fuera.
+        for dom in ("sep.gob.mx", "unal.edu.co", "elpais.com", "expansion.com", "xataka.com"):
+            with self.subTest(dom=dom):
+                self.assertTrue(prospect_hunter._is_blocked_domain(dom))
+
+    def test_el_mercado_es_existe_de_verdad(self) -> None:
+        self.assertEqual(database._normalizar_mercado("ES"), "ES")
+        self.assertEqual(database._normalizar_mercado("España"), "ES")
+        self.assertEqual(database._normalizar_mercado("USA"), "USA")
+        self.assertEqual(database._normalizar_mercado(""), "CO")
+        self.assertIn("ES", database.resumen_mercados())
+
 
 class TestNichoSinPreciosYLanding(unittest.TestCase):
     def test_recorta_precios_de_todos_los_nichos_reales(self) -> None:
@@ -110,14 +381,35 @@ class TestNichoSinPreciosYLanding(unittest.TestCase):
         self.assertTrue(consolidado)
         self.assertEqual(sales_agent.revisar_guarda_precios(consolidado), [])
 
+    def test_nichos_activos_enfocan_el_motor_en_un_solo_nicho(self) -> None:
+        """El interruptor `settings.nichos_activos` limita a quién se busca y a quién se escribe.
+
+        Existe porque el round-robin reparte parejo entre nichos, y el 04-dic-2026 eso
+        significaba repartir 165 correos entre 11 nichos sin una sola venta mientras el
+        único que ya había cobrado (`autores-kdp-amazon`) llevaba 0 correos enviados.
+        """
+        with mock.patch.object(database, "nichos_activos", return_value=("autores-kdp-amazon",)):
+            queries = prospect_hunter.load_nicho_queries()
+        self.assertTrue(queries, "con un nicho activo el buscador se quedó sin consultas")
+        self.assertEqual({nicho for _, _, nicho in queries}, {"autores-kdp-amazon"})
+
+        # Vacío = todos los nichos, igual que antes de que el interruptor existiera.
+        with mock.patch.object(database, "nichos_activos", return_value=()):
+            todas = prospect_hunter.load_nicho_queries()
+        self.assertGreater(len({nicho for _, _, nicho in todas}), 1)
+
     def test_prospect_hunter_intercala_nichos_cubre_4_ciudades_y_filtra_ruido(self) -> None:
-        queries = prospect_hunter.load_nicho_queries()
+        # El intercalado se prueba con TODOS los nichos a la vista: `settings.nichos_activos`
+        # puede estar enfocando el motor en uno solo (así quedó el 04-dic con KDP) y eso es
+        # correcto en producción, pero aquí taparía justo lo que este test mide.
+        with mock.patch.object(database, "nichos_activos", return_value=()):
+            queries = prospect_hunter.load_nicho_queries()
         self.assertGreaterEqual(len(queries), 40)
         # Primeras 4 queries deben venir de 4 nichos distintos (round-robin real).
         primeros_4_nichos = {nicho for _, _, nicho in queries[:4]}
         self.assertEqual(len(primeros_4_nichos), 4, queries[:4])
         texto_total = " ".join(q for q, _, _ in queries)
-        for ciudad in ("Medellin", "Bogota", "Cali", "Barranquilla"):
+        for ciudad in ("Madrid", "Barcelona", "Miami", "Houston"):
             self.assertIn(ciudad, texto_total)
 
         self.assertTrue(prospect_hunter._is_blocked_domain("unidadeditorial.es"))
@@ -132,11 +424,11 @@ class TestNichoSinPreciosYLanding(unittest.TestCase):
         self.assertEqual(cands, ["info@marca.com.co"])
 
         antes_db = huella(DB_REAL)
-        with mock.patch.object(prospect_hunter, "search_duckduckgo_urls", return_value=["https://marca1.com.co/"]), \
+        with mock.patch.object(prospect_hunter, "search_duckduckgo_urls", return_value=["https://marca1.es/"]), \
              mock.patch.object(prospect_hunter, "scrape_site_contact", return_value={
-                 "nombre": "Equipo Marca", "empresa": "Marca", "correo": "hola@marca1.com.co",
+                 "nombre": "Equipo Marca", "empresa": "Marca", "correo": "hola@marca1.es",
                  "whatsapp": "", "nicho": "ecommerce-catalogo-visual",
-                 "industria": "E-commerce", "servicio": "E-commerce",
+                 "industria": "E-commerce", "servicio": "E-commerce", "mercado": "ES",
              }):
             res = prospect_hunter.discover_new_prospects(needed=1, max_queries=2, dry_run=True)
         self.assertEqual(len(res), 1)
@@ -178,7 +470,10 @@ class TestVozHumanaSincronizada(unittest.TestCase):
         )
         self.assertNotIn("·", limpio)
         self.assertNotIn("https://", limpio)
-        self.assertEqual(limpio, "Cuéntanos tu problema. link en bio.")
+        # "linc" y no "link": `RESPELEO_LOCUCION` reescribe los extranjerismos como SUENAN en
+        # español porque la voz es de base italiana y los lee en su idioma. Solo afecta a la
+        # locución, nunca al subtítulo en pantalla.
+        self.assertEqual(limpio, "Cuéntanos tu problema. linc en bio.")
 
     def test_sec_ms_gec_v2_tiene_formato_criptografico_valido(self) -> None:
         tok = voice_engine.generar_sec_ms_gec(1700000100.0)
@@ -275,6 +570,52 @@ class TestVozHumanaSincronizada(unittest.TestCase):
                            "el cierre debe bajar velocidad frente al desarrollo")
         self.assertAlmostEqual(fases[2]["pausa_previa_seg"], voice_engine.PAUSA_PIVOTE_AB_SEG)
 
+    def test_el_eje_ritmo_cambia_de_verdad_la_voz(self) -> None:
+        """Los tres ritmos del plan tienen que SONAR distinto, no solo verse distinto.
+
+        Hasta el 2026-11-29 `rapido`, `medio` y `pausado` se locutaban exactamente igual: el
+        eje decidía el cromo y nada más. Era la mitad de "son los mismos videos". Esta prueba
+        fija las dos palancas (tasa de palabra y respiración) y que no se pisen entre sí.
+        """
+        frases = [
+            "Cuarenta y ocho horas.",
+            "Ese es el promedio de una empresa mediana.",
+            "Nadie espera dos días.",
+            "El Socio hace que ninguno se quede sin respuesta.",
+        ]
+        base = "+4%"
+        tasas = {}
+        for ritmo in ("rapido", "medio", "pausado"):
+            fases = voice_engine.agrupar_fases_reel(frases, n_bloques=2, ritmo=ritmo)
+            rb = voice_engine.ajustar_rate_relativo(base, voice_engine.DELTAS_RATE_RITMO[ritmo])
+            tasas[ritmo] = [
+                int(voice_engine.ajustar_rate_relativo(rb, int(f["delta_rate"])).rstrip("%"))
+                for f in fases
+            ]
+            # la respiración acompaña a la tasa: un locutor rápido no solo habla rápido
+            self.assertAlmostEqual(
+                float(fases[-1]["pausa_previa_seg"]),
+                round(voice_engine.PAUSA_PRE_CIERRE_SEG * voice_engine.FACTOR_PAUSA_RITMO[ritmo], 3),
+                places=2,
+            )
+
+        # La comparación va FASE A FASE, no entre los rangos completos: el cierre de un reel
+        # rápido puede ir más lento que el desarrollo de uno medio, y eso es la dinámica de
+        # cuatro tiempos funcionando, no un fallo. Lo que no puede pasar es que la MISMA fase
+        # suene igual en dos ritmos — que es justo lo que pasaría si los topes de
+        # `ajustar_rate_relativo` clampearan y nadie se enterara.
+        for i in range(len(tasas["medio"])):
+            self.assertGreater(tasas["rapido"][i], tasas["medio"][i], f"fase {i}: {tasas}")
+            self.assertGreater(tasas["medio"][i], tasas["pausado"][i], f"fase {i}: {tasas}")
+        # y la dinámica de cuatro tiempos sobrevive dentro de cada ritmo
+        for ritmo, t in tasas.items():
+            self.assertGreater(t[1], t[-1], f"{ritmo}: el cierre debe frenar frente al desarrollo")
+
+        # un plan sin ritmo (o con uno inventado) no puede romper la locución
+        self.assertEqual(voice_engine.ritmo_de_props({"plan": {"ritmo": "pausado"}}), "pausado")
+        self.assertEqual(voice_engine.ritmo_de_props({"plan": {"ritmo": "turbo"}}), "medio")
+        self.assertEqual(voice_engine.ritmo_de_props({}), "medio")
+
     def test_esculpir_pausas_pcm_recorta_silencio_muerto_y_remapea_tiempos(self) -> None:
         import array
         import math
@@ -324,6 +665,22 @@ class TestVozHumanaSincronizada(unittest.TestCase):
 
 # ----------------------------------------- 3. Cerebro Autónomo de Contenido
 
+# El plan de seis ejes lo elige `reel_plan` al azar dentro de lo que permite el registro, que
+# es justo lo que queremos en producción y justo lo que no queremos en una prueba. Aquí se fija
+# uno con visual `objeto` (familia pieza/lista) y los storyboards de los fixtures lo respetan.
+PLAN_PRUEBA = {
+    "formato": "caso", "publico": "local", "estructura": "problema-solucion",
+    "narrador": "tercera", "gancho": "confesion", "visual": "objeto",
+    "ritmo": "medio", "cierre": "resumen",
+}
+
+
+def _planos_pieza(*piezas: str) -> list[dict]:
+    """Un storyboard válido del motor `socio`: una pieza dibujada por frase."""
+    return [{"ve": "pieza", "pieza": pz, "anim": an, "etiqueta": "EN PANTALLA"}
+            for pz, an in zip(piezas, ("entra", "cae", "barre", "empuja", "golpe", "late", "apila", "entra"))]
+
+
 class TestCerebroContenido(BaseAutonoma):
     CFG = {
         "ANTHROPIC_API_KEY": "clave-falsa",
@@ -337,11 +694,22 @@ class TestCerebroContenido(BaseAutonoma):
             "tipo": "video",
             "nicho": "fichas-tecnicas-ropa",
             "gancho": "El patronista adivinó las medidas de tu colección.",
-            "bloques": ["No fue culpa del taller.", "Faltaba el plano técnico.", "Así se evita el reproceso."],
+            # 4 bloques + gancho = 5 frases y 45 palabras: cae dentro del presupuesto de
+            # `reel_plan` para CUALQUIERA de los tres ritmos (el plan lo elige el código y
+            # cambia en cada corrida). Antes eran 23 palabras, que el suelo rechaza: un reel
+            # de 7 segundos no tiene arco.
+            "bloques": [
+                "No fue culpa del taller ni de la máquina.",
+                "Le faltaba el plano técnico con costuras y avíos.",
+                "Nos mandas tu boceto y lo dejamos especificado.",
+                "El taller produce exacto y el lote sale igual.",
+            ],
             "cierre": "Cuéntanos tu problema · link en bio",
             "caption": "Mandar a confeccionar sin ficha clara sale caro en tela y tiempo.\nCuéntanos qué vas a producir en el link de la bio.",
             "escena": "contraste",
             "etiquetas": ["SIN FICHA", "RESUELTO"],
+            "planos": _planos_pieza("regla", "lista", "ficha", "grid", "boton"),
+            "remate": "El taller deja de adivinar.",
         }
         base.update(campos)
         return {
@@ -384,14 +752,17 @@ class TestCerebroContenido(BaseAutonoma):
         self.assertEqual(pieza["estado"], "generado")
 
     def test_storyboard_del_modelo_llega_a_la_cola_y_tooltip_con_cifra_se_autocorrige(self) -> None:
-        planos_sucios = [{}, {"foco": "audios", "tooltip": "Desde 50.000"}, {}, {}, {}]
-        planos_ok = [
-            {"toma": "pareja", "lado": "A"},
-            {"toma": "detalle", "lado": "A", "foco": "audios", "tooltip": "A ciegas"},
-            {"toma": "detalle", "lado": "B", "foco": "ficha", "tarjeta": "ficha"},
-            {"toma": "local", "lado": "B", "foco": "maquinas"},
-            {"toma": "pareja"},
+        # Sucio por dos motivos a la vez: una etiqueta con una cifra (la guarda de precios
+        # revisa también lo que se LEE en pantalla, no solo la voz) y un plano sin `ve`,
+        # que es una escena vacía y tumba la pieza entera.
+        planos_sucios = [
+            {"ve": "pieza", "pieza": "regla", "anim": "entra", "etiqueta": "Desde 50.000"},
+            {"ve": "pieza", "pieza": "lista", "anim": "cae"},
+            {},
+            {"ve": "pieza", "pieza": "grid", "anim": "apila"},
+            {"ve": "pieza", "pieza": "boton", "anim": "late"},
         ]
+        planos_ok = _planos_pieza("regla", "lista", "ficha", "grid", "boton")
         sucia = self._respuesta_pieza(planos=planos_sucios)
         limpia = self._respuesta_pieza(planos=planos_ok)
         with mock.patch.object(sales_agent, "llamar_api", side_effect=[sucia, limpia]) as api:
@@ -401,7 +772,13 @@ class TestCerebroContenido(BaseAutonoma):
         pieza = database.get_content(int(res["id"]))
         self.assertEqual(content_manager.leer_planos(pieza["nota"]), planos_ok)
 
-    def test_dos_reels_del_dia_no_salen_con_el_mismo_formato(self) -> None:
+    def test_dos_reels_del_dia_salen_con_formato_de_la_rotacion(self) -> None:
+        """Los reels del día salen con un formato de la rotación, lo sugiera el cerebro o no.
+
+        Antes esta prueba exigía que dos reels seguidos no repitieran formato. Desde el
+        2026-11-28 la rotación tiene un solo miembro (`objetos`), así que repetir es lo
+        correcto: lo que sigue valiendo es que un formato fuera de rotación nunca salga solo.
+        """
         cfg = dict(self.CFG, CONTENT_MAX_DAILY_PIECES="2")
         r1 = self._respuesta_pieza(formato="collage")
         r2 = self._respuesta_pieza(
@@ -414,9 +791,10 @@ class TestCerebroContenido(BaseAutonoma):
         self.assertTrue(a["ok"] and b["ok"], (a, b))
         fa = content_manager.leer_formato(database.get_content(int(a["id"]))["nota"])
         fb = content_manager.leer_formato(database.get_content(int(b["id"]))["nota"])
-        self.assertEqual(fa, "collage")
-        self.assertNotEqual(fb, "collage")
-        self.assertIn(fb, content_manager.FORMATOS)
+        for f in (fa, fb):
+            self.assertIn(f, content_manager.FORMATOS_EN_ROTACION)
+        if len(content_manager.FORMATOS_EN_ROTACION) > 1:
+            self.assertNotEqual(fa, fb)
 
     def test_rechaza_ganchos_repetidos(self) -> None:
         repetido = "El patronista adivinó las medidas de tu colección."
@@ -628,6 +1006,121 @@ class TestPanelSeguridadYDryRuns(BaseAutonoma):
         database.update_content(cid, estado="generado", archivo=str(PROJECT_ROOT / ".env"))
         self.assertIsNone(panel_server._archivo_seguro_de_pieza(cid))
 
+    def test_panel_pin_bloquea_sin_sesion_y_permite_tras_login_con_cookie(self) -> None:
+        import io
+        import os
+        import urllib.parse
+
+        # Validar firma HMAC y expiración de cookie
+        tok = panel_server.crear_cookie_sesion("pin-demo-99", ahora=1000.0)
+        self.assertTrue(panel_server.verificar_cookie_sesion(tok, "pin-demo-99", ahora=1005.0))
+        self.assertFalse(panel_server.verificar_cookie_sesion(tok, "otro-pin", ahora=1005.0))
+        self.assertFalse(panel_server.verificar_cookie_sesion(tok, "pin-demo-99", ahora=1000.0 + 31 * 86400))
+        self.assertFalse(panel_server.verificar_cookie_sesion(tok + "x", "pin-demo-99", ahora=1005.0))
+
+        def pedir(metodo: str, ruta: str, *, headers: dict[str, str] | None = None, body: str = "") -> tuple[int, dict[str, str], bytes]:
+            hdrs = dict(headers or {})
+            body_bytes = body.encode("utf-8")
+            if body_bytes and "Content-Length" not in hdrs:
+                hdrs["Content-Length"] = str(len(body_bytes))
+            raw_req = f"{metodo} {ruta} HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+            for k, v in hdrs.items():
+                raw_req += f"{k}: {v}\r\n"
+            raw_req += "\r\n"
+
+            class _FakeSocket:
+                def __init__(self, payload: bytes) -> None:
+                    self._in = io.BytesIO(payload)
+                    self._out = io.BytesIO()
+
+                def makefile(self, mode: str, *_args: object, **_kw: object) -> io.BytesIO:
+                    return self._in if "r" in mode else self._out
+
+                def sendall(self, data: bytes) -> None:
+                    self._out.write(data)
+
+            sock = _FakeSocket(raw_req.encode("utf-8") + body_bytes)
+            panel_server.ManejadorPanel(sock, ("127.0.0.1", 55555), None)
+            crudo = sock._out.getvalue()
+            cabecera, _, cuerpo = crudo.partition(b"\r\n\r\n")
+            lineas = cabecera.decode("iso-8859-1").split("\r\n")
+            status = int(lineas[0].split(" ", 2)[1])
+            resp_hdrs: dict[str, str] = {}
+            for linea in lineas[1:]:
+                if ":" in linea:
+                    k, v = linea.split(":", 1)
+                    resp_hdrs[k.strip().lower()] = v.strip()
+            return status, resp_hdrs, cuerpo
+
+        panel_server._INTENTOS_FALLIDOS.clear()
+        try:
+            with mock.patch.dict(os.environ, {"PANEL_PIN": "pin-demo-99"}):
+                # 1. Assets PWA públicos (ícono + manifest) para que iOS/Android puedan instalar la app
+                st, _, _ = pedir("GET", "/assets/manifest.webmanifest")
+                self.assertEqual(st, 200)
+
+                # 2. /monitor.html sin cookie redirige a /login
+                st, hdrs, _ = pedir("GET", "/monitor.html")
+                self.assertEqual(st, 302)
+                self.assertIn("/login", hdrs.get("location", ""))
+
+                # 3. /api/estado sin cookie devuelve 401 JSON
+                st, _, cuerpo = pedir("GET", "/api/estado")
+                self.assertEqual(st, 401)
+                self.assertEqual(json.loads(cuerpo.decode("utf-8")).get("error"), "auth_required")
+
+                # 4. Login con clave mala -> 401
+                body_mal = urllib.parse.urlencode({"pin": "incorrecta", "next": "/monitor.html"})
+                st, _, _ = pedir("POST", "/login", body=body_mal, headers={
+                    "Content-Type": "application/x-www-form-urlencoded",
+                    "CF-Connecting-IP": "203.0.113.10",
+                })
+                self.assertEqual(st, 401)
+
+                # 5. Login con clave correcta -> 303 + cookie HttpOnly + Secure bajo HTTPS
+                body_ok = urllib.parse.urlencode({"pin": "pin-demo-99", "next": "/monitor.html"})
+                st, hdrs, _ = pedir("POST", "/login", body=body_ok, headers={
+                    "Content-Type": "application/x-www-form-urlencoded",
+                    "X-Forwarded-Proto": "https",
+                    "CF-Connecting-IP": "203.0.113.10",
+                })
+                self.assertEqual(st, 303)
+                self.assertEqual(hdrs.get("location"), "/monitor.html")
+                set_cookie = hdrs.get("set-cookie", "")
+                self.assertIn("elsocio_auth=", set_cookie)
+                self.assertIn("HttpOnly", set_cookie)
+                self.assertIn("Secure", set_cookie)
+                cookie_par = set_cookie.split(";", 1)[0]
+
+                # 6. Con la cookie, /api/estado devuelve 200 con JSON real
+                st, _, cuerpo = pedir("GET", "/api/estado", headers={"Cookie": cookie_par})
+                self.assertEqual(st, 200)
+                datos_ok = json.loads(cuerpo.decode("utf-8"))
+                self.assertIn("estado", datos_ok)
+                self.assertIn("metricas", datos_ok)
+
+                # 7. Fuerza bruta: 5 fallos seguidos desde otra IP -> 6to intento bloqueado (429)
+                for _ in range(5):
+                    st, _, _ = pedir("POST", "/login", body=body_mal, headers={
+                        "Content-Type": "application/x-www-form-urlencoded",
+                        "CF-Connecting-IP": "203.0.113.77",
+                    })
+                    self.assertEqual(st, 401)
+                st, _, _ = pedir("POST", "/login", body=body_ok, headers={
+                    "Content-Type": "application/x-www-form-urlencoded",
+                    "CF-Connecting-IP": "203.0.113.77",
+                })
+                self.assertEqual(st, 429)
+        finally:
+            panel_server._INTENTOS_FALLIDOS.clear()
+
+    def test_tunel_se_niega_a_abrir_sin_panel_pin(self) -> None:
+        import os
+
+        with mock.patch.dict(os.environ, {"PANEL_PIN": ""}):
+            rc = tunel_panel.ejecutar_tunel(port=8787)
+        self.assertEqual(rc, 2)
+
 
 class TestDryRunCLIReal(unittest.TestCase):
     def test_todos_los_modulos_nuevos_en_dry_run_respetan_bd_y_resultados_reales(self) -> None:
@@ -638,6 +1131,7 @@ class TestDryRunCLIReal(unittest.TestCase):
             [sys.executable, str(PROJECT_ROOT / "scripts" / "ig_publisher.py"), "--dry-run"],
             [sys.executable, str(PROJECT_ROOT / "scripts" / "voice_engine.py"), "--texto", "Hola socio", "--dry-run"],
             [sys.executable, str(PROJECT_ROOT / "scripts" / "panel_server.py"), "--dry-run"],
+            [sys.executable, str(PROJECT_ROOT / "scripts" / "tunel_panel.py"), "--dry-run"],
             [sys.executable, str(PROJECT_ROOT / "scripts" / "instalar_piloto.py"), "--dry-run"],
         ]
         for cmd in comandos:
@@ -653,6 +1147,7 @@ class TestDryRunCLIReal(unittest.TestCase):
         plists = instalar_piloto.construir_plists()
         self.assertIn("com.elsocio.cerebro", plists)
         self.assertIn("com.elsocio.panelserver", plists)
+        self.assertIn("com.elsocio.tunel", plists)
         self.assertIn("/usr/local/bin", plists["com.elsocio.cerebro"]["EnvironmentVariables"]["PATH"])
 
 
@@ -699,7 +1194,295 @@ class TestMixDiarioStoriesYReservaVentas(BaseAutonoma):
         self.assertIn("Vender va primero", res["motivo"])
         self.assertEqual(api.call_count, 0)
 
-    def test_planear_lote_diario_crea_5_piezas_en_una_sola_llamada_y_dosifica_renders(self) -> None:
+    def test_una_respuesta_cortada_no_se_reintenta_encima_de_si_misma(self) -> None:
+        """2026-12-01: el plan del día se cortó en `max_tokens`, el reintento se montó sobre la
+        respuesta truncada y entre los dos se fueron 0.2679 USD de un tope de 0.50 sin crear
+        ni una pieza. Una tanda cortada se abandona: no se paga dos veces el mismo contexto."""
+        cortada = {
+            "stop_reason": "max_tokens",
+            "content": [{"type": "tool_use", "id": "plan_1", "name": "proponer_plan_diario",
+                         "input": {"piezas": [{"tipo": "video", "gancho": "Frase a medio escribir"}]}}],
+            "usage": {"input_tokens": 4500, "output_tokens": 2000},
+        }
+        cfg = {"ANTHROPIC_API_KEY": "clave-falsa", "SALES_AGENT_MAX_DAILY_USD": "0.50"}
+        with mock.patch.object(sales_agent, "llamar_api", return_value=cortada) as api:
+            res = content_brain.CerebroContenido(cfg).planear_y_crear_lote_diario(renderizar=False)
+
+        self.assertFalse(res["ok"])
+        self.assertEqual(res["creadas"], 0)
+        self.assertIn("cortada", res["motivo"])
+        # Ninguna llamada se monta ENCIMA de la respuesta truncada: cada intento arranca con
+        # su propia conversación de un solo mensaje (el 01-dic ese apilado costó 0,0424 USD
+        # extra por un contexto inservible).
+        for llamada in api.call_args_list:
+            self.assertEqual(len(llamada.args[1]["messages"]), 1,
+                             "una tanda cortada no se reintenta encima de sí misma")
+        # 4 tandas (2 reels + 3 ligeras + 1 ligera) y UN rescate por tanda partible: la tanda
+        # de 3 ligeras se parte en 1+2 y vuelve más chica, porque una tanda más chica sí cabe.
+        # Las de una sola pieza no se reparten (volver a pedir lo mismo es una moneda al aire a
+        # 0,06 USD el tiro) y lo que ya nació de un rescate no se vuelve a partir.
+        self.assertEqual(api.call_count, 6, "un rescate por tanda partible, y ni uno más")
+
+    def test_lo_que_no_cambia_entre_tandas_viaja_cacheado_y_no_en_cada_mensaje(self) -> None:
+        """2026-12-04, medido en `agent_log`: el mensaje de usuario pesaba 25.224 chars y 20.092
+        de esos (nichos + aprendizaje de mercado + señales) eran IDÉNTICOS en las 7 llamadas del
+        día — ~5.500 tokens repagados a 2,00 USD/MTok en cada reintento (0,0099 USD por llamada,
+        0,069 del día). Cacheados cuestan 0,20 y la escritura se paga una vez por corrida."""
+        estable = content_brain.construir_contexto_estable()
+        self.assertIn("Nichos activos", estable)
+        self.assertIn("Aprendizaje real de mercado", estable)
+
+        vivo = content_brain.construir_contexto_creativo(
+            formatos_lote=["video"], planes=[], incluir_estable=False)
+        self.assertNotIn("Nichos activos", vivo)
+        self.assertNotIn("Aprendizaje real de mercado", vivo)
+        self.assertLess(len(vivo), len(estable) // 3,
+                        "el mensaje de cada tanda tiene que quedarse solo con lo vivo")
+
+        # Un ÚNICO punto de corte, en el último bloque: cachea todo el prefijo de una vez, así
+        # que la corrida paga una escritura de caché en vez de dos.
+        bloques = content_brain._bloques_system("PROMPT", estable)
+        self.assertEqual([b.get("cache_control") for b in bloques],
+                         [None, {"type": "ephemeral"}])
+        self.assertEqual([b["text"] for b in bloques], ["PROMPT", estable])
+
+    def test_la_tanda_siguiente_sabe_que_gancho_y_escena_quemo_la_anterior(self) -> None:
+        """2026-12-04: las piezas aceptadas se encolan al FINAL de la corrida, así que la tanda 2
+        pedía su guion sin saber nada de la tanda 1 y repetía gancho o escena. 4 de las 6
+        llamadas del día murieron así (0,145 USD) y el segundo reel no se escribió nunca."""
+        vivo = content_brain.construir_contexto_creativo(
+            formatos_lote=["historia"], planes=[],
+            ganchos_extra={"Tu taller corta la tela al revés."},
+            escenas_ocupadas={"contraste", "agenda"},
+            nichos_video_extra={"fichas-tecnicas-ropa"},
+            incluir_estable=False)
+        self.assertIn("Tu taller corta la tela al revés.", vivo)
+        self.assertIn("flujo", vivo)
+        self.assertIn("espacio3d", vivo)
+        self.assertIn("fichas-tecnicas-ropa", vivo)
+
+        # Y cuando se agotan las cuatro escenas hay que DECIRLO: la guarda deja repetir a
+        # propósito (`_validar_propuesta`), y si el modelo no lo sabe gasta la llamada en nada.
+        lleno = content_brain.construir_contexto_creativo(
+            formatos_lote=["historia"], planes=[],
+            escenas_ocupadas=set(content_manager.ESCENAS), incluir_estable=False)
+        self.assertIn("SÍ puedes reutilizar", lleno)
+
+        # El reintento tampoco puede ser genérico: dice lo que está quemado AHORA.
+        recordatorio = content_brain._recordatorio_de_estado(
+            {"contraste"}, {"Un gancho ya usado."}, {"modelado-3d-espacios"}, ["video"])
+        self.assertIn("flujo", recordatorio)
+        self.assertIn("Un gancho ya usado.", recordatorio)
+        self.assertIn("modelado-3d-espacios", recordatorio)
+
+    def test_una_tanda_cortada_se_parte_y_rescata_las_piezas_que_si_caben(self) -> None:
+        """Los 8 cortes en `max_tokens` desde el 25-nov costaron 0,89 USD y dejaron 0 piezas, y
+        el camino sin bloque `tool_use` ni se registraba. Lo que no cupo vuelve partido."""
+        cortada = {
+            "stop_reason": "max_tokens",
+            "content": [{"type": "text", "text": "a medio escribir"}],
+            "usage": {"input_tokens": 4500, "output_tokens": 4000},
+        }
+        ligeras = [
+            {"tipo": "historia", "nicho": "automatizacion-agencias-estudios",
+             "gancho": "Tu equipo copia reportes a mano cada lunes.",
+             "bloques": ["Ese trabajo repetido lo hace un sistema mientras vendes."],
+             "cierre": "Responde esta historia con tu caso", "caption": "Responde con tu caso",
+             "escena": "flujo", "etiquetas": ["MANUAL", "SOLO"], "planos": "[]"},
+            {"tipo": "post", "nicho": "general",
+             "gancho": "El cuello de botella de tu negocio es resolverlo todo tú solo.",
+             "bloques": [], "cierre": "Cuéntanos tu problema", "caption": "Delega la ejecución.",
+             "escena": "contraste", "etiquetas": ["SOLO", "CON SOCIO"], "planos": "[]"},
+            {"tipo": "carrusel", "nicho": "ecommerce-catalogo-visual",
+             "gancho": "Buen producto con foto floja parece barato.",
+             "bloques": ["Tu catálogo arranca con fotos tomadas con el celular sobre la mesa.",
+                         "El comprador compara, duda y se va a otra tienda.",
+                         "Con un catálogo visual parejo nadie duda de lo que vendes."],
+             "cierre": "Escríbenos tu caso por mensaje directo",
+             "caption": "Guárdalo para tu próximo catálogo.",
+             "escena": "espacio3d", "etiquetas": ["FOTO FLOJA", "PAREJO"], "planos": "[]"},
+        ]
+        def respuesta(piezas: list[dict]) -> dict:
+            return {"stop_reason": "tool_use",
+                    "content": [{"type": "tool_use", "id": "p", "name": "proponer_plan_diario",
+                                 "input": {"piezas": piezas}}],
+                    "usage": {"input_tokens": 4500, "output_tokens": 600}}
+
+        cfg = {"ANTHROPIC_API_KEY": "clave-falsa", "SALES_AGENT_MAX_DAILY_USD": "0.50",
+               "CONTENT_DAILY_VIDEOS": "0", "CONTENT_DAILY_POSTS": "1",
+               "CONTENT_DAILY_STORIES": "1", "CONTENT_DAILY_CAROUSELS": "1"}
+        # La tanda de 3 se corta; partida en 1 + 2, las dos mitades sí caben.
+        lados = [cortada, respuesta(ligeras[:1]), respuesta(ligeras[1:])]
+        with mock.patch.object(sales_agent, "llamar_api", side_effect=lados) as api:
+            res = content_brain.CerebroContenido(cfg).planear_y_crear_lote_diario(renderizar=False)
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(res["creadas"], 3, "una tanda cortada ya no se pierde entera")
+        self.assertEqual(api.call_count, 3)
+        # Y el corte sin bloque `tool_use` queda ANOTADO: antes era invisible en el panel.
+        cortes = [f for f in database.recent_agent_log(limit=40)
+                  if "cortada sin tool_use" in str(f.get("resultado") or "")]
+        self.assertEqual(len(cortes), 1, "un corte pagado tiene que verse en el log")
+
+    def test_la_segunda_ronda_no_corre_si_la_corrida_no_logro_ni_una_pieza(self) -> None:
+        """La segunda ronda existe para lo que falló por escribir a ciegas (4-dic: el día
+        terminó en 4 de 5 piezas con 4 llamadas del cupo sin usar). Si NO salió ni una pieza,
+        el problema es otro y pagar otra ronda es gasto doble."""
+        vacia = {"stop_reason": "tool_use",
+                 "content": [{"type": "tool_use", "id": "p", "name": "proponer_plan_diario",
+                              "input": {"piezas": [{"tipo": "historia", "gancho": ""}]}}],
+                 "usage": {"input_tokens": 4500, "output_tokens": 200}}
+        cfg = {"ANTHROPIC_API_KEY": "clave-falsa", "SALES_AGENT_MAX_DAILY_USD": "0.50",
+               "CONTENT_DAILY_VIDEOS": "0", "CONTENT_DAILY_POSTS": "1",
+               "CONTENT_DAILY_STORIES": "1", "CONTENT_DAILY_CAROUSELS": "0"}
+        with mock.patch.object(sales_agent, "llamar_api", return_value=vacia) as api:
+            res = content_brain.CerebroContenido(cfg).planear_y_crear_lote_diario(renderizar=False)
+        self.assertFalse(res["ok"])
+        self.assertEqual(api.call_count, content_brain.MAX_INTENTOS_POR_TANDA,
+                         "sin ni una pieza, no hay segunda ronda que pagar")
+
+    def test_un_reel_desbordado_no_le_quita_el_turno_a_las_demas_piezas(self) -> None:
+        """01-dic: los dos reels se desbordaron, se comieron el cupo compartido de llamadas y
+        la última historia no se llegó a pedir nunca. Cada tanda tiene su propio reintento."""
+        self.assertEqual(content_brain.MAX_INTENTOS_POR_TANDA, 2)
+        tandas = content_brain._tandas_de_piezas(
+            ["video", "historia", "post", "carrusel", "video", "historia"])
+        self.assertGreaterEqual(
+            content_brain.MAX_LLAMADAS_LOTE_DIARIO,
+            len(tandas) * content_brain.MAX_INTENTOS_POR_TANDA,
+            "el cupo global tiene que alcanzar para que cada tanda use sus dos intentos")
+
+    def test_las_piezas_valen_como_objeto_o_como_texto_json(self) -> None:
+        """2026-12-01: el modelo mandó cada pieza como cadena JSON y el lote reventó con
+        AttributeError DESPUÉS de pagar la llamada (0.1672 USD). Se parsea, no se cae."""
+        pieza = {"tipo": "historia", "gancho": "Una frase"}
+        self.assertEqual(
+            content_brain._piezas_del_bloque({"input": {"piezas": [json.dumps(pieza)]}}),
+            [pieza], "una pieza serializada como texto tiene que valer igual")
+        self.assertEqual(
+            content_brain._piezas_del_bloque({"input": {"piezas": json.dumps([pieza])}}),
+            [pieza], "la lista entera serializada también")
+        # Basura: lista vacía, nunca una excepción con la llamada ya pagada.
+        for roto in ({"input": {"piezas": "{no es json"}}, {"input": {"piezas": 7}}, {}):
+            self.assertEqual(content_brain._piezas_del_bloque(roto), [])
+        # Y lo que no sea objeto se rechaza como pieza inválida, sin tumbar la tanda.
+        self.assertEqual(content_brain._piezas_del_bloque({"input": {"piezas": ["x", pieza]}}),
+                         ["x", pieza])
+
+    def test_al_modelo_solo_le_viaja_lo_que_dice_como_ESCRIBIR(self) -> None:
+        """El system prompt eran 100.889 chars (~28.000 tokens): escribir su caché costaba
+        0,127 USD CADA día, un tercio del presupuesto de contenido. La guía entera es el
+        cuaderno del MOTOR y encima enseñaba el vocabulario de `ReelMundo`, descartado."""
+        sp = content_brain.construir_system_prompt_contenido()
+        self.assertLess(len(sp), 45000, f"el prompt se volvió a inflar: {len(sp)} chars")
+
+        # Lo que el modelo SÍ necesita para escribir y tiene que seguir llegando.
+        self.assertIn("EL LARGO NO LO DECIDE EL RITMO", sp, "sin esto no sabe el presupuesto")
+        self.assertIn("Qué NO copiar", sp)
+        self.assertIn("Estructura de guion", sp)
+
+        # Vocabulario del motor descartado: enseñárselo es pedirle un storyboard inválido.
+        guia = content_brain.GUIA_VIDEO_FILE.read_text(encoding="utf-8")
+        podada = content_brain._guia_podada(guia)
+        self.assertIn("Storyboard (`planos`)", guia, "la sección sigue en el archivo de Raymond")
+        self.assertNotIn("Storyboard (`planos`)", podada, "pero no viaja al modelo")
+        for muerto in ("ReelMundo", "Tiempos reales de un reel", "§18 quater"):
+            self.assertNotIn(muerto, podada, f"'{muerto}' es cuaderno del motor, no se manda")
+
+    def test_el_gasto_en_seco_con_api_SI_se_anota(self) -> None:
+        """`--dry-run --con-api` llama a la API de verdad y cobra de verdad. No anotarlo
+        dejaba un gasto real invisible para el tope diario y para el panel: el 2026-12-01 se
+        fueron ~0,73 USD por ese agujero. Lo que se paga se anota; lo demás sigue sin tocarse."""
+        respuesta = {"stop_reason": "end_turn", "content": [{"type": "text", "text": "no"}],
+                     "usage": {"input_tokens": 1000, "output_tokens": 100}}
+        cfg = {"ANTHROPIC_API_KEY": "clave-falsa", "SALES_AGENT_MAX_DAILY_USD": "0.50"}
+        antes = database.agent_cost_today_usd()
+        with mock.patch.object(sales_agent, "llamar_api", return_value=respuesta):
+            content_brain.CerebroContenido(cfg, dry_run=True, con_api=True).crear_pieza_del_dia(
+                tipo_forzado="historia", renderizar=False)
+        self.assertGreater(database.agent_cost_today_usd(), antes,
+                           "una llamada pagada en seco tiene que quedar registrada")
+
+        # Y en seco SIN API no se anota nada: ahí no se paga nada.
+        antes = database.agent_cost_today_usd()
+        with mock.patch.object(sales_agent, "llamar_api",
+                               side_effect=AssertionError("dry-run puro no llama a la API")):
+            content_brain.CerebroContenido(cfg, dry_run=True).crear_pieza_del_dia(
+                tipo_forzado="historia", renderizar=False)
+        self.assertEqual(database.agent_cost_today_usd(), antes)
+
+    def test_si_renombran_una_seccion_revienta_en_vez_de_encoger_callado(self) -> None:
+        """Un prompt que encoge solo es un modelo que dejó de saber una regla, y nadie se
+        entera hasta que sale una pieza mala."""
+        with self.assertRaises(SystemExit) as ctx:
+            content_brain._guia_podada("# Otra cosa\n\n## 99. Seccion que no existe\n\ntexto")
+        self.assertIn("SECCIONES_GUIA_AL_MODELO", str(ctx.exception))
+
+    def test_la_medicion_diaria_la_guarda_el_latido_sola(self) -> None:
+        """El colector de insights no lo llamaba NADIE y por eso había 4 reels medidos de 12.
+        La medición no puede repetir ese error: si depende de que alguien corra consultas a
+        mano, la semana de medición se pierde igual que se perdieron el 2 y 3-dic."""
+        import inspect, socio_cerebro
+        fuente = inspect.getsource(socio_cerebro.correr_latido_autonomo)
+        self.assertIn("medicion.snapshot", fuente,
+                      "la fila del día tiene que escribirla el latido, no una persona")
+
+    def test_la_medicion_cuenta_duplicados_y_no_inventa_la_cola_de_ayer(self) -> None:
+        """Dos cosas que la medición tiene que hacer bien o no sirve para decidir:
+        contar los correos que salieron DOS veces al mismo destinatario (13 entre el 3 y el
+        4-dic, por dos procesos enviando la misma cola), y no escribir el tamaño de la cola de
+        hoy en la fila de un día pasado, que dentro de una semana se leería como real."""
+        import medicion
+        ayer = "2026-11-20"
+        with database._conn() as conn:
+            for i, (dest, hora) in enumerate([
+                ("uno@ejemplo.com", "09:24:18"), ("dos@ejemplo.com", "09:24:22"),
+                ("uno@ejemplo.com", "13:36:33"),  # el mismo, horas después: duplicado
+            ]):
+                conn.execute(
+                    "INSERT INTO outbox (recipient, subject, body, channel, nicho, "
+                    "scheduled_for, status, created_at) VALUES (?,?,?,?,?,?,?,?)",
+                    (dest, "s", "b", "email", "general", f"{ayer} {hora}", "sent", f"{ayer} {hora}"))
+            # Captura de madrugada = día a medias, no comparable con una de la tarde.
+            conn.execute("INSERT INTO account_metrics (fecha, alcance, visitas_perfil, "
+                         "seguidores, capturado_en) VALUES (?,?,?,?,?)",
+                         (ayer, 37, 0, 7, f"{ayer} 10:01:14"))
+
+        medicion.snapshot(ayer)
+        fila = [f for f in medicion.filas(desde=ayer) if f["fecha"] == ayer][0]
+        self.assertEqual(fila["correos_enviados"], 3)
+        self.assertEqual(fila["correos_destinatarios"], 2)
+        self.assertEqual(fila["correos_duplicados"], 1, "un destinatario recibió dos correos")
+        self.assertEqual(fila["ig_hora_captura"], 10)
+        self.assertEqual(fila["ig_parcial"], 1, "una captura de las 10:01 no es un día completo")
+        self.assertIsNone(fila["cola_frio"], "la cola de un día pasado no se puede reconstruir")
+
+        # Y la lectura lo tiene que GRITAR, no esconderlo en una columna.
+        res = medicion.lectura(desde=ayer)
+        self.assertTrue(res["ok"])
+        self.assertEqual(res["dias_ig_parciales"], 1)
+        self.assertTrue(any("DUPLICADO" in v for v in res["veredicto"]), res["veredicto"])
+
+    def test_el_latido_captura_insights(self) -> None:
+        """`insights_collector` no lo llamaba NADIE: ni el cerebro ni launchd. Corrió una vez
+        a mano el 2026-11-29 y por eso había 4 reels medidos de 12, con el aprendizaje montado
+        encima de esos cuatro. Sin esto, 'por qué no pasamos de 200 vistas' no tiene respuesta."""
+        import socio_cerebro  # noqa: PLC0415
+
+        fuente = Path(socio_cerebro.__file__).read_text(encoding="utf-8")
+        self.assertIn("insights_collector.capturar", fuente,
+                      "el latido tiene que capturar métricas, o el motor vuelve a quedar ciego")
+        self.assertIn("import insights_collector", fuente)
+
+    def test_el_mix_del_dia_se_reparte_en_tandas_que_caben(self) -> None:
+        # Un Reel trae storyboard completo (un plano por frase): va solo en su llamada.
+        self.assertEqual(
+            content_brain._tandas_de_piezas(["video", "historia", "post", "carrusel", "video", "historia"]),
+            [["video"], ["video"], ["historia", "post", "carrusel"], ["historia"]],
+        )
+        self.assertEqual(content_brain._tandas_de_piezas(["historia"]), [["historia"]])
+        self.assertEqual(content_brain._tandas_de_piezas([]), [])
+
+    def test_planear_lote_diario_crea_6_piezas_por_tandas_y_dosifica_renders(self) -> None:
         lote_5 = [
             {
                 "tipo": "video",
@@ -717,6 +1500,8 @@ class TestMixDiarioStoriesYReservaVentas(BaseAutonoma):
                 "caption": "Ver tu espacio resuelto antes de construir evita errores caros.",
                 "escena": "espacio3d",
                 "etiquetas": ["IMPROVISADO", "VISTA REAL", "APROBADO"],
+                "planos": _planos_pieza("plano", "cuarto", "cuartoOk", "ventana", "plano", "grid", "boton"),
+                "remate": "Ver el espacio antes de construirlo.",
             },
             {
                 "tipo": "historia",
@@ -754,6 +1539,8 @@ class TestMixDiarioStoriesYReservaVentas(BaseAutonoma):
                 "caption": "Producción textil clara desde el inicio.",
                 "escena": "agenda",
                 "etiquetas": ["POR AUDIO", "PLANO CLARO", "EXACTO"],
+                "planos": _planos_pieza("regla", "gridMal", "ficha", "lista", "ficha", "grid", "boton"),
+                "remate": "El taller produce lo que imaginaste.",
             },
             {
                 "tipo": "carrusel",
@@ -792,7 +1579,10 @@ class TestMixDiarioStoriesYReservaVentas(BaseAutonoma):
             res = content_brain.CerebroContenido(cfg).planear_y_crear_lote_diario(max_renders_video=1)
 
         self.assertTrue(res["ok"], res)
-        self.assertEqual(api.call_count, 1, "debe planear las 6 piezas en una sola llamada")
+        # Un Reel trae storyboard completo y no cabe junto a los demás: una tanda por reel
+        # (2) más las ligeras de a tres (3+1 = 2 tandas). Pedir las 6 de golpe se cortaba en
+        # `max_tokens` y costaba 0.2255 USD sin dejar una sola pieza válida.
+        self.assertEqual(api.call_count, 4, "una tanda por reel y las ligeras de a tres")
         self.assertEqual(res["creadas"], 6)
         self.assertEqual(database.content_created_today_by_tipo(),
                          {"post": 1, "video": 2, "historia": 2, "carrusel": 1})
@@ -905,9 +1695,28 @@ class TestMixDiarioStoriesYReservaVentas(BaseAutonoma):
         otra_png.write_bytes(b"png-falso")
         cid2 = content_manager.encolar(tipo="post", gancho="Otra verdad limpia de socio.")["id"]
         database.update_content(cid2, estado="generado", archivo=str(otra_png))
-        ciclo_inmediato = ig_publisher.ciclo_publicacion_autonoma(cfg=dict(cfg_ig))
+        # Fuera de una franja de reel la pausa manda. Se fija a None en vez de confiar en la
+        # hora a la que se corra la prueba: dentro de la franja de la 1pm esto pasaba por suerte.
+        with mock.patch.object(ig_publisher, "_franja_de_reel", return_value=None), \
+             mock.patch.object(ig_publisher, "_en_antesala_de_franja", return_value=None):
+            ciclo_inmediato = ig_publisher.ciclo_publicacion_autonoma(cfg=dict(cfg_ig))
         self.assertFalse(ciclo_inmediato["ejecutado"])
         self.assertEqual(ciclo_inmediato["razon"], "pausa_organica_entre_publicaciones")
+
+        # Pero DENTRO de una franja cuyo reel no ha salido, la franja le gana a la pausa: el
+        # 2026-12-01 una historia de las 12:40 desplazaba el reel de la 1pm a las 13:55.
+        with mock.patch.object(ig_publisher, "_franja_de_reel", return_value=13), \
+             mock.patch.object(ig_publisher, "_reel_ya_salio_en_franja", return_value=False):
+            self.assertEqual(
+                ig_publisher.ciclo_publicacion_autonoma(cfg=dict(cfg_ig), dry_run=True).get("razon"),
+                None, "la pausa no puede desplazar el ancla del día")
+
+        # Y en la antesala no se cuela una pieza menor que se coma el alcance del reel.
+        with mock.patch.object(ig_publisher, "_franja_de_reel", return_value=None), \
+             mock.patch.object(ig_publisher, "_en_antesala_de_franja", return_value=13):
+            antesala = ig_publisher.ciclo_publicacion_autonoma(cfg=dict(cfg_ig))
+        self.assertFalse(antesala["ejecutado"])
+        self.assertEqual(antesala["razon"], "antesala_del_reel_de_las_13")
 
         # Y sincronizar_resultados_ig no inventa silencio sobre historias de 24h
         hace_10_dias = (datetime.now() - timedelta(days=10)).strftime("%Y-%m-%d %H:%M:%S")

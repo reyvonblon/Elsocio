@@ -2,21 +2,27 @@
   "version": "0.0.1",
   "configurations": [
     {
-      "name": "monitor",
+      "name": "vista-uso",
       "runtimeExecutable": "python3",
       "runtimeArgs": [
         "-m",
         "http.server",
-        "8799",
+        "8805",
         "--directory",
-        "panel"
+        "/private/tmp/claude-502/-Users-raymondvonblon-Desktop-Proyectos-IA-El-Socio/81cb8166-928f-4df9-987c-990b62b6619f/scratchpad/vista"
       ],
-      "port": 8799
+      "port": 8805
     },
     {
-      "name": "panel",
-      "port": 8787,
-      "url": "http://localhost:8787"
+      "name": "platea",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "--prefix",
+        "clientes/platea",
+        "run",
+        "dev"
+      ],
+      "port": 3000
     }
   ]
 }

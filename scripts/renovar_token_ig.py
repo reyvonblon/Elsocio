@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -55,6 +56,12 @@ def _vencimiento(token: str, app_id: str, app_secret: str) -> dict:
         "dias": None if exp == 0 else round((exp - datetime.now(timezone.utc).timestamp()) / 86400, 1),
         "permisos": sorted(datos.get("scopes") or []),
         "valido": bool(datos.get("is_valid")),
+        # De QUIÉN cuelga el token. Un token de página derivado de una persona hereda su
+        # sesión de Facebook y muere con ella (error 190 subcode 460), aunque `expires_at`
+        # sea 0 y Meta diga "no vence". Por eso esto se guarda y se vigila.
+        "user_id": str(datos.get("user_id") or ""),
+        "profile_id": str(datos.get("profile_id") or ""),
+        "subcode": int((datos.get("error") or {}).get("subcode") or 0),
     }
 
 
@@ -102,6 +109,21 @@ def token_de_pagina(token_largo: str, ig_user_id: str) -> tuple[str, dict]:
         + " | ".join(disponibles))
 
 
+# Un token de USUARIO DEL SISTEMA (Meta Business) no tiene una persona detrás, así que no hay
+# sesión que invalidar: sobrevive a cambios de contraseña, a entrar desde otro equipo y a las
+# rotaciones de seguridad de Meta. Es el único camino que NO se cae.
+#
+# Esto se añadió el 2026-11-29 después de que el token muriera por sexta vez con subcode 460
+# habiendo hecho todo bien: la cadena de 3 pasos daba un token con `expires_at: 0`, el código
+# anotaba "no vence" y se callaba — pero colgaba de la sesión personal de Raymond.
+TIPOS_SOLIDOS = ("SYSTEM_USER",)
+
+
+def es_token_solido(estado: dict) -> bool:
+    """¿El token aguanta sin una sesión humana detrás?"""
+    return str(estado.get("tipo") or "").upper() in TIPOS_SOLIDOS
+
+
 def renovar(token_corto: str, *, dry_run: bool = False) -> dict:
     cfg = ig_publisher.cargar_config_ig()
     app_id = (cfg.get("IG_APP_ID") or "").strip()
@@ -126,19 +148,48 @@ def renovar(token_corto: str, *, dry_run: bool = False) -> dict:
                     "error": "El token corto ya está vencido o es inválido. Genera uno nuevo en la "
                              "consola de Meta y córrelo de una: duran 1-2 horas.",
                     "detalle": estado_corto}
-        pasos.append({"paso": 1, "que": "token corto recibido", "token": _pista(token_corto),
-                      "vence_en": estado_corto["vence_en"], "permisos": estado_corto["permisos"]})
+        tipo_entrada = str(estado_corto.get("tipo") or "").upper()
+        pasos.append({"paso": 1, "que": f"token recibido (tipo {tipo_entrada or 'desconocido'})",
+                      "token": _pista(token_corto), "vence_en": estado_corto["vence_en"],
+                      "permisos": estado_corto["permisos"]})
 
-        largo = intercambiar_por_largo(token_corto, app_id, app_secret)
-        estado_largo = _vencimiento(largo, app_id, app_secret)
-        pasos.append({"paso": 2, "que": "token de usuario de larga vida",
-                      "token": _pista(largo), "vence_en": estado_largo["vence_en"],
-                      "dias": estado_largo["dias"]})
+        if es_token_solido(estado_corto):
+            # Un usuario del sistema NO se intercambia: no tiene sesión corta que alargar.
+            # Se le deriva el token de página directamente, y ese sí es permanente de verdad.
+            origen = "sistema"
+            pasos.append({"paso": 2, "que": "usuario del sistema: no hace falta intercambiar",
+                          "nota": "no cuelga de la sesión de ninguna persona"})
+            try:
+                pagina, info = token_de_pagina(token_corto, ig_user_id)
+            except ig_publisher.ErrorIG as exc:
+                # Algunos usuarios del sistema no ven `/me/accounts` pero sí publican directo.
+                prueba_directa = ig_publisher.verificar_acceso_ig(
+                    {**cfg, "IG_ACCESS_TOKEN": token_corto})
+                if not prueba_directa.get("puede_publicar"):
+                    raise ig_publisher.ErrorIG(
+                        f"{exc} Y tampoco publica directo: {prueba_directa.get('detalle', '')[:160]}"
+                    ) from None
+                pagina, info = token_corto, {"pagina": "(se usa el token del usuario del sistema)"}
+        else:
+            origen = "usuario"
+            largo = intercambiar_por_largo(token_corto, app_id, app_secret)
+            estado_largo = _vencimiento(largo, app_id, app_secret)
+            pasos.append({"paso": 2, "que": "token de usuario de larga vida",
+                          "token": _pista(largo), "vence_en": estado_largo["vence_en"],
+                          "dias": estado_largo["dias"]})
+            pagina, info = token_de_pagina(largo, ig_user_id)
 
-        pagina, info = token_de_pagina(largo, ig_user_id)
         estado_pagina = _vencimiento(pagina, app_id, app_secret)
         pasos.append({"paso": 3, "que": "token de página", "token": _pista(pagina),
-                      "vence_en": estado_pagina["vence_en"], **info})
+                      "vence_en": estado_pagina["vence_en"], "origen": origen, **info})
+        if origen == "usuario":
+            pasos.append({
+                "paso": 3, "que": "ADVERTENCIA",
+                "nota": "Este token dice 'no vence', pero cuelga de tu sesión de Facebook "
+                        f"(user_id {estado_pagina.get('user_id') or '?'}): se va a invalidar solo "
+                        "(error 190 subcode 460) cuando esa sesión se rompa — otro equipo, otra "
+                        "red, o una rotación de seguridad de Meta. Para que no vuelva a pasar, "
+                        "genera el token desde un USUARIO DEL SISTEMA en Meta Business."})
     except ig_publisher.ErrorIG as exc:
         return {"ok": False, "paso": len(pasos) + 1, "error": str(exc), "pasos": pasos}
 
@@ -156,11 +207,14 @@ def renovar(token_corto: str, *, dry_run: bool = False) -> dict:
     database.update_settings({
         "ig_access_token": pagina,
         "ig_token_refreshed_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-        "ig_token_tipo": "pagina",
+        "ig_token_tipo": "usuario_del_sistema" if origen == "sistema" else "pagina",
         "ig_token_vence": estado_pagina["vence_en"],
+        "ig_token_origen": origen,
+        "ig_token_estado": "no_vence" if estado_pagina["vence_en"] == "nunca" else "vigente",
     })
     return {"ok": True, "pasos": pasos, "guardado": True, "verificado": True,
-            "vence_en": estado_pagina["vence_en"]}
+            "vence_en": estado_pagina["vence_en"], "origen": origen,
+            "fragil": origen == "usuario"}
 
 
 # ------------------------------------------------------------------ el vigilante
@@ -206,18 +260,44 @@ def vigilar_token(cfg: dict[str, str] | None = None, *, avisar: bool = True) -> 
     sello = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
     if not est.get("valido"):
+        # El subcode 460 no es un vencimiento: es que la sesión de Facebook detrás del token
+        # se invalidó. Decir solo "no sirve, renuévalo" hizo que Raymond lo regenerara seis
+        # veces por el mismo camino frágil. El aviso ahora dice la causa y la salida.
+        if est.get("subcode") == 460:
+            razon = ("Meta invalidó la sesión de Facebook detrás del token (subcode 460). No es "
+                     "vencimiento y no hiciste nada mal: un token de página derivado de tu "
+                     "usuario muere cuando esa sesión se rompe. La salida definitiva es un "
+                     "token de USUARIO DEL SISTEMA en Meta Business, que no tiene sesión.")
+        else:
+            razon = f"Meta lo rechaza ({est.get('motivo', 'sin detalle')})."
         if avisar:
             notificar.notificar_fallo(
-                f"El token de Instagram no sirve ({est.get('motivo', 'rechazado por Meta')}). "
-                "El motor no puede publicar hasta renovarlo.",
+                f"El token de Instagram no sirve. {razon} El motor no puede publicar hasta cambiarlo.",
                 titulo="El Socio — token de Instagram caído")
-        database.update_settings({"ig_token_estado": "invalido", "ig_token_revisado_at": sello})
+        database.update_settings({"ig_token_estado": "invalido", "ig_token_revisado_at": sello,
+                                  "ig_token_motivo": razon[:300]})
         return {"ok": False, "accion": "alerta", "estado": est}
 
     dias = est.get("dias")
-    if dias is None:  # expires_at == 0: no vence. Es el estado bueno.
+    if dias is None:  # expires_at == 0: Meta dice "no vence"...
+        ajustes = database.get_settings()
+        origen = (ajustes.get("ig_token_origen") or "").strip()
+        # ...pero "no vence" NO es "no se invalida". Si cuelga de una persona, se va a caer:
+        # eso ya pasó seis veces. Se anota como frágil y se avisa UNA vez, no cada latido.
+        fragil = origen == "usuario" or (est.get("tipo", "").upper() == "PAGE"
+                                         and not origen and est.get("user_id"))
+        if fragil:
+            if avisar and ajustes.get("ig_token_aviso_fragil") != "1":
+                notificar.notificar_fallo(
+                    "El token de Instagram sirve, pero cuelga de tu sesión de Facebook: va a "
+                    "caerse solo otra vez. Cámbialo por uno de usuario del sistema (Meta Business).",
+                    titulo="El Socio — el token de IG es frágil")
+            database.update_settings({"ig_token_estado": "no_vence_fragil",
+                                      "ig_token_vence": "nunca", "ig_token_revisado_at": sello,
+                                      "ig_token_aviso_fragil": "1"})
+            return {"ok": True, "accion": "aviso_fragil", "estado": est}
         database.update_settings({"ig_token_estado": "no_vence", "ig_token_vence": "nunca",
-                                  "ig_token_revisado_at": sello})
+                                  "ig_token_revisado_at": sello, "ig_token_aviso_fragil": ""})
         return {"ok": True, "accion": "ninguna", "estado": est}
 
     if dias > DIAS_ALERTA_VENCIMIENTO:
@@ -251,6 +331,22 @@ def vigilar_token(cfg: dict[str, str] | None = None, *, avisar: bool = True) -> 
     return {"ok": True, "accion": "cambiado_a_token_de_pagina", "pagina": info.get("pagina")}
 
 
+def _despegar_repetido(token: str) -> tuple[str, int]:
+    """Un token pegado N veces seguidas se recorta a uno solo.
+
+    `getpass` no muestra nada mientras se pega, así que no hay forma de notar que ya
+    estaba pegado. El 04-dic-2026 pasó: tres copias seguidas y Meta respondió "Malformed
+    access token", un error que no dice en absoluto lo que de verdad ocurrió.
+    """
+    tk = (token or "").strip()
+    for veces in range(4, 1, -1):
+        if len(tk) % veces == 0:
+            trozo = len(tk) // veces
+            if trozo >= 20 and tk == tk[:trozo] * veces:
+                return tk[:trozo], veces
+    return tk, 1
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(
         description="Cambia el token corto de Meta por un token de página que no vence.")
@@ -263,8 +359,29 @@ def main(argv: list[str] | None = None) -> int:
     if args.estado:
         print(json.dumps(estado_token(), ensure_ascii=False, indent=2))
         return 0
-    res = renovar(args.token.strip(), dry_run=args.dry_run)
-    print(json.dumps(res, ensure_ascii=False, indent=2))
+    token = args.token.strip()
+    if not token:
+        # Sin --token se pide oculto: pasarlo por la línea de comandos lo deja escrito en
+        # el historial del shell, y un token de Instagram es una llave viva.
+        import getpass  # noqa: PLC0415
+
+        print("Pega el token CORTO recién generado en la consola de Meta.")
+        print("(No se va a ver mientras lo pegas. Enter cuando termines.)\n")
+        token = getpass.getpass("Token: ").strip()
+        if not token:
+            print("\nNo pegaste nada. No toqué nada.")
+            return 1
+
+    token, veces = _despegar_repetido(token)
+    if veces > 1:
+        print(f"(Venía pegado {veces} veces seguidas; uso una sola copia.)")
+
+    res = renovar(token, dry_run=args.dry_run)
+    salida = json.dumps(res, ensure_ascii=False, indent=2)
+    # Meta devuelve el token dentro de sus mensajes de error. Nunca se imprime entero:
+    # un secreto que aparece en pantalla hay que rotarlo, y eso cuesta otra vuelta.
+    salida = re.sub(r"\b(?:EAA|EAG|IGA)[A-Za-z0-9_\-]{20,}", "<token oculto>", salida)
+    print(salida)
     if res.get("ok"):
         print("\nListo. El motor ya usa el token nuevo (vive en `settings`, no en `.env`).",
               file=sys.stderr)

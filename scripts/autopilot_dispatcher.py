@@ -224,6 +224,30 @@ def registrar_silencios_vencidos(
     return {"registradas": registradas, "dry_run": dry_run, "filas": filas}
 
 
+def soy_el_que_envia() -> bool:
+    """¿Le toca a ESTA máquina enviar? El tope diario no sirve de nada si hay dos remitentes.
+
+    `_DISPATCH_LOCK` es un candado en memoria: protege de dos hilos del mismo proceso y no
+    sabe nada de otra máquina. Desde el 1-2 dic el S5 corría el pipeline completo en paralelo
+    con el MISMO SMTP, así que cada uno respetaba su propio tope de 10 y entre los dos salían
+    hasta el doble — más 13 correos repetidos al mismo destinatario el 3 y 4-dic.
+
+    El criterio es el de `presencia_mac`, el mismo que ya usan `socio_cerebro` y `tunel_panel`
+    a propósito: si cada módulo lo decidiera por su cuenta volvería el split-brain. Si estamos
+    en el S5 y la Mac está viva y visible, manda la Mac y aquí no sale nada.
+    """
+    try:
+        import presencia_mac  # noqa: E402
+
+        if presencia_mac.corriendo_en_s5() and presencia_mac.mac_esta_activa():
+            return False
+    except Exception:
+        # Sin poder decidir, se envía: el riesgo de callar al único remitente vivo es peor que
+        # el de un duplicado, y el duplicado ahora se cuenta solo todos los días (`medicion`).
+        return True
+    return True
+
+
 def get_daily_limit(cfg: dict[str, str]) -> int:
     raw = cfg.get("MAX_DAILY_EMAILS")
     if not raw:
@@ -499,24 +523,34 @@ def ensure_daily_pipeline(*, force: bool = False) -> dict[str, object]:
 
     added_discovered = 0
     added_reengaged = 0
+    added_amazon = 0
+
+    # PRIMERA fuente cuando el nicho activo es el de autores KDP, no la última: los
+    # autores autopublicados no están en los buscadores (ahí solo hay medios que
+    # ESCRIBEN sobre libros), están en Amazon, que además es donde ya demostraron que
+    # pagan por publicar. Si Amazon no da, abajo siguen las fuentes de siempre.
+    try:
+        import prospect_hunter  # noqa: E402
+
+        if a_buscar > 0 and "autores-kdp-amazon" in (database.nichos_activos() or ()):
+            res_amz = prospect_hunter.descubrir_autores_amazon(
+                needed=min(a_buscar, 4), mercados=("ES",), max_categorias=2)
+            added_amazon = int(res_amz.get("guardados") or 0)
+            a_buscar -= added_amazon
+            deficit -= added_amazon
+    except Exception:
+        pass
 
     try:
         import prospect_hunter  # noqa: E402
 
-        discovered = prospect_hunter.discover_new_prospects(needed=a_buscar, queries_to_run=3)
-        for row in discovered:
-            if a_buscar <= 0:
-                break
-            lead_id = database.upsert_lead(
-                name=row["nombre"], company=row["empresa"], email=row["correo"],
-                whatsapp=row.get("whatsapp", ""), nicho=row.get("nicho", ""),
-                service_interest=row.get("servicio", ""), source="prospeccion_auto",
-                stage="nuevo_lead", notes="Descubierto, analizado y verificado (MX OK) por El Socio",
-                website=row.get("website", ""), dossier=row.get("dossier", ""),
-            )
-            added_discovered += 1
-            a_buscar -= 1
-            deficit -= 1
+        discovered = prospect_hunter.discover_new_prospects(needed=a_buscar, queries_to_run=6)
+        # Guardar por `guardar_prospectos` y no con una copia aquí: es el portero de mercado
+        # del descubrimiento (ver su docstring), y una segunda copia del guardado es una
+        # segunda forma de saltarse el filtro sin que nadie se entere.
+        added_discovered = prospect_hunter.guardar_prospectos(discovered[:max(0, a_buscar)])
+        a_buscar -= added_discovered
+        deficit -= added_discovered
     except Exception:
         pass
 
@@ -568,11 +602,18 @@ def ensure_daily_pipeline(*, force: bool = False) -> dict[str, object]:
     return {
         "daily_limit": daily_limit, "sent_today": sent_today,
         "added_discovered": added_discovered, "added_reengaged": added_reengaged,
+        "added_amazon": added_amazon,
         "added_rescate": added_rescate, "added_osm": added_osm,
         "remaining_deficit": max(0, deficit),
         "en_cola": database.count_leads_en_cola(),
         "colchon_objetivo": colchon_objetivo,
     }
+
+
+# Horas mínimas entre dos correos a la MISMA persona. 60 h cubre el caso real (dos
+# envíos el mismo día) con margen, y deja pasar sin estorbar un seguimiento legítimo,
+# que se programa a 4-5 días.
+MIN_HORAS_ENTRE_CORREOS = 60.0
 
 
 # Errores de SMTP que significan "esta dirección no existe", no "reintenta más tarde".
@@ -606,7 +647,15 @@ def dispatch_due_jobs(*, respect_pacing: bool = False, respect_window: bool = Fa
 
         sent_count = 0
         skipped_no_creds = skipped_daily_cap = skipped_pacing = skipped_window = failed_count = 0
+        if not soy_el_que_envia():
+            # La Mac está viva y nosotros somos el respaldo: no se manda nada. Dos remitentes
+            # con el mismo buzón es exactamente cómo se duplicaron 13 correos el 3 y 4-dic.
+            status["sent_today"] = sent_today
+            return {"config_status": status, "sent": 0, "skipped_no_soy_remitente": len(pending),
+                    "skipped_missing_credentials": 0, "skipped_daily_cap": 0,
+                    "skipped_pacing": 0, "skipped_window": 0, "failed": 0, "bounced": 0}
         cancelled_closed_lead = 0
+        cancelled_duplicado = 0
         bounced_count = 0
 
         try:
@@ -627,6 +676,18 @@ def dispatch_due_jobs(*, respect_pacing: bool = False, respect_window: bool = Fa
                     f"lead en '{lead_del_job.get('stage')}' / bounced={lead_del_job.get('bounced')}",
                 )
                 cancelled_closed_lead += 1
+                continue
+            # Candado anti-duplicado, justo antes de enviar: nadie recibe dos correos
+            # nuestros en menos de MIN_HORAS_ENTRE_CORREOS. Aquí convergen todas las
+            # causas posibles (dos máquinas con el mismo SMTP, un reintento, un
+            # seguimiento programado de más), que es lo que pasó el 03-04 dic con el S5.
+            horas = database.horas_desde_ultimo_envio(job["recipient"])
+            if horas is not None and horas < MIN_HORAS_ENTRE_CORREOS:
+                database.update_outbox_job(
+                    job["id"], "cancelled",
+                    f"duplicado: ya se le envió hace {horas:.1f} h (mínimo {MIN_HORAS_ENTRE_CORREOS} h)",
+                )
+                cancelled_duplicado += 1
                 continue
             if not status["smtp_ready"]:
                 skipped_no_creds += 1
@@ -675,6 +736,7 @@ def dispatch_due_jobs(*, respect_pacing: bool = False, respect_window: bool = Fa
             "skipped_missing_credentials": skipped_no_creds, "skipped_daily_cap": skipped_daily_cap,
             "skipped_pacing": skipped_pacing, "skipped_window": skipped_window, "failed": failed_count,
             "cancelled_closed_lead": cancelled_closed_lead, "bounced": bounced_count,
+            "cancelled_duplicado": cancelled_duplicado,
         }
 
 
@@ -730,6 +792,26 @@ def _extract_text_snippet(msg: email.message.Message) -> str:
             else:
                 plain_text = _html_to_text(decoded)
     return _strip_quoted_reply(plain_text or html_text)[:400]
+
+
+def avisar_a_raymond(title: str, message: str, *, es_fallo: bool = False) -> bool:
+    """Avisa por TODOS los canales: globo en el Mac si está prendido, y celular siempre.
+
+    `notify_mac_desktop` por sí solo no es un aviso, es un globo que se desvanece: arranca
+    con `if sys.platform != "darwin": return False`, así que con el Mac apagado —un viaje,
+    la noche— no avisa a nadie. Hasta el 04-dic-2026 los únicos avisos que llegaban al
+    celular eran los FALLOS; un lead respondiendo "sí, me interesa" solo pintaba ese globo.
+    """
+    mac = notify_mac_desktop(title, message)
+    celular = False
+    try:
+        import notificar  # import perezoso: notificar.py hace red
+
+        celular = bool(notificar.avisar_al_celular(
+            message, titulo=title, es_fallo=es_fallo))
+    except Exception:
+        celular = False
+    return mac or celular
 
 
 def notify_mac_desktop(title: str, message: str) -> bool:
@@ -1115,9 +1197,14 @@ def sync_imap_replies(max_messages: int = 40, *, dry_run: bool = False) -> dict[
                             "id": str(updated_lead["id"]), "name": updated_lead["name"],
                             "company": updated_lead["company"], "email": sender_email, "snippet": snippet[:180],
                         })
-                        notify_mac_desktop(
+                        avisar_a_raymond(
                             f"🔥 Lead caliente: {updated_lead['company'] or updated_lead['name']}",
-                            "Respondió interesado. Revisa el calendario para el seguimiento.",
+                            # Sin el correo del lead: un topic de ntfy.sh no tiene
+                            # contraseña, cualquiera que adivine el nombre lo lee. El
+                            # aviso solo tiene que decir QUE alguien quiere comprar y
+                            # quién; el correo y el resto están en el panel, detrás del
+                            # PIN. Igual por eso el topic lleva sufijo aleatorio.
+                            f"Respondió interesado: \"{snippet[:140]}\"",
                         )
                         tomorrow_9am = (datetime.now() + timedelta(days=1)).replace(hour=9, minute=0, second=0, microsecond=0)
                         create_calendar_event(
@@ -1177,9 +1264,18 @@ def run_sales_agent_cycle(*, dry_run: bool = False, max_leads: int = 5) -> dict[
         "followups_fallidos": 0, "leads_en_frio": 0, "cortado_por": "", "errores": [],
     }
 
+    # Escribir un correo CUESTA; enviarlo no. El 2026-11-30 se bajó el envío a 7/día para
+    # gastar la mitad en ventas, pero `SALES_AGENT_MAX_EMAILS` se quedó en 15: el agente
+    # siguió escribiendo (y pagando) 15 y solo salían 7, así que el ahorro nunca ocurrió y
+    # la cola crecía 8 correos por día para siempre. El tope real de escritura es lo que
+    # SMTP puede sacar hoy MENOS lo que ya está esperando en la cola: redactar por encima de
+    # eso es comprar un correo que no se va a enviar.
     def _tope_lleno() -> str:
         if database.agent_emails_queued_today() >= conf["max_emails"]:
             return "tope_correos"
+        if (database.count_sent_emails_today()
+                + database.count_pending_email_jobs()) >= get_daily_limit(cfg):
+            return "cola_llena"
         if database.agent_cost_today_usd() >= conf["max_usd"]:
             return "tope_usd"
         return ""
@@ -1360,7 +1456,7 @@ def sync_landing_messages(max_messages: int = 40) -> dict[str, object]:
                     except Exception:
                         pass
 
-                    notify_mac_desktop(
+                    avisar_a_raymond(
                         "💬 Nuevo cliente desde la landing de El Socio",
                         resumen_panel[:180],
                     )

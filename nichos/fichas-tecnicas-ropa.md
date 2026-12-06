@@ -47,4 +47,12 @@ marca de ropa Medellin "nuestro equipo" | Marca de Ropa Independiente
 marca de ropa Bogota "quienes somos" fundadora | Marca de Ropa Independiente
 confeccion ropa Medellin "nuestro equipo" contacto | Confección y Paquete Completo
 taller de confeccion Bogota "quienes somos" | Confección y Maquila de Ropa
+marca moda sostenible diseño ropa Madrid contacto | Marca de Moda España
+taller confeccion patronaje textil Barcelona contacto | Confección Textil España
+fabricante ropa deportiva mujer Valencia contacto | Confección Deportiva España
+marca ropa infantil diseño textil Sevilla contacto | Moda Infantil España
+marca de ropa femenina Miami espanol contacto | Marca de Moda USA Hispano
+taller confeccion uniformes Houston espanol contacto | Confección USA Hispano
+distribuidora ropa deportiva Dallas espanol contacto | Moda Deportiva USA Hispano
+marca ropa boutique Los Angeles espanol contacto | Marca de Moda USA Hispano
 ```

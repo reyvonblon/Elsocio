@@ -1,23 +1,60 @@
-# ESTADO
-## Base aprobada
-- Orquestador `socio_cerebro.py` (launchd cada 15 min): IMAP+landing → `prospect_hunter` → `sales_agent` → SMTP → `content_brain` → `ig_publisher` → panel `8787`. Todo en `data/el_socio.db`.
-- Nichos (Medellín/Bogotá/Cali/Barranquilla): modelado-3d, fichas-ropa, ecommerce-visual, automatización-agencias. Precio y link de pago: solo Raymond.
-- Correo: 15/día máx, 1 cada 15-16 min, ventana 8-21 hora local. Guardas de precios/cifras en código.
-- Reels: 3 formatos rotan (`ReelAuto.tsx`), voz Giuseppe Multilingual fija, -14 LUFS. Carrusel vía `CarruselLaminas.tsx`.
-- Subtítulo karaoke en los 3 formatos (2026-11-26): la caja vino viaja palabra por palabra con la voz (`tiemposPalabras`, `comun.tsx`); collage ya muestra la frase completa. Para iterar sin render: `npx remotion still` funciona en Monterey con `--browser-executable` del Chrome del sistema (~25 s).
-- IG **ARREGLADO DE RAIZ** (2026-11-26): el token ahora es de **PAGINA y no vence nunca** (`tipo: PAGE`, `vence_en: nunca`, `puede_publicar: true`, pagina 'El Socio' + @elsociotuia). Se saco con `scripts/renovar_token_ig.py` (corto->largo->pagina). La causa de los ~6 vencimientos: `renovar_token_ig_si_toca` solo cubre tokens `IGA...` y el de esta cuenta es `EAG...`, asi que no renovaba NI avisaba. Ahora `vigilar_token()` corre en cada latido: token muerto -> notifica al celular; token de usuario por vencer -> lo cambia solo por uno de pagina. `.env` y `settings` sincronizados (un token viejo en `.env` causaba falsas alarmas). Consultar: `python3 scripts/renovar_token_ig.py --estado`.
-- Pendiente nuevo: contestar DMs/comentarios de Instagram no existe todavía. El token trae `instagram_manage_messages` (sirve para DMs) pero NO `instagram_manage_comments` (hace falta token nuevo con ese permiso si se quiere contestar comentarios).
-- Monitor móvil real `panel/monitor.html` (PWA, ícono de `El Socio.app`): pide `/api/estado` y `/api/preguntar` al mismo `panel_server.py:8787` (cero dato inventado; sin cotizado/vendido porque esa plata no se registra todavía). Botón pausar lead = real (`cancel_followups_for_lead` + flag en `settings`).
-- Notificación push al celular en fallos reales (`scripts/notificar.py` + ntfy.sh, gratis): se activa solo si pones `NTFY_TOPIC` en `.env`; sin eso no hace nada. Dispara desde `database.log_agent_action` cuando la herramienta es de error o hay `bloqueado_por_guarda`.
-- 309 pruebas en verde (incluye `test_sales_agent`, `test_autonomous_brain`, `test_content_manager`, `test_insights`; se corren con `python3 scripts/test_X.py`, no hay pytest instalado).
-## En prueba / Pendiente
-- Panel movil (`panel/monitor.html`): **Registro de tareas** y **Pendiente por publicar** se pliegan (el registro arranca cerrado, la cola abierta; se recuerda en localStorage). Cada pieza muestra miniatura, cuota `hecho/tope`, numero de laminas y si lleva voz. Al tocarla abre el visor real: **carrusel se pasa lamina por lamina** (flechas, deslizar, puntitos), **video se reproduce**, y muestra hashtags (sellados o previstos) y el audio leido con ffprobe. Rutas: `/poster/<id>` y `/media/<id>_<lamina>`. Cuota de carrusel en 1.
-- **Meta: dos identidades, no una.** La app 'El Socio' (ID `29395114573473845`) tiene a **Rey Vonblon = Administrador** y a **Raymond Vonblon Jaramillo = Desarrollador**; `elsociotuia` es Evaluador de Instagram. Todo lo que cambie la app (agregar permisos, conectar el portfolio `elsociotuiaa`, revision de Meta) **SOLO se puede desde Rey Vonblon**. Desde la sesion de Raymond el boton Agregar devuelve 'Lo sentimos' — no es un bug de Meta, es falta de rol. Generar tokens en el Explorador si funciona como Desarrollador (asi salio el token de pagina actual).
-- Ciclo de insights (`contexto/ciclo-insights.md`): solo los reels votan, se optimiza guardado+compartido y NO vistas. **Funcionando contra Meta**: token con los 11 permisos (insights y comentarios incluidos) y primera captura real de cuenta — alcance 3, visitas al perfil 11, seguidores 2. Piezas 1 y 2 quedaron marcadas `media_archivada_o_borrada`: Raymond las archivo el 25 y una media archivada sale de la API, su dato esta perdido (regla nueva: no archivar un reel antes de los 7 dias). El reel #5 entra a captura al cumplir 24 h. **Falta:** el puntaje y las 3 guardas (muestra minima 5, exploracion 20-25%, techo de concentracion).
-- Cola: **40 personas** (2.5 días). Rendimiento medido hoy por fuente, todas a 0 USD: buscadores 28 personas/120 consultas (~50 min) · rescate de descartados 5/95 dominios (~40 min) · OpenStreetMap **0**/48 dominios (~35 min).
-- Cuello de botella real: no es encontrar empresas, es que la PyME colombiana no publica a su gente en la web. Ninguna fuente basada en sitios lo resuelve. Sin medir: si a `info@` con mensaje para reenviar al dueño responde más que no escribirle (los 26 viejos eran buzones CON mensaje genérico: no prueban nada).
-- Sin respuestas de prospectos todavía: 0 interesados reales en `processed_replies` (solo rebotes SMTP). Falta la 1ª venta.
-- Riesgo abierto: vaciar la cola de golpe en una cuenta de pocos seguidores es el patrón que restringió la cuenta IG anterior; por eso la cuota diaria quedó baja (2 video + 2 historia, 0 post/carrusel).
+# ESTADO — El Socio
+
+> Solo el estado VIVO. El historial completo (todo lo aprobado y descartado hasta
+> 2026-12) está en `docs/archivo/ESTADO_HISTORICO_2026-12.md`. Este archivo se
+> SOBRESCRIBE, no se acumula: si pasa de 4 KB, lo que sobra se va al archivo.
+
+## Base aprobada (lo que funciona hoy)
+- **Oficina 24/7 en dos patas.** Mac manda; el Galaxy S5 (Termux) toma el relevo si la
+  Mac se apaga. Quién manda lo decide `presencia_mac.py`; la base se sincroniza en los
+  bordes del latido con `sync_s5.py`. La BD es SQLite en modo WAL y se restaura SIEMPRE
+  con `backup()` + `quick_check`, nunca con `mv`/`replace`.
+- **Relevo Mac↔S5 jala datos en los dos sentidos** (arreglado 2026-12-05). 345 leads.
+- **El panel sobrevive al Mac apagado** (2026-12-06). `tunel_panel.py` revisa cada 60 s
+  quién manda y republica la URL en el Worker fijo; antes lo hacía una sola vez al
+  arrancar y el enlace quedaba muerto. El S5 ya abre su túnel siempre, pero calla
+  mientras vea la Mac viva. **El motor SÍ está parado: saldo API en cero (06-dic).**
+- **Router de agentes.** `socio_router.py` decide por reglas y sin gastar tokens quién
+  hace cada tarea: shell, Hydrogen (leer), Carbon (código simple), Neon en modo plan
+  (código avanzado: propone, Lui aplica) y **Lui obligatorio para venta, precios,
+  nichos y reels**. Corre solo en cada mensaje vía hook `UserPromptSubmit`.
+- **Cascada de 4 niveles (2026-12-05).** Al router se le sumaron los subagentes locales:
+  grep/find (0 tokens) → Antigravity → subagente (`lector` Haiku para leer, `programador`
+  Sonnet para código acotado) → Lui/Opus solo para pensar, repartir y revisar. Si Antigravity
+  no tiene cupo, el plan B es el subagente, nunca Opus. Ya no hace falta escribir `/orquesta`.
+  Los agentes del proyecto viven en `.claude/agents/` con las reglas de la casa escritas.
+- **Barra de uso arriba de la ventana** (`scripts/statusline.py`): semana, 5 h y Antigravity
+  en verde/amarillo/rojo, leída del caché del panel. Ritmo ideal: 10,7M tokens/día de 74,7M
+  semanales. El hook también la imprime en cada mensaje.
+- **Mercados activos: ES y USA** (Colombia pausada). Búsqueda regionalizada de verdad.
+- **Panel** en 8787 con PIN, cookie de sesión, bloqueo por intentos, anti-spoofing de
+  IP y CSRF en los POST mutadores. Se abre en el S5 con `proyectar_s5.py`.
+- **Observabilidad.** `log_socio.py`: JSONL con rotación (2 MB x 3) en
+  `data/el_socio_eventos.log`. `doctor.py` revisa la máquina en un comando.
+
+- **La adopción de base ya no borra el trabajo de la Mac** (2026-12-05). La
+  telemetría del S5 (`salud_s5_json`) salió de la comparación de "quién es más
+  reciente" y se trae aparte con `sync_s5.traer_salud_s5()`.
+
+## En prueba
+- **Cupo de Antigravity al 3,2% semanal** (reinicia 2026-12-08). Los modelos Claude
+  dentro de Antigravity están en 0%. Delegar esta semana es casi imposible: el router
+  se niega por debajo del 3%.
+- **CI en GitHub Actions** (`.github/workflows/ci.yml`): recién creado, sin correr aún
+  en remoto. Valida tests + secretos + lint de `redes/video-logo`.
+
 ## Descartado
-- Voces robóticas (`say`), bots/scrapers no oficiales de IG, `remotion render` directo en Monterey, Tailscale, Calendly externo, contestar ruido con saldo de IA.
-- WhatsApp Business API para el monitor móvil: el motor real es por correo (SMTP/IMAP), no hay canal de chat en vivo todavía.
+- `mv`/`os.replace` para restaurar la BD — con WAL deja `-wal` huérfanos: corrupción.
+- Binario CLI `sqlite3` en operaciones de sync — Termux no lo trae; todo va por Python.
+- Creerle a `CF-Connecting-IP`/`X-Forwarded-For` siempre — se falsean y anulan el
+  bloqueo por intentos. Solo se les cree si la conexión entra por loopback.
+- `except Exception: pass` en el cerebro y en salud — borraba la causa de los fallos.
+- Meter `salud_s5_json` en la comparación de frescura del sync — el S5 la escribe cada
+  15 min para siempre, así que siempre se veía "más nuevo" y la Mac adoptaba su base
+  entera encima de su propio trabajo. Medido: una fila de `agente_uso` escrita a las
+  10:39 desapareció a las 11:00.
+
+## Pendiente antes del viaje
+1. Llevar estos cambios al S5 (`git pull` allá, ver `docs/pre_viaje_s5.md`).
+2. Correr `python3 scripts/doctor.py --con-s5` con el S5 en la red de casa.
+3. Renovar el token de Instagram si quedan menos de ~15 días.

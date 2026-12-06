@@ -21,13 +21,14 @@ CREATE TABLE IF NOT EXISTS leads (
     bounced INTEGER DEFAULT 0,
     website TEXT DEFAULT '',
     dossier TEXT DEFAULT '',
+    mercado TEXT DEFAULT 'CO',
     created_at TEXT, updated_at TEXT
 );
 CREATE TABLE IF NOT EXISTS outbox (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     recipient TEXT, subject TEXT, body TEXT, channel TEXT DEFAULT 'email',
     nicho TEXT, estilo TEXT DEFAULT '', scheduled_for TEXT, status TEXT DEFAULT 'pending',
-    error TEXT, created_at TEXT
+    error TEXT, created_at TEXT, sent_at TEXT DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY, value TEXT
@@ -35,6 +36,10 @@ CREATE TABLE IF NOT EXISTS settings (
 CREATE TABLE IF NOT EXISTS processed_replies (
     message_id TEXT PRIMARY KEY, sender_email TEXT, intent TEXT,
     snippet TEXT, processed_at TEXT
+);
+CREATE TABLE IF NOT EXISTS imap_procesados (
+    message_id TEXT PRIMARY KEY,
+    processed_at TEXT
 );
 CREATE TABLE IF NOT EXISTS landing_messages (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -71,6 +76,7 @@ CREATE TABLE IF NOT EXISTS content_metrics (
     watch_time_ms INTEGER DEFAULT 0,
     duracion_s REAL DEFAULT 0.0,
     retencion_pct REAL,                 -- NULL = no se pudo calcular (sin duracion del archivo)
+    skip_rate_pct REAL,                 -- % que salta en los primeros 3 s (reels_skip_rate); NULL si Meta no lo dio
     capturado_en TEXT,
     UNIQUE (pieza_id, ventana)
 );
@@ -99,6 +105,40 @@ CREATE TABLE IF NOT EXISTS content_queue (
     created_at TEXT, updated_at TEXT, published_at TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_content_queue_estado ON content_queue(estado, created_at);
+CREATE TABLE IF NOT EXISTS ventas (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    fecha TEXT NOT NULL,
+    cliente TEXT NOT NULL,
+    proyecto TEXT NOT NULL,
+    concepto TEXT NOT NULL,
+    monto_usd REAL DEFAULT 0.0,
+    monto_cop INTEGER DEFAULT 0,
+    tasa_cambio REAL DEFAULT 0.0,
+    canal TEXT DEFAULT 'directo',
+    lead_id INTEGER,
+    notas TEXT DEFAULT '',
+    created_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_ventas_fecha ON ventas(fecha);
+
+CREATE TABLE IF NOT EXISTS agente_uso (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    fecha TEXT NOT NULL,
+    agente TEXT NOT NULL,
+    modelo TEXT DEFAULT '',
+    tarea TEXT DEFAULT '',
+    categoria TEXT DEFAULT '',
+    tokens_entrada INTEGER DEFAULT 0,
+    tokens_salida INTEGER DEFAULT 0,
+    tokens_cache INTEGER DEFAULT 0,
+    tokens_total INTEGER DEFAULT 0,
+    segundos REAL DEFAULT 0.0,
+    costo_usd REAL DEFAULT 0.0,
+    cuota TEXT DEFAULT '',
+    estado TEXT DEFAULT 'exito',
+    conversacion TEXT DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_agente_uso_fecha ON agente_uso(fecha);
 """
 
 
@@ -117,6 +157,8 @@ HERRAMIENTA_ETIQUETA: dict[str, tuple[str, str]] = {
     "programar_seguimiento": ("Programó un seguimiento", "exito"),
     "baja_automatica": ("Un lead se dio de baja", "exito"),
     "rechazo_lead_cerrado": ("No insistió: el lead ya estaba cerrado", "exito"),
+    "descarte_encaje": ("Descartó un lead fuera de nicho sin gastar IA", "exito"),
+    "venta_registrada": ("Cierre de venta registrado", "exito"),
     "avisar_al_dueno": ("Te marcó algo para revisar", "alerta"),
     "pedir_precio_al_dueno": ("Necesita que confirmes un precio", "alerta"),
     "content_brain_bloqueado": ("Contenido bloqueado por guarda de presupuesto", "alerta"),
@@ -137,9 +179,14 @@ _MIGRACIONES = {
     "leads": [
         ("website", "TEXT DEFAULT ''"),
         ("dossier", "TEXT DEFAULT ''"),
+        ("mercado", "TEXT DEFAULT 'CO'"),
     ],
     "outbox": [
         ("estilo", "TEXT DEFAULT ''"),
+        # La hora REAL de salida. No existía: `update_outbox_job` solo cambiaba `status`, así que
+        # el único momento guardado era `scheduled_for`, que es cuándo se ENCOLÓ. Ver
+        # `count_sent_emails_today`.
+        ("sent_at", "TEXT DEFAULT ''"),
     ],
     "agent_log": [
         ("tokens_cache_creacion", "INTEGER DEFAULT 0"),
@@ -152,6 +199,9 @@ _MIGRACIONES = {
         ("hashtags_ig", "TEXT DEFAULT ''"),
         ("comentarios_ig", "INTEGER DEFAULT 0"),
         ("likes_ig", "INTEGER DEFAULT 0"),
+    ],
+    "content_metrics": [
+        ("skip_rate_pct", "REAL"),
     ],
 }
 
@@ -169,15 +219,46 @@ def _migrar_columnas(conn: sqlite3.Connection) -> None:
                 conn.execute(f"ALTER TABLE {tabla} ADD COLUMN {nombre} {definicion}")
 
 
+# El S5 y la Mac escriben la misma base por turnos, y el panel la lee mientras el
+# cerebro late. Sin WAL, cualquier lectura larga del panel bloquea la escritura del
+# latido y el latido muere con "database is locked". WAL + busy_timeout es lo que
+# convierte esa pelea en una espera de milisegundos.
+_PRAGMAS = (
+    "PRAGMA journal_mode=WAL",
+    "PRAGMA synchronous=NORMAL",
+    "PRAGMA busy_timeout=10000",
+    "PRAGMA foreign_keys=ON",
+)
+
+TIMEOUT_DB = 30.0
+
+
+def _aplicar_pragmas(conn: sqlite3.Connection) -> None:
+    for pragma in _PRAGMAS:
+        try:
+            conn.execute(pragma)
+        except sqlite3.DatabaseError:
+            # journal_mode=WAL falla en algunos sistemas de archivos de red; el resto
+            # de la app funciona igual, no vale la pena tumbarla por esto.
+            pass
+
+
+def conectar(ruta: Path | str = None) -> sqlite3.Connection:
+    """Conexión con los PRAGMAS de la casa. Úsala también desde otros scripts."""
+    conn = sqlite3.connect(ruta or DB_PATH, timeout=TIMEOUT_DB)
+    _aplicar_pragmas(conn)
+    return conn
+
+
 def init_db() -> None:
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-    with sqlite3.connect(DB_PATH) as conn:
+    with conectar() as conn:
         conn.executescript(SCHEMA)
         _migrar_columnas(conn)
 
 
 def _conn() -> sqlite3.Connection:
-    conn = sqlite3.connect(DB_PATH)
+    conn = conectar()
     conn.row_factory = sqlite3.Row
     return conn
 
@@ -198,6 +279,48 @@ def update_settings(values: dict[str, str]) -> None:
             )
 
 
+def nichos_activos() -> tuple[str, ...]:
+    """Nichos en los que el motor puede trabajar hoy, leídos de `settings.nichos_activos`.
+
+    Un interruptor, no un borrado: los demás nichos y sus leads quedan intactos y vuelven
+    con solo cambiar este valor. Vacío o ausente = todos los nichos activos (como antes).
+
+    Existe porque el 04-dic-2026 los datos dijeron algo incómodo: 165 correos a 11 nichos
+    distintos dieron 1 respuesta y fue un "no", mientras el único nicho que ya había
+    cobrado de verdad (`autores-kdp-amazon`) llevaba 0 correos enviados. El round-robin
+    reparte parejo entre nichos, y repartir parejo entre un nicho que vende y diez que no
+    es exactamente la forma de no vender.
+    """
+    crudo = (get_settings().get("nichos_activos") or "").strip()
+    if not crudo:
+        return ()
+    return tuple(dict.fromkeys(n.strip() for n in crudo.split(",") if n.strip()))
+
+
+def _sql_filtro_nichos(activos: tuple[str, ...], *, columna: str = "nicho") -> tuple[str, list[str]]:
+    """Fragmento SQL (y sus parámetros) que limita una consulta a los nichos activos."""
+    if not activos:
+        return "", []
+    marcas = ", ".join("?" for _ in activos)
+    return f" AND COALESCE({columna}, '') IN ({marcas}) ", list(activos)
+
+
+MERCADOS_EXTERIOR = ("ES", "USA")
+
+
+def mercados_activos() -> tuple[str, ...]:
+    """Mercados habilitados para prospección y outreach en frío.
+
+    Por defecto apunta al exterior (España y Estados Unidos) para facturar en EUR/USD.
+    Se puede sobrescribir desde `settings.mercados_activos` (p. ej. "ES,USA,CO").
+    """
+    crudo = (get_settings().get("mercados_activos") or "").strip()
+    if not crudo:
+        return MERCADOS_EXTERIOR
+    elegidos = tuple(dict.fromkeys(_normalizar_mercado(m) for m in crudo.split(",") if m.strip()))
+    return elegidos or MERCADOS_EXTERIOR
+
+
 def list_all_known_emails() -> set[str]:
     with _conn() as conn:
         rows = conn.execute("SELECT email FROM leads").fetchall()
@@ -205,16 +328,32 @@ def list_all_known_emails() -> set[str]:
 
 
 def leads_descartados_por_buzon(limit: int = 40) -> list[dict]:
-    """Empresas reales que descartamos porque solo publicaban buzón (`info@`, `ventas@`).
+    """Empresas reales descartadas SOLO por publicar buzón (`info@`, `ventas@`), no por otra cosa.
 
-    El dominio y el nicho ya están verificados: volver a ellas a buscar a la persona
-    rinde mucho más que descubrir una empresa nueva desde cero.
+    El dominio y el nicho ya están verificados: volver a ellas a buscar a la persona rinde
+    mucho más que descubrir una empresa nueva desde cero. Son 115 de los 161 descartes
+    (04-dic-2026): el motivo más común con diferencia, y el único que tiene arreglo.
+
+    El filtro por MOTIVO no estaba y por eso la función no servía: tomaba cualquier
+    `no_interesado` ordenado por el más reciente, así que repasaba una y otra vez a los
+    que se habían descartado por NO ENCAJAR —un diario, una clínica, un gremio, la
+    competencia— gastando una visita a su web en gente que ya se había decidido que no es
+    cliente, y sin llegar nunca a los que sí tienen arreglo. Medido: 8 dominios revisados,
+    8 que no debían estar ahí, 0 personas encontradas.
     """
     with _conn() as conn:
         rows = conn.execute(
             "SELECT * FROM leads WHERE stage='no_interesado' "
             "AND email LIKE '%@%' "
             "AND COALESCE(bounced, 0)=0 "
+            "AND COALESCE(website, '') != '' "
+            # Descartado por buzón: eso es lo que se puede arreglar buscando a la persona.
+            "AND (LOWER(COALESCE(notes,'')) LIKE '%buzón de empresa%' "
+            "     OR LOWER(COALESCE(notes,'')) LIKE '%buzon de empresa%') "
+            # Y nunca los que se descartaron por no encajar: esa decisión no se revisa aquí.
+            "AND LOWER(COALESCE(notes,'')) NOT LIKE '%no encaja%' "
+            "AND LOWER(COALESCE(notes,'')) NOT LIKE '%competidor%' "
+            "AND LOWER(COALESCE(notes,'')) NOT LIKE '%no es un autor%' "
             "ORDER BY COALESCE(updated_at, created_at) DESC LIMIT ?",
             (max(1, limit),),
         ).fetchall()
@@ -226,33 +365,54 @@ def count_leads_en_cola() -> int:
     solo cubre el día, la cola amanece siempre en cero y el motor se queda sin a quién
     escribirle justo cuando el buscador tarda media hora en traer gente nueva."""
     with _conn() as conn:
+        filtro, params = _sql_filtro_nichos(nichos_activos())
         row = conn.execute(
             "SELECT COUNT(*) FROM leads WHERE stage='nuevo_lead' AND COALESCE(bounced, 0)=0 "
             "AND email IS NOT NULL AND TRIM(email)!='' "
             "AND LOWER(TRIM(email)) NOT IN ("
             "    SELECT LOWER(TRIM(recipient)) FROM outbox WHERE status IN ('pending', 'sent')"
-            ")"
+            ")" + filtro,
+            params,
         ).fetchone()
         return int(row[0] if row else 0)
+
+
+# Mercados en los que se vende. ES entró el 04-dic-2026 con el giro al nicho de autores
+# KDP: el servicio cuesta en dólares, y lo que para un autor colombiano es una decisión
+# grande, para un autor en España o EE. UU. es una decisión fácil. La capacidad de pago
+# del prospecto es parte de la segmentación, no un detalle.
+MERCADOS_VALIDOS = ("CO", "USA", "ES")
+
+
+def _normalizar_mercado(valor: str | None) -> str:
+    limpio = (valor or "").strip().upper()
+    if limpio in ("USA", "US", "EEUU", "EE.UU.", "EE. UU."):
+        return "USA"
+    if limpio in ("ES", "ESP", "ESPANA", "ESPAÑA"):
+        return "ES"
+    return "CO"
 
 
 def upsert_lead(
     *, name: str, company: str, email: str, whatsapp: str = "", nicho: str = "",
     service_interest: str = "", source: str = "", stage: str = "nuevo_lead",
-    notes: str = "", website: str = "", dossier: str = "",
+    notes: str = "", website: str = "", dossier: str = "", mercado: str = "",
 ) -> int:
     email = email.lower().strip()
     now = _now()
+    mercado_ok = _normalizar_mercado(mercado) if mercado else "CO"
     with _conn() as conn:
-        existing = conn.execute("SELECT id FROM leads WHERE email=?", (email,)).fetchone()
+        existing = conn.execute("SELECT id, mercado FROM leads WHERE email=?", (email,)).fetchone()
         if existing:
+            if mercado and (not existing["mercado"] or existing["mercado"] == "CO") and mercado_ok in ("USA", "ES"):
+                conn.execute("UPDATE leads SET mercado=?, updated_at=? WHERE id=?", (mercado_ok, now, existing["id"]))
             return int(existing["id"])
         cur = conn.execute(
             "INSERT INTO leads (name, company, email, whatsapp, nicho, service_interest, "
-            "source, stage, notes, website, dossier, created_at, updated_at) "
-            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "source, stage, notes, website, dossier, mercado, created_at, updated_at) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (name, company, email, whatsapp, nicho, service_interest, source, stage,
-             notes, website, dossier, now, now),
+             notes, website, dossier, mercado_ok, now, now),
         )
         return int(cur.lastrowid)
 
@@ -309,26 +469,129 @@ def get_lead_by_id(lead_id: int | None) -> dict | None:
         return dict(row) if row else None
 
 
+def _ordenar_por_nicho(items: list[dict], enviados_por_nicho: dict[str, int]) -> list[dict]:
+    """Rota en round-robin por nicho priorizando los nichos con menos envíos."""
+    if not items:
+        return []
+    por_nicho: dict[str, list[dict]] = {}
+    for item in items:
+        clave = str(item.get("nicho") or "").strip()
+        por_nicho.setdefault(clave, []).append(item)
+    nichos_ordenados = sorted(
+        por_nicho.keys(),
+        key=lambda n: (enviados_por_nicho.get(n, 0), str(por_nicho[n][0].get("created_at") or ""), n),
+    )
+    salida: list[dict] = []
+    while True:
+        progreso = False
+        for n in nichos_ordenados:
+            cola = por_nicho[n]
+            if cola:
+                salida.append(cola.pop(0))
+                progreso = True
+        if not progreso:
+            break
+    return salida
+
+
 def list_cold_leads_for_agent(limit: int = 5) -> list[dict]:
     """Leads que el agente puede contactar en frío: nuevos, sin rebote y a los que NUNCA
     se les ha escrito.
 
-    El filtro NO se limita al día de hoy a propósito: una vez contactado en frío, un lead
-    no vuelve a salir por esta puerta nunca más (si no, cada día amanece con el mismo
-    correo en frío = spam). Los recontactos van solo por `agent_followups`.
-    Los más viejos primero, para no dejar a nadie en la cola para siempre.
+    Equilibra entre los mercados activos (`mercados_activos()`, por defecto ES y USA) empezando
+    por el mercado con menos envíos hoy, y dentro de cada mercado rota en round-robin por nicho
+    priorizando los nichos con menos envíos históricos. Si un mercado tiene menos leads
+    disponibles, rellena con el otro.
     """
+    limite = max(1, int(limit))
+    hoy = datetime.now().strftime("%Y-%m-%d")
+    activos_mk = set(mercados_activos())
     with _conn() as conn:
+        filtro, params = _sql_filtro_nichos(nichos_activos())
         rows = conn.execute(
             "SELECT * FROM leads WHERE stage='nuevo_lead' AND COALESCE(bounced, 0)=0 "
             "AND email IS NOT NULL AND TRIM(email)!='' "
             "AND LOWER(TRIM(email)) NOT IN ("
             "    SELECT LOWER(TRIM(recipient)) FROM outbox WHERE status IN ('pending', 'sent')"
-            ") "
-            "ORDER BY COALESCE(updated_at, created_at) ASC LIMIT ?",
-            (max(1, limit),),
+            ") " + filtro +
+            "ORDER BY COALESCE(updated_at, created_at) ASC, id ASC",
+            params,
         ).fetchall()
-        return [dict(r) for r in rows]
+        if not rows:
+            return []
+        enviados_por_nicho = {
+            str(r["nicho"] or "").strip(): int(r["n"])
+            for r in conn.execute(
+                "SELECT COALESCE(nicho, '') AS nicho, COUNT(*) AS n "
+                "FROM outbox WHERE status IN ('sent', 'pending') GROUP BY COALESCE(nicho, '')"
+            ).fetchall()
+        }
+        enviados_hoy_mercado = {m: 0 for m in MERCADOS_VALIDOS}
+        for r in conn.execute(
+            "SELECT COALESCE(l.mercado, 'CO') AS mercado, COUNT(*) AS n "
+            "FROM outbox o LEFT JOIN leads l ON LOWER(TRIM(o.recipient)) = LOWER(TRIM(l.email)) "
+            "WHERE o.status IN ('sent', 'pending') AND o.created_at LIKE ? "
+            "GROUP BY COALESCE(l.mercado, 'CO')",
+            (hoy + "%",),
+        ).fetchall():
+            mk = _normalizar_mercado(r["mercado"])
+            enviados_hoy_mercado[mk] = enviados_hoy_mercado.get(mk, 0) + int(r["n"])
+
+    por_mercado: dict[str, list[dict]] = {m: [] for m in MERCADOS_VALIDOS if m in activos_mk}
+    for r in rows:
+        item = dict(r)
+        mk = _normalizar_mercado(item.get("mercado"))
+        if mk not in activos_mk:
+            continue
+        por_mercado.setdefault(mk, []).append(item)
+
+    colas = {mk: _ordenar_por_nicho(lista, enviados_por_nicho) for mk, lista in por_mercado.items() if lista}
+    orden_mercados = sorted(colas.keys(), key=lambda m: (enviados_hoy_mercado.get(m, 0), m))
+
+    salida: list[dict] = []
+    while len(salida) < limite:
+        progreso = False
+        for mk in orden_mercados:
+            if colas[mk]:
+                salida.append(colas[mk].pop(0))
+                progreso = True
+                if len(salida) >= limite:
+                    break
+        if not progreso:
+            break
+    return salida
+
+
+def resumen_mercados() -> dict[str, dict[str, int]]:
+    """Métricas lado a lado por mercado (CO vs USA) para decidir qué mercado convierte mejor."""
+    res: dict[str, dict[str, int]] = {
+        m: {"nuevos": 0, "enviados": 0, "pendientes": 0, "respondieron": 0, "rebotes": 0}
+        for m in MERCADOS_VALIDOS
+    }
+    with _conn() as conn:
+        for r in conn.execute(
+            "SELECT COALESCE(mercado, 'CO') AS m, stage, COALESCE(bounced, 0) AS b, COUNT(*) AS n "
+            "FROM leads GROUP BY COALESCE(mercado, 'CO'), stage, COALESCE(bounced, 0)"
+        ).fetchall():
+            mk = _normalizar_mercado(r["m"])
+            n = int(r["n"])
+            if r["b"]:
+                res[mk]["rebotes"] += n
+            elif r["stage"] == "nuevo_lead":
+                res[mk]["nuevos"] += n
+            elif r["stage"] in ("respondio", "interesado", "propuesta_enviada", "cerrado"):
+                res[mk]["respondieron"] += n
+        for r in conn.execute(
+            "SELECT COALESCE(l.mercado, 'CO') AS m, o.status AS st, COUNT(*) AS n "
+            "FROM outbox o LEFT JOIN leads l ON LOWER(TRIM(o.recipient)) = LOWER(TRIM(l.email)) "
+            "WHERE o.status IN ('sent', 'pending') GROUP BY COALESCE(l.mercado, 'CO'), o.status"
+        ).fetchall():
+            mk = _normalizar_mercado(r["m"])
+            if r["st"] == "sent":
+                res[mk]["enviados"] += int(r["n"])
+            elif r["st"] == "pending":
+                res[mk]["pendientes"] += int(r["n"])
+    return res
 
 
 def update_lead_stage(lead_id: int, stage: str, *, notes: str | None = None) -> dict | None:
@@ -510,8 +773,18 @@ def list_outbox_jobs(*, status: str = "pending", limit: int = 200) -> list[dict]
 
 
 def update_outbox_job(job_id: int, status: str, error: str = "") -> None:
+    """Marca el trabajo y, si de verdad salió, SELLA LA HORA en que salió.
+
+    Antes solo escribía `status` y `error`: no quedaba en ninguna parte cuándo se envió el
+    correo. Por eso el tope diario contaba por `scheduled_for` —la hora de encolado— y se
+    rompía en los dos sentidos (ver `count_sent_emails_today`).
+    """
     with _conn() as conn:
-        conn.execute("UPDATE outbox SET status=?, error=? WHERE id=?", (status, error, job_id))
+        if status == "sent":
+            conn.execute("UPDATE outbox SET status=?, error=?, sent_at=? WHERE id=?",
+                         (status, error, _now(), job_id))
+        else:
+            conn.execute("UPDATE outbox SET status=?, error=? WHERE id=?", (status, error, job_id))
 
 
 def list_correos_enviados_dia(fecha: str, limit: int = 50) -> list[dict]:
@@ -527,12 +800,38 @@ def list_correos_enviados_dia(fecha: str, limit: int = 50) -> list[dict]:
 
 
 def count_sent_emails_today() -> int:
+    """Correos que SALIERON hoy. Es el número contra el que se compara el tope diario.
+
+    Contaba por `scheduled_for`, que es cuándo se ENCOLÓ el correo, no cuándo salió — y
+    `update_outbox_job` no guardaba la hora de salida en ninguna parte. El tope se rompía por
+    los dos lados: un correo encolado ayer y enviado hoy no gastaba cupo de hoy (así se acumula
+    un atraso y sale de golpe), y uno encolado hoy pero enviado mañana ya ocupaba cupo de hoy.
+    Medido en `outbox`: 14-25 correos por día con el tope en 10.
+
+    Ahora cuenta por `sent_at`. Las filas anteriores a esa columna no la tienen, así que para
+    ellas se sigue usando `scheduled_for`: sin ese respaldo el conteo de hoy caería a cero y el
+    tope se relajaría justo el día del arreglo.
+    """
     today = datetime.now().strftime("%Y-%m-%d")
     with _conn() as conn:
+        # `sync_s5` copia esta base entre la Mac y el S5, así que una copia con el esquema
+        # viejo SÍ puede aparecer. Un tope que revienta por una columna que falta deja el
+        # ciclo entero tirado, que es peor que contar por la hora de encolado un rato.
+        columnas = {r[1] for r in conn.execute("PRAGMA table_info(outbox)").fetchall()}
+        cuando = ("COALESCE(NULLIF(sent_at,''), scheduled_for)"
+                  if "sent_at" in columnas else "scheduled_for")
         row = conn.execute(
-            "SELECT COUNT(*) AS n FROM outbox WHERE status='sent' AND scheduled_for LIKE ?",
+            f"SELECT COUNT(*) AS n FROM outbox WHERE status='sent' AND {cuando} LIKE ?",
             (f"{today}%",),
         ).fetchone()
+        return int(row["n"])
+
+
+def count_pending_email_jobs() -> int:
+    """Toda la cola sin enviar, no solo la de hoy: un correo de ayer que sigue esperando
+    también se come un turno de envío de mañana."""
+    with _conn() as conn:
+        row = conn.execute("SELECT COUNT(*) AS n FROM outbox WHERE status='pending'").fetchone()
         return int(row["n"])
 
 
@@ -544,6 +843,36 @@ def count_today_pending_email_jobs() -> int:
             (f"{today}%",),
         ).fetchone()
         return int(row["n"])
+
+
+def horas_desde_ultimo_envio(recipient: str) -> float | None:
+    """Horas transcurridas desde el último correo ENVIADO a esa dirección, o None si nunca.
+
+    Candado anti-duplicado. El 03 y 04-dic-2026, con la Mac y el Galaxy S5 corriendo el
+    mismo pipeline con el mismo SMTP, 15 leads recibieron dos correos el MISMO día: la
+    forma más rápida de que Gmail te clasifique como spam y de que un prospecto bueno te
+    reporte. La cola ya evitaba repetir el contacto en frío, pero nada revisaba el momento
+    del envío, que es donde cualquier causa (dos máquinas, un reintento, el modelo
+    programando de más) termina convergiendo.
+    """
+    correo = (recipient or "").strip().lower()
+    if not correo:
+        return None
+    with _conn() as conn:
+        row = conn.execute(
+            "SELECT MAX(created_at) AS ult FROM outbox "
+            "WHERE status='sent' AND LOWER(TRIM(recipient))=?",
+            (correo,),
+        ).fetchone()
+    ult = (row["ult"] if row else None) or ""
+    if not ult:
+        return None
+    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%d %H:%M:%S.%f"):
+        try:
+            return (datetime.now() - datetime.strptime(ult[:26], fmt)).total_seconds() / 3600.0
+        except ValueError:
+            continue
+    return None
 
 
 def get_last_sent_email_datetime() -> datetime | None:
@@ -574,13 +903,41 @@ def record_processed_reply(message_id: str, sender_email: str, intent: str, snip
         )
 
 
+def is_imap_processed(message_id: str) -> bool:
+    mid = (message_id or "").strip()
+    if not mid:
+        return False
+    try:
+        with _conn() as conn:
+            row = conn.execute("SELECT 1 FROM imap_procesados WHERE message_id=?", (mid,)).fetchone()
+            return row is not None
+    except Exception:
+        return False
+
+
+def mark_imap_processed(message_id: str) -> None:
+    mid = (message_id or "").strip()
+    if not mid:
+        return
+    with _conn() as conn:
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS imap_procesados (message_id TEXT PRIMARY KEY, processed_at TEXT)"
+        )
+        conn.execute(
+            "INSERT OR IGNORE INTO imap_procesados (message_id, processed_at) VALUES (?, ?)",
+            (mid, _now()),
+        )
+
+
 def list_reengagement_candidates(*, min_days_cold: int = 45, max_recontacts: int = 2, limit: int = 3) -> list[dict]:
     cutoff = (datetime.now() - timedelta(days=min_days_cold)).strftime("%Y-%m-%d %H:%M:%S")
     with _conn() as conn:
+        filtro, fparams = _sql_filtro_nichos(nichos_activos())
         rows = conn.execute(
             "SELECT * FROM leads WHERE stage='nuevo_lead' AND bounced=0 "
-            "AND recontact_count < ? AND updated_at < ? ORDER BY updated_at ASC LIMIT ?",
-            (max_recontacts, cutoff, limit),
+            "AND recontact_count < ? AND updated_at < ? " + filtro +
+            "ORDER BY updated_at ASC LIMIT ?",
+            [max_recontacts, cutoff, *fparams, limit],
         ).fetchall()
         return [dict(r) for r in rows]
 
@@ -643,7 +1000,7 @@ def log_agent_action(
              float(costo_usd), bloqueado_por_guarda),
         )
         fila_id = int(cur.lastrowid)
-    if bloqueado_por_guarda or herramienta in HERRAMIENTAS_FALLO:
+    if (bloqueado_por_guarda or herramienta in HERRAMIENTAS_FALLO) and DB_PATH == PROJECT_ROOT / "data" / "el_socio.db":
         try:
             import notificar  # import perezoso: notificar.py hace red, database.py no debe depender de eso siempre
 
@@ -735,9 +1092,19 @@ def list_recent_subjects_today(limit: int = 30) -> list[str]:
         return [str(r["subject"] or "").strip() for r in rows if r["subject"]]
 
 
+# 3 seguimientos = 4 correos en total por lead (04-dic-2026). Con el tope en 1, de los 100
+# prospectos contactados en 11 días la MITAD recibió un solo correo y nunca más: en correo
+# frío la mayoría de las respuestas no llega en el primer toque, así que el trabajo de
+# encontrar y estudiar a esa persona se tiraba a la basura después de un intento. Cuatro
+# toques espaciados es lo que aguanta un prospecto sin sentirse perseguido; el quinto ya
+# molesta y hace que te reporten.
+MAX_FOLLOWUPS_POR_LEAD = 3
+
+
 def schedule_followup(lead_id: int, dias: int, motivo: str) -> int | None:
-    """Programa un seguimiento. Máximo 2 por lead — devuelve None si ya llegó al tope."""
-    if count_followups_for_lead(lead_id) >= 2:
+    """Programa un seguimiento. Máximo `MAX_FOLLOWUPS_POR_LEAD` por lead (ese número + 1
+    correos en total) — devuelve None si el lead ya llegó al tope."""
+    if count_followups_for_lead(lead_id) >= MAX_FOLLOWUPS_POR_LEAD:
         return None
     cuando = (datetime.now() + timedelta(days=max(1, dias))).strftime("%Y-%m-%d %H:%M:%S")
     with _conn() as conn:
@@ -813,7 +1180,12 @@ def summarize_silent_sent_batches(*, dias: int = 7) -> list[dict]:
 # ------------------------------------------------------- cola de contenido (redes)
 
 # Un estado por etapa real de la pieza. `descartado` y `publicado` son finales.
-CONTENT_ESTADOS = ("borrador", "aprobado", "generado", "publicado", "descartado")
+# `revision` (2026-11-30): la pieza está renderizada y lista, pero el portero de la puerta
+# (`ig_publisher._por_que_se_parece`) la paró por parecerse demasiado a un reel ya publicado.
+# NO es `descartado` —nadie la ha tirado— y no puede seguir en `generado` o el ciclo la
+# reintentaría cada quince minutos y llenaría el celular de avisos. Se queda aparcada hasta
+# que Raymond decida: publicarla igual (vuelve a `generado`) o tirarla.
+CONTENT_ESTADOS = ("borrador", "aprobado", "generado", "revision", "publicado", "descartado")
 CONTENT_TIPOS = ("post", "video", "historia", "carrusel")
 
 
@@ -911,6 +1283,7 @@ def guardar_metricas(
     pieza_id: int, ventana: str, *, alcance: int = 0, vistas: int = 0, guardados: int = 0,
     compartidos: int = 0, comentarios_reales: int = 0, comentarios_emoji: int = 0,
     likes: int = 0, watch_time_ms: int = 0, duracion_s: float = 0.0,
+    skip_rate_pct: float | None = None,
 ) -> dict:
     """Guarda (o reemplaza) la captura de una pieza en una ventana."""
     if ventana not in VENTANAS_METRICAS:
@@ -918,21 +1291,23 @@ def guardar_metricas(
     retencion = None
     if duracion_s and watch_time_ms:
         retencion = round((watch_time_ms / 1000.0) / float(duracion_s) * 100.0, 2)
+    skip_rate = round(float(skip_rate_pct), 2) if skip_rate_pct is not None else None
     with _conn() as conn:
         conn.execute(
             "INSERT INTO content_metrics (pieza_id, ventana, alcance, vistas, guardados, "
             "compartidos, comentarios_reales, comentarios_emoji, likes, watch_time_ms, "
-            "duracion_s, retencion_pct, capturado_en) "
-            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) "
+            "duracion_s, retencion_pct, skip_rate_pct, capturado_en) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) "
             "ON CONFLICT(pieza_id, ventana) DO UPDATE SET "
             "alcance=excluded.alcance, vistas=excluded.vistas, guardados=excluded.guardados, "
             "compartidos=excluded.compartidos, comentarios_reales=excluded.comentarios_reales, "
             "comentarios_emoji=excluded.comentarios_emoji, likes=excluded.likes, "
             "watch_time_ms=excluded.watch_time_ms, duracion_s=excluded.duracion_s, "
-            "retencion_pct=excluded.retencion_pct, capturado_en=excluded.capturado_en",
+            "retencion_pct=excluded.retencion_pct, skip_rate_pct=excluded.skip_rate_pct, "
+            "capturado_en=excluded.capturado_en",
             (int(pieza_id), ventana, int(alcance), int(vistas), int(guardados), int(compartidos),
              int(comentarios_reales), int(comentarios_emoji), int(likes), int(watch_time_ms),
-             float(duracion_s), retencion, _now()),
+             float(duracion_s), retencion, skip_rate, _now()),
         )
     return metricas_de(pieza_id, ventana) or {}
 
@@ -968,9 +1343,9 @@ def reels_por_capturar(ventana: str, *, horas_minimas: float) -> list[dict]:
             "  AND IFNULL(c.ig_media_id,'') <> '' AND c.published_at IS NOT NULL "
             "  AND m.id IS NULL "
             "  AND IFNULL(c.error_ig,'') NOT LIKE '%media_archivada_o_borrada%' "
-            "  AND (julianday('now') - julianday(c.published_at)) * 24.0 >= ? "
+            "  AND (julianday(?) - julianday(c.published_at)) * 24.0 >= ? "
             "ORDER BY c.published_at",
-            (ventana, float(horas_minimas)),
+            (ventana, _now(), float(horas_minimas)),
         ).fetchall()
         return [dict(r) for r in rows]
 
@@ -1111,6 +1486,17 @@ def list_recent_video_nichos(dias: int = 20) -> set[str]:
         return {str(r["nicho"]).strip().lower() for r in rows if r["nicho"]}
 
 
+def ultimo_reel_por_nicho() -> dict[str, str]:
+    """Cuándo salió por última vez un REEL de cada nicho. Para soltar el más antiguo cuando
+    todos están bloqueados y, si no, el motor se queda sin poder escribir ninguno."""
+    with _conn() as conn:
+        rows = conn.execute(
+            "SELECT nicho, MAX(created_at) AS ultimo FROM content_queue "
+            "WHERE tipo='video' AND estado != 'descartado' AND nicho != '' GROUP BY nicho"
+        ).fetchall()
+        return {str(r["nicho"]).strip().lower(): str(r["ultimo"] or "") for r in rows}
+
+
 def list_recent_market_signals(limit: int = 12) -> dict[str, list[str]]:
     """Dolores y respuestas reales recientes (SIN correos ni datos personales de terceros)."""
     with _conn() as conn:
@@ -1219,3 +1605,201 @@ def set_lead_pausado(lead_id: int, pausado: bool) -> None:
         actuales.discard(int(lead_id))
     update_settings({"leads_pausados": json.dumps(sorted(actuales))})
 
+
+# ------------------------------------------------------- ventas reales (cobros cerrados)
+
+def registrar_venta(
+    *,
+    cliente: str,
+    proyecto: str,
+    concepto: str,
+    monto_usd: float = 0.0,
+    monto_cop: int = 0,
+    tasa_cambio: float = 0.0,
+    canal: str = "directo",
+    fecha: str | None = None,
+    lead_id: int | None = None,
+    notas: str = "",
+) -> int:
+    """Registra una venta real cobrada en `ventas` y deja rastro en `agent_log`."""
+    init_db()
+    fecha_val = (fecha or datetime.now().strftime("%Y-%m-%d")).strip()
+    now = _now()
+    with _conn() as conn:
+        cur = conn.execute(
+            "INSERT INTO ventas (fecha, cliente, proyecto, concepto, monto_usd, monto_cop, "
+            "tasa_cambio, canal, lead_id, notas, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                fecha_val,
+                cliente.strip(),
+                proyecto.strip(),
+                concepto.strip(),
+                float(monto_usd),
+                int(monto_cop),
+                float(tasa_cambio),
+                canal.strip() or "directo",
+                lead_id,
+                notas.strip(),
+                now,
+            ),
+        )
+        venta_id = int(cur.lastrowid)
+        conn.commit()
+    resumen = (
+        f"{concepto.strip()} · {cliente.strip()} · "
+        f"${int(monto_cop):,} COP (${float(monto_usd):,.0f} USD)"
+    ).replace(",", ".")
+    log_agent_action(
+        lead_id=lead_id,
+        turno=0,
+        modelo="manual",
+        herramienta="venta_registrada",
+        argumentos=f"{proyecto.strip()} ({canal.strip() or 'directo'})",
+        resultado=resumen,
+    )
+    return venta_id
+
+
+def list_ventas(limit: int = 50) -> list[dict]:
+    try:
+        with _conn() as conn:
+            rows = conn.execute(
+                "SELECT * FROM ventas ORDER BY fecha DESC, id DESC LIMIT ?",
+                (max(1, int(limit)),),
+            ).fetchall()
+            return [dict(r) for r in rows]
+    except sqlite3.OperationalError:
+        return []
+
+
+def resumen_ventas() -> dict:
+    try:
+        with _conn() as conn:
+            row = conn.execute(
+                "SELECT COUNT(*) AS cantidad, COALESCE(SUM(monto_cop), 0) AS total_cop, "
+                "COALESCE(SUM(monto_usd), 0.0) AS total_usd, MAX(fecha) AS ultima_fecha "
+                "FROM ventas"
+            ).fetchone()
+            return {
+                "cantidad": int(row["cantidad"] or 0),
+                "total_cop": int(row["total_cop"] or 0),
+                "total_usd": round(float(row["total_usd"] or 0.0), 2),
+                "ultima_fecha": str(row["ultima_fecha"] or ""),
+            }
+    except sqlite3.OperationalError:
+        return {"cantidad": 0, "total_cop": 0, "total_usd": 0.0, "ultima_fecha": ""}
+
+
+def resumen_ventas_mes(mes: str | None = None) -> dict:
+    """Ingresos reales del mes indicado ('YYYY-MM'; por defecto el mes calendario actual)."""
+    mes_val = (mes or datetime.now().strftime("%Y-%m")).strip()
+    try:
+        with _conn() as conn:
+            row = conn.execute(
+                "SELECT COUNT(*) AS cantidad, COALESCE(SUM(monto_cop), 0) AS total_cop, "
+                "COALESCE(SUM(monto_usd), 0.0) AS total_usd "
+                "FROM ventas WHERE substr(fecha, 1, 7) = ?",
+                (mes_val,),
+            ).fetchone()
+            return {
+                "mes": mes_val,
+                "cantidad": int(row["cantidad"] or 0),
+                "total_cop": int(row["total_cop"] or 0),
+                "total_usd": round(float(row["total_usd"] or 0.0), 2),
+            }
+    except sqlite3.OperationalError:
+        return {"mes": mes_val, "cantidad": 0, "total_cop": 0, "total_usd": 0.0}
+
+
+def historial_ventas_mensual(limit: int = 24) -> list[dict]:
+    """Historial agrupado por mes ('YYYY-MM'), del más reciente al más antiguo."""
+    try:
+        with _conn() as conn:
+            rows = conn.execute(
+                "SELECT substr(fecha, 1, 7) AS mes, COUNT(*) AS cantidad, "
+                "COALESCE(SUM(monto_cop), 0) AS total_cop, "
+                "COALESCE(SUM(monto_usd), 0.0) AS total_usd "
+                "FROM ventas GROUP BY substr(fecha, 1, 7) "
+                "ORDER BY mes DESC LIMIT ?",
+                (max(1, int(limit)),),
+            ).fetchall()
+            return [
+                {
+                    "mes": str(r["mes"] or ""),
+                    "cantidad": int(r["cantidad"] or 0),
+                    "total_cop": int(r["total_cop"] or 0),
+                    "total_usd": round(float(r["total_usd"] or 0.0), 2),
+                }
+                for r in rows
+            ]
+    except sqlite3.OperationalError:
+        return []
+
+
+
+
+
+# ---------------------------------------------------------------------------
+# Uso de agentes (router Lui ↔ Antigravity). Cada fila es una llamada REAL que
+# ya terminó: nada estimado, nada proyectado. `cuota` dice de qué bolsillo salió
+# ('api_propia' = saldo de Raymond, 'antigravity' = plan de Antigravity,
+# 'suscripcion_claude_code' = la sesión de Lui, que no cobra por token).
+# ---------------------------------------------------------------------------
+
+def registrar_uso_agente(
+    *,
+    agente: str,
+    modelo: str = "",
+    tarea: str = "",
+    categoria: str = "",
+    tokens_entrada: int = 0,
+    tokens_salida: int = 0,
+    tokens_cache: int = 0,
+    segundos: float = 0.0,
+    costo_usd: float = 0.0,
+    cuota: str = "",
+    estado: str = "exito",
+    conversacion: str = "",
+) -> int:
+    total = int(tokens_entrada) + int(tokens_salida)
+    with _conn() as conn:
+        cur = conn.execute(
+            """INSERT INTO agente_uso
+               (fecha, agente, modelo, tarea, categoria, tokens_entrada, tokens_salida,
+                tokens_cache, tokens_total, segundos, costo_usd, cuota, estado, conversacion)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (_now(), agente, modelo, tarea[:400], categoria, int(tokens_entrada),
+             int(tokens_salida), int(tokens_cache), total, float(segundos),
+             float(costo_usd), cuota, estado, conversacion),
+        )
+        return int(cur.lastrowid or 0)
+
+
+def uso_agentes(limit: int = 60) -> list[dict]:
+    with _conn() as conn:
+        rows = conn.execute(
+            "SELECT * FROM agente_uso ORDER BY id DESC LIMIT ?", (limit,)
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def resumen_uso_agentes(dias: int = 7) -> list[dict]:
+    """Agrupa por agente+modelo las llamadas de los últimos `dias` días."""
+    desde = (datetime.now() - timedelta(days=dias)).strftime("%Y-%m-%d 00:00:00")
+    with _conn() as conn:
+        rows = conn.execute(
+            """SELECT agente, modelo, cuota,
+                      COUNT(*) AS llamadas,
+                      SUM(tokens_entrada) AS entrada,
+                      SUM(tokens_salida) AS salida,
+                      SUM(tokens_cache) AS cache,
+                      SUM(tokens_total) AS total,
+                      SUM(costo_usd) AS costo,
+                      SUM(segundos) AS segundos
+               FROM agente_uso WHERE fecha >= ?
+               GROUP BY agente, modelo, cuota
+               ORDER BY total DESC""",
+            (desde,),
+        ).fetchall()
+    return [dict(r) for r in rows]

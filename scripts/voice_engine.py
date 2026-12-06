@@ -90,6 +90,44 @@ DELTAS_RATE_FASE = {
     "cierre": -6,
 }
 
+# ------------------------------------------------------------------ el eje `ritmo` del plan
+#
+# Hasta el 2026-11-29 los tres ritmos del plan (`rapido` / `medio` / `pausado`) sonaban
+# EXACTAMENTE igual: el eje decidía el cromo y la duración estimada del cuadro, pero la voz
+# salía siempre a la misma tasa. Era la mitad del "son los mismos videos": dos reels pueden
+# tener otro fondo y otra tipografía y seguir sonando como el mismo locutor leyendo lo mismo.
+#
+# Hay un dato que lo respalda, no es gusto: de las cuatro piezas con insights reales, la de
+# 16 s retuvo el 53% y la de 23,5 s el 27% (y esa fue la única con 0 guardados y 0
+# compartidos). El ritmo no es decoración, es retención.
+#
+# Dos palancas por ritmo, porque una sola no se oye:
+#   - `rate`: puntos porcentuales sobre la tasa base (`VOICE_RATE`, hoy +4%).
+#   - `pausas`: factor sobre las pausas humanas entre fases. Un locutor rápido no solo habla
+#     rápido: respira menos. Subir la tasa y dejar la respiración de 0,38 s suena a audio
+#     acelerado, no a otra persona.
+#
+# Los topes vienen de `ajustar_rate_relativo` (-18%..+22%): con base +4% y el delta de fase
+# `lado_a` (+4), `rapido` llega a +17% y `pausado` baja a -4%, los dos dentro del rango humano
+# de Edge. Más de +20% empieza a sonar a ardilla y menos de -12% a cinta gastada.
+DELTAS_RATE_RITMO = {
+    "rapido": 9,
+    "medio": 0,
+    "pausado": -8,
+}
+FACTOR_PAUSA_RITMO = {
+    "rapido": 0.72,
+    "medio": 1.0,
+    "pausado": 1.34,
+}
+
+
+def ritmo_de_props(props: dict) -> str:
+    """El eje `ritmo` del plan, tal como viaja en los props del reel. `medio` si no viene."""
+    plan = props.get("plan") if isinstance(props.get("plan"), dict) else {}
+    ritmo = str(props.get("ritmo") or (plan or {}).get("ritmo") or "medio").strip().lower()
+    return ritmo if ritmo in DELTAS_RATE_RITMO else "medio"
+
 # Cadena vocal cálida de podcast cercano + suavizado de sibilancia metálica TTS + EBU R128 a -14 LUFS.
 FILTRO_CADENA_VOZ = (
     "highpass=f=85,"
@@ -105,8 +143,11 @@ FILTRO_MASTER_VOZ = f"{FILTRO_CADENA_VOZ},{FILTRO_MASTER_LUFS}"
 # Parámetros del protocolo Edge ReadAloud v2 (stdlib puro).
 _EDGE_HOST = "speech.platform.bing.com"
 _EDGE_TOKEN = "6A5AA1D4EAFF4E9FB37E23D68491D6F4"
-_CHROMIUM_VER = "143.0.3650.75"
-_CHROMIUM_MAJOR = "143"
+# Microsoft rechaza el handshake de versiones viejas de Chromium: el 2026-11-27 dejó de aceptar
+# 143-146 ("Connection reset by peer" antes de responder) y el TTS cayó entero. Si vuelve a pasar,
+# subir este número es el arreglo: se prueba una versión mayor hasta que el handshake pase.
+_CHROMIUM_VER = "147.0.3850.20"
+_CHROMIUM_MAJOR = "147"
 _WIN_EPOCH = 11644473600
 _MP3_CBR_BYTES_PER_SEC = 6000.0  # 48 kbps exactos = 6000 bytes/s
 
@@ -160,6 +201,36 @@ class GuardaVozBloqueada(ErrorVoz):
 
 # ------------------------------------------------ preparación del texto hablado
 
+# Palabras que una voz Multilingual de base italiana destroza al leerlas en español: se le
+# escriben como SUENAN en español. Solo afecta a la LOCUCIÓN, nunca al subtítulo en pantalla.
+# Probado el 2026-11-27: el elemento SSML <lang>, que sería la solución limpia, lo rechaza el
+# endpoint gratuito de Edge (devuelve 0 bytes), así que se corrige por ortografía.
+RESPELEO_LOCUCION: list[tuple[str, str]] = [
+    (r"\bWhatsApp\b", "Guasap"),
+    (r"\bwhatsapp\b", "guasap"),
+    (r"\be-?commerce\b", "icómers"),
+    (r"\bmarketing\b", "márketin"),
+    (r"\be-?mail\b", "imeil"),
+    (r"\bemails?\b", "imeils"),
+    (r"\bonline\b", "onláin"),
+    (r"\bbriefs?\b", "brif"),
+    (r"\bshowrooms?\b", "shourum"),
+    (r"\blinks?\b", "linc"),
+    (r"\bstock\b", "stoc"),
+    (r"\bclicks?\b", "clic"),
+    (r"\b3D\b", "tres de"),
+    (r"\bDM\b", "de eme"),
+]
+
+
+def respelear_para_locucion(texto: str) -> str:
+    """Reescribe extranjerismos como suenan en español. Solo para la voz, no para pantalla."""
+    salida = texto
+    for patron, reemplazo in RESPELEO_LOCUCION:
+        salida = re.sub(patron, reemplazo, salida)
+    return salida
+
+
 def limpiar_para_locucion(texto: str) -> str:
     """Convierte texto visual de pantalla en frases naturales para ser habladas.
 
@@ -176,6 +247,7 @@ def limpiar_para_locucion(texto: str) -> str:
     # Limpiar caracteres de control.
     limpio = "".join(" " if (0 <= ord(c) <= 31) else c for c in limpio)
     limpio = re.sub(r"\s+", " ", limpio).strip(" ,;:-")
+    limpio = respelear_para_locucion(limpio)
     if limpio and limpio[-1] not in ".?!…":
         limpio += "."
     return limpio
@@ -264,13 +336,18 @@ def ajustar_rate_relativo(rate_base: str, delta_pct: int) -> str:
 
 
 def agrupar_fases_reel(
-    frases_locucion: list[str], n_bloques: int,
+    frases_locucion: list[str], n_bloques: int, ritmo: str = "medio",
 ) -> list[dict[str, object]]:
     """Agrupa `[gancho, *bloques, cierre]` en las fases narrativas de Raymond (4 tiempos).
 
     Cada fase lleva su rol (`gancho`, `lado_a`, `pivote_b`, `cierre`), los índices de frase que
     contiene, el texto unido, la pausa humana previa (`pausa_previa_seg`), la pausa máxima
     interna permitida (`max_pausa_interna_seg`) y el delta de velocidad (`delta_rate`).
+
+    `ritmo` es el eje del plan (`rapido` / `medio` / `pausado`) y aquí decide SOLO las pausas:
+    el locutor rápido respira menos y el pausado deja el silencio puesto. La tasa de palabra
+    la aplica `narrar_reel` sumando `DELTAS_RATE_RITMO` a la base, porque ahí es donde se
+    sintetiza cada fase.
     """
     if not frases_locucion:
         return []
@@ -354,6 +431,14 @@ def agrupar_fases_reel(
             "max_pausa_interna_seg": PAUSA_CIERRE_GOLPE_SEG,
             "delta_rate": DELTAS_RATE_FASE["cierre"],
         })
+
+    # Las pausas se escalan AQUÍ y no al escribirlas: así los tres ritmos comparten la misma
+    # tabla de respiración (`PAUSA_*_SEG`) y lo único que cambia es cuánto se estira.
+    factor = FACTOR_PAUSA_RITMO.get(ritmo, 1.0)
+    if factor != 1.0:
+        for f in fases:
+            f["pausa_previa_seg"] = round(float(f["pausa_previa_seg"]) * factor, 3)
+            f["max_pausa_interna_seg"] = round(float(f["max_pausa_interna_seg"]) * factor, 3)
 
     return fases
 
@@ -704,6 +789,10 @@ def _sintetizar_edge_una_vez(texto: str, voz: str, rate: str, pitch: str) -> byt
 
             cuerpo_interno = xml_escape(texto)
             xml_lang = inferir_xml_lang(voz)
+            # NOTA: el elemento <lang> (que haría a una voz Multilingual usar fonética
+            # española de verdad) lo RECHAZA el endpoint gratuito de Edge: devuelve 0 bytes.
+            # Probado el 2026-11-27. Por eso el acento italiano de Giuseppe sobre el español
+            # se corrige por otras vías: velocidad y cómo se le escriben las palabras.
             ssml = (
                 f"<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='{xml_lang}'>"
                 f"<voice name='{xml_escape(voz)}'>"
@@ -758,17 +847,27 @@ def sintetizar_edge_con_marcas(
     texto: str, cfg: dict[str, str], *, rate_override: str = "", pitch_override: str = "",
 ) -> tuple[bytes, list[dict[str, object]]]:
     voz = (cfg.get("VOICE_NAME") or VOZ_EDGE_DEFECTO).strip()
-    rate_def = "+4%" if es_voz_multilingual(voz) else "+6%"
+    # Una voz Multilingual no nativa pierde dicción si se la acelera: va un punto por debajo.
+    rate_def = "-5%" if es_voz_multilingual(voz) else "+6%"
     rate = (rate_override or cfg.get("VOICE_RATE") or rate_def).strip()
     pitch = (pitch_override or cfg.get("VOICE_PITCH") or "+0Hz").strip()
-    try:
-        return _sintetizar_edge_una_vez(texto, voz, rate, pitch)
-    except ErrorVoz as err:
-        if "HTTP_403_RELOJ" in str(err):
+    # Un Reel son 8 frases = 8 conexiones seguidas al servicio de Microsoft. Antes, un corte en
+    # CUALQUIERA de ellas tiraba el reel entero: solo se reintentaba el error de reloj, y un
+    # "Connection reset by peer" (que ocurre a menudo, el servicio corta sin avisar) se propagaba
+    # como fallo definitivo. El 2026-11-27 eso dejó al Socio sin poder generar un solo video.
+    ultimo: Exception | None = None
+    for intento in range(4):
+        try:
             return _sintetizar_edge_una_vez(texto, voz, rate, pitch)
-        raise
-    except OSError as exc:
-        raise ErrorVoz(f"Red no disponible para voz neuronal: {exc}") from None
+        except ErrorVoz as err:
+            ultimo = err
+            if "HTTP_403_RELOJ" not in str(err) and intento == 3:
+                raise
+        except OSError as exc:
+            ultimo = exc
+        if intento < 3:
+            time.sleep(1.5 * (intento + 1))
+    raise ErrorVoz(f"Voz neuronal no disponible tras 4 intentos: {ultimo}") from None
 
 
 def sintetizar_edge_neural(texto: str, cfg: dict[str, str]) -> bytes:
@@ -1249,7 +1348,40 @@ def generar_diseno_sonoro_wav(
             lp2 += alfa * (lp1 - lp2)
             _sumar(centro + k, lp2 * ventana * 1650.0)
 
-    # 4) Toque sutil de sello/resolución al entrar el cierre
+    # 4) Capa de INTERFAZ (2026-11-28, para el formato `objetos`).
+    #
+    # El whoosh grave solo decía "cambió el plano". Pero lo que entra en pantalla en este
+    # formato es una pantalla: un chat, una bandeja, una ficha, un botón. Sin un tic agudo
+    # encima, el reel suena a documental y se ve a aplicación — la regla del proyecto es que
+    # lo que se oye corresponda a lo que se ve, y eso vale igual para el sonido.
+    #
+    # Es un tic corto y filtrado, 12 dB por debajo del whoosh: se nota que algo apareció, no
+    # se convierte en un videojuego.
+    for n_corte, t_corte in enumerate(tiempos_cortes):
+        ini_tic = int(round((t_corte - 0.02) * sample_rate))
+        dur_tic = int(0.055 * sample_rate)
+        # dos alturas alternas: dos elementos seguidos no suenan idénticos
+        base = 1180.0 if n_corte % 2 == 0 else 1480.0
+        for k in range(dur_tic):
+            t_k = k / sample_rate
+            u = k / max(1, dur_tic - 1)
+            ataque = min(1.0, k / max(1.0, 0.004 * sample_rate))
+            env = ataque * math.exp(-34.0 * t_k) * (1.0 - u * 0.2)
+            tono = 0.7 * math.sin(dos_pi * base * t_k) + 0.3 * math.sin(dos_pi * base * 1.5 * t_k)
+            _sumar(ini_tic + k, tono * env * 620.0)
+
+    # 5) Dos tonos de notificación al arrancar: el gancho de este formato es casi siempre un
+    # mensaje que llegó (notas de voz, bandeja sin responder, un cliente escribiendo).
+    for n_tono, (retardo, freq) in enumerate(((0.10, 880.0), (0.22, 1174.0))):
+        ini_n = int(round(retardo * sample_rate))
+        dur_n = int(0.13 * sample_rate)
+        for k in range(dur_n):
+            t_k = k / sample_rate
+            ataque = min(1.0, k / max(1.0, 0.006 * sample_rate))
+            env = ataque * math.exp(-13.0 * t_k)
+            _sumar(ini_n + k, math.sin(dos_pi * freq * t_k) * env * (820.0 if n_tono == 0 else 700.0))
+
+    # 6) Toque sutil de sello/resolución al entrar el cierre
     if 0.3 < tiempo_cierre < duracion_total_seg - 0.2:
         ini_c = int(round(tiempo_cierre * sample_rate))
         dur_c = int(0.36 * sample_rate)
@@ -1357,10 +1489,14 @@ def narrar_reel(
     frases_locucion = [
         humanizar_texto_para_voz(t, rol=rol) for t, rol in zip(textos_crudos, roles)
     ]
-    fases = agrupar_fases_reel(frases_locucion, len(bloques))
+    ritmo = ritmo_de_props(props)
+    fases = agrupar_fases_reel(frases_locucion, len(bloques), ritmo)
     proveedor = elegir_proveedor(cfg)
     if dry_run:
-        dur_estimadas = [max(1.4, len(f.split()) * 0.38) for f in frases_locucion]
+        # la estimación sin voz también cambia con el ritmo: si no, un `--dry-run` decía que
+        # los tres ritmos duran lo mismo y la hoja de contacto mentía sobre el reparto
+        paso = 0.38 * (1 - DELTAS_RATE_RITMO[ritmo] / 100.0)
+        dur_estimadas = [max(1.4, len(f.split()) * paso) for f in frases_locucion]
         tl = calcular_timeline_reel(dur_estimadas, len(bloques))
         cortes_dry = calcular_cortes_visuales(
             list(tl["tiemposBloques"]), float(tl["tiempoCierre"]), float(tl["duracion_total_seg"])
@@ -1374,6 +1510,7 @@ def narrar_reel(
         })
         return {
             "ok": True, "dry_run": True, "proveedor": proveedor,
+            "ritmo": ritmo, "delta_rate_ritmo": DELTAS_RATE_RITMO[ritmo],
             "frases": frases_limpias, "frases_locucion": frases_locucion,
             "fases_narrativas": [
                 {"fase": f["fase"], "delta_rate": f["delta_rate"], "pausa_previa_seg": f["pausa_previa_seg"]}
@@ -1390,6 +1527,12 @@ def narrar_reel(
         sr_trabajo = 24000
         voz_cfg = (cfg.get("VOICE_NAME") or VOZ_EDGE_DEFECTO).strip()
         rate_base = (cfg.get("VOICE_RATE") or ("+4%" if es_voz_multilingual(voz_cfg) else "+6%")).strip()
+        # El ritmo del plan desplaza la tasa BASE; los deltas de fase (gancho/lado_a/cierre)
+        # siguen montándose encima, así que la dinámica de cuatro tiempos no se pierde: un
+        # reel `pausado` sigue acelerando en el desarrollo y frenando en el cierre, solo que
+        # todo él vive más abajo. Si se sumaran los dos deltas por separado, el cierre de un
+        # `pausado` se saldría del rango y lo acabaría clampando al mismo valor que `medio`.
+        rate_base = ajustar_rate_relativo(rate_base, DELTAS_RATE_RITMO[ritmo])
         pitch_base = (cfg.get("VOICE_PITCH") or "+0Hz").strip()
 
         if proveedor == "edge_neural":

@@ -22,10 +22,14 @@ if str(PROJECT_ROOT / "scripts") not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT / "scripts"))
 
 import autopilot_dispatcher  # noqa: E402
-import content_manager  # noqa: E402
+import content_manager
+import casos  # noqa: E402
+import reel_plan  # noqa: E402
 import database  # noqa: E402
 import panel_mensajes  # noqa: E402
 
+REELS_LOG_REAL = reel_plan.LOG
+CASOS_LOG_REAL = casos.LOG
 DB_REAL = PROJECT_ROOT / "data" / "el_socio.db"
 RESULTADOS_REAL = PROJECT_ROOT / "contexto" / "RESULTADOS_MERCADO.md"
 
@@ -52,6 +56,14 @@ class BaseContenido(unittest.TestCase):
         self.parche_db.start()
         database.init_db()
 
+        # `reels_log.md` es un archivo REAL del proyecto, igual que la BD: si una prueba lo
+        # escribe, bloquea combinaciones de verdad y el render siguiente se cae con
+        # "ya salió 2 veces en los últimos 12". Pasó el 2026-11-28 y tumbó dos muestras.
+        self.reels_log = Path(self.tmp.name) / "reels_log.md"
+        self.parche_log = mock.patch.object(reel_plan, "LOG", self.reels_log)
+        self.parche_log.start()
+        self.addCleanup(self.parche_log.stop)
+
         self.resultados = Path(self.tmp.name) / "RESULTADOS_MERCADO.md"
         self.resultados.write_text(CABECERA_RESULTADOS, encoding="utf-8")
         self.parche_resultados = mock.patch.object(
@@ -63,6 +75,8 @@ class BaseContenido(unittest.TestCase):
         self.run = self.parche_run.start()
         self.run.return_value = mock.Mock(returncode=0, stdout="ok", stderr="")
 
+        self.log_antes = huella(REELS_LOG_REAL)
+        self.casos_antes = huella(CASOS_LOG_REAL)
         self.addCleanup(self._reales_intactos, huella(DB_REAL), huella(RESULTADOS_REAL))
         self.addCleanup(self.parche_run.stop)
         self.addCleanup(self.parche_resultados.stop)
@@ -70,6 +84,8 @@ class BaseContenido(unittest.TestCase):
         self.addCleanup(self.parche_db.stop)
 
     def _reales_intactos(self, db_antes: str, md_antes: str) -> None:
+        self.assertEqual(huella(REELS_LOG_REAL), self.log_antes, "una prueba tocó reels_log.md")
+        self.assertEqual(huella(CASOS_LOG_REAL), self.casos_antes, "una prueba tocó casos_log.md")
         self.assertEqual(huella(DB_REAL), db_antes, "una prueba tocó data/el_socio.db")
         self.assertEqual(huella(RESULTADOS_REAL), md_antes,
                          "una prueba escribió en contexto/RESULTADOS_MERCADO.md")
@@ -120,6 +136,7 @@ class TestGuardaEnContenido(BaseContenido):
     def test_un_tooltip_con_cifra_bloquea_la_pieza_entera(self) -> None:
         with self.assertRaises(content_manager.GuardaBloqueada):
             content_manager.encolar(tipo="video", gancho="Frase limpia", guion="Bloque limpio",
+                                    formato="mundo",
                                     planos=[{"toma": "ciudad", "tooltip": "Listo en 5 días"}])
         self.assertEqual(database.list_content(), [])
 
@@ -165,7 +182,8 @@ class TestGenerar(BaseContenido):
 
     def test_video_manda_props_del_reel(self) -> None:
         content_id = self.encolar_limpia(
-            tipo="video", guion="Primer bloque\nSegundo bloque", caption="Cierre limpio")
+            tipo="video", guion="Primer bloque\nSegundo bloque", caption="Cierre limpio",
+            formato="mundo")
         res = content_manager.generar(content_id)
         self.assertTrue(res["generado"], res)
         cmd = self.run.call_args[0][0]
@@ -218,7 +236,7 @@ class TestGenerar(BaseContenido):
     def test_el_guion_se_corta_en_max_bloques(self) -> None:
         # Sin dígitos: en un reel el guion acaba QUEMADO en pantalla y la guarda prohíbe toda cifra.
         guion = "\n".join(f"bloque {chr(ord('a') + i)}" for i in range(12))
-        content_id = self.encolar_limpia(tipo="video", guion=guion)
+        content_id = self.encolar_limpia(tipo="video", guion=guion, formato="mundo")
         content_manager.generar(content_id)
         import json
         props = json.loads(self.run.call_args[0][0][2])
@@ -389,7 +407,7 @@ class TestEscenaYEtiquetas(BaseContenido):
         self.assertEqual(len(limpias), content_manager.MAX_ETIQUETAS)
 
     def test_generar_manda_escena_y_etiquetas_en_los_props(self) -> None:
-        content_id = self.encolar_limpia(tipo="video", guion="Uno\nDos",
+        content_id = self.encolar_limpia(tipo="video", guion="Uno\nDos", formato="mundo",
                                          escena="agenda", etiquetas=["ENTRAN", "AGENDADO"])
         self.assertTrue(content_manager.generar(content_id)["generado"])
         import json
@@ -398,7 +416,7 @@ class TestEscenaYEtiquetas(BaseContenido):
         self.assertEqual(props["etiquetas"], ["ENTRAN", "AGENDADO"])
 
     def test_sin_escena_los_props_llevan_la_de_por_defecto(self) -> None:
-        content_id = self.encolar_limpia(tipo="video", guion="Uno")
+        content_id = self.encolar_limpia(tipo="video", guion="Uno", formato="mundo")
         content_manager.generar(content_id)
         import json
         props = json.loads(self.run.call_args[0][0][2])
@@ -406,7 +424,7 @@ class TestEscenaYEtiquetas(BaseContenido):
         self.assertEqual(props["etiquetas"], [])
 
     def test_generar_con_escena_manda_sobre_la_encolada_y_se_guarda(self) -> None:
-        content_id = self.encolar_limpia(tipo="video", guion="Uno", escena="flujo")
+        content_id = self.encolar_limpia(tipo="video", guion="Uno", escena="flujo", formato="mundo")
         res = content_manager.generar(content_id, escena="espacio3d")
         self.assertEqual(res["escena"], "espacio3d")
         self.assertEqual(content_manager.leer_reel(
@@ -559,6 +577,9 @@ class TestFormatoHistoriaYConteosPorTipo(BaseContenido):
         self.assertEqual(cmd1[5], "AGENCIAS")
         self.assertEqual(cmd2[5], "CATÁLOGO")
         self.assertNotEqual(cmd1[6], cmd2[6], "dos historias seguidas deben alternar oscuro/crema")
+        self.assertEqual(cmd1[7], "automatizacion-agencias-estudios")
+        self.assertEqual(cmd2[7], "ecommerce-catalogo-visual")
+        self.assertTrue(cmd1[8].isdigit() and cmd2[8].isdigit())
 
     def test_historia_con_precio_o_link_bloqueada_por_guarda(self) -> None:
         with self.assertRaises(content_manager.GuardaBloqueada):
@@ -600,7 +621,12 @@ class TestFormatoHistoriaYConteosPorTipo(BaseContenido):
 
 
 class TestPlanosReelMundo(BaseContenido):
-    """Storyboard: una toma por frase. Viaja en la nota, llega a los props y pasa por la guarda."""
+    """Storyboard del motor VIEJO (`mundo`): una toma por frase.
+
+    Pide `formato="mundo"` en cada pieza a propósito. Desde que la rotación es `socio`, un
+    video sin formato explícito usa el vocabulario nuevo (`ve`/`anim`) y estos planos —toma,
+    foco, lado— se descartan: no es un fallo, es otro motor.
+    """
 
     PLANOS = [
         {"toma": "pareja", "lado": "A"},
@@ -610,14 +636,14 @@ class TestPlanosReelMundo(BaseContenido):
     ]
 
     def test_planos_viajan_en_la_nota_sin_pisar_la_humana(self) -> None:
-        content_id = self.encolar_limpia(tipo="video", nota="ojo al cierre", planos=self.PLANOS)
+        content_id = self.encolar_limpia(tipo="video", nota="ojo al cierre", planos=self.PLANOS, formato="mundo")
         pieza = database.get_content(content_id)
         self.assertEqual(content_manager.nota_humana(pieza["nota"]), "ojo al cierre")
         self.assertEqual(content_manager.leer_planos(pieza["nota"]), self.PLANOS)
 
     def test_tooltip_con_cifra_bloquea_la_pieza(self) -> None:
         with self.assertRaises(content_manager.GuardaBloqueada):
-            content_manager.encolar(tipo="video", gancho="Frase limpia",
+            content_manager.encolar(tipo="video", gancho="Frase limpia", formato="mundo",
                                     planos=[{"foco": "mesa", "tooltip": "Desde 50.000"}])
         self.assertEqual(database.list_content(), [])
 
@@ -627,7 +653,7 @@ class TestPlanosReelMundo(BaseContenido):
         self.assertEqual(limpios, [{"foco": "mesa"}, {}])
 
     def test_planos_vacios_no_ensucian_la_nota(self) -> None:
-        content_id = self.encolar_limpia(tipo="video", nota="sin más", planos=[{}, {"toma": "x"}])
+        content_id = self.encolar_limpia(tipo="video", nota="sin más", planos=[{}, {"toma": "x"}], formato="mundo")
         nota = database.get_content(content_id)["nota"]
         self.assertEqual(content_manager.nota_humana(nota), "sin más")
         self.assertNotIn("[planos]", nota)
@@ -638,8 +664,8 @@ class TestPlanosReelMundo(BaseContenido):
 
     def test_generar_pasa_los_planos_a_los_props(self) -> None:
         import json as _json
-        content_id = self.encolar_limpia(tipo="video", planos=self.PLANOS)
-        res = content_manager.generar(content_id, dry_run=True)
+        content_id = self.encolar_limpia(tipo="video", planos=self.PLANOS, formato="mundo")
+        res = content_manager.generar(content_id, dry_run=True, formato="mundo")
         props = _json.loads(res["comando"][2])
         self.assertEqual(props["planos"], self.PLANOS)
 
@@ -647,17 +673,17 @@ class TestPlanosReelMundo(BaseContenido):
         self.assertEqual(content_manager.leer_planos("[planos] {no es json"), [])
 
     def test_publicar_conserva_los_planos(self) -> None:
-        content_id = self.encolar_limpia(tipo="video", planos=self.PLANOS)
+        content_id = self.encolar_limpia(tipo="video", planos=self.PLANOS, formato="mundo")
         with mock.patch.object(content_manager.subprocess, "run") as run:
             run.return_value = mock.Mock(returncode=0, stdout="", stderr="")
-            content_manager.generar(content_id)
+            content_manager.generar(content_id, formato="mundo")
         content_manager.publicar(content_id, resultado="comentario real", nota="publicado a mano")
         nota = database.get_content(content_id)["nota"]
         self.assertEqual(content_manager.leer_planos(nota), self.PLANOS)
 
 
 class TestFormatosYRotacion(BaseContenido):
-    """El Socio no hace siempre el mismo video: rota mundo / collage / duelo."""
+    """El Socio no hace siempre el mismo video: rota los formatos aprobados."""
 
     def test_nunca_dos_reels_seguidos_con_el_mismo_formato(self) -> None:
         vistos = []
@@ -666,17 +692,35 @@ class TestFormatosYRotacion(BaseContenido):
                                           guion="Uno\nDos")
             vistos.append(res["formato"])
         for a, b in zip(vistos, vistos[1:]):
-            self.assertNotEqual(a, b, vistos)
-        self.assertEqual(set(vistos), set(content_manager.FORMATOS))
+            if len(content_manager.FORMATOS_EN_ROTACION) > 1:
+                self.assertNotEqual(a, b, vistos)
+        self.assertEqual(set(vistos), set(content_manager.FORMATOS_EN_ROTACION))
 
     def test_respeta_la_sugerencia_si_no_repite(self) -> None:
-        self.assertEqual(content_manager.elegir_formato("duelo", ["mundo"]), "duelo")
+        # La sugerencia se respeta solo si está en rotación. Para forzar uno fuera de ella
+        # está `generar --formato`, no esta función.
+        enRotacion = content_manager.FORMATOS_EN_ROTACION[0]
+        self.assertEqual(content_manager.elegir_formato(enRotacion, ["mundo"]), enRotacion)
+
+    def test_un_formato_fuera_de_rotacion_nunca_sale_solo(self) -> None:
+        """`duelo` existe y se puede pedir a mano, pero el cerebro no lo elige hasta rediseñarlo."""
+        fuera = [f for f in content_manager.FORMATOS if f not in content_manager.FORMATOS_EN_ROTACION]
+        for f in fuera:
+            self.assertNotEqual(content_manager.elegir_formato(f, ["mundo"]), f)
+            self.assertNotEqual(content_manager.elegir_formato(f, []), f)
+        salidas = {content_manager.elegir_formato("", ["mundo"]), content_manager.elegir_formato("", ["collage"]),
+                   content_manager.elegir_formato("", [])}
+        self.assertFalse(salidas & set(fuera), salidas)
 
     def test_ignora_la_sugerencia_si_repite_el_ultimo(self) -> None:
-        self.assertNotEqual(content_manager.elegir_formato("collage", ["collage", "mundo"]), "collage")
+        # Con dos o más formatos en rotación, repetir el último se corrige solo. Con uno solo
+        # no hay contra qué alternar, y repetir es la única salida posible.
+        if len(content_manager.FORMATOS_EN_ROTACION) > 1:
+            repetido = content_manager.FORMATOS_EN_ROTACION[0]
+            self.assertNotEqual(content_manager.elegir_formato(repetido, [repetido, "mundo"]), repetido)
 
     def test_sugerencia_inventada_cae_en_la_rotacion(self) -> None:
-        self.assertIn(content_manager.elegir_formato("tiktok3d", []), content_manager.FORMATOS)
+        self.assertIn(content_manager.elegir_formato("tiktok3d", []), content_manager.FORMATOS_EN_ROTACION)
 
     def test_post_no_lleva_formato(self) -> None:
         res = content_manager.encolar(tipo="post", gancho="Frase limpia", formato="duelo")
@@ -684,9 +728,17 @@ class TestFormatosYRotacion(BaseContenido):
 
     def test_generar_manda_el_formato_en_los_props(self) -> None:
         import json as _json
-        content_id = content_manager.encolar(tipo="video", gancho="Frase limpia", guion="A\nB",
-                                             formato="collage")["id"]
-        props = _json.loads(content_manager.generar(content_id, dry_run=True)["comando"][2])
+        enc = content_manager.encolar(tipo="video", gancho="Frase limpia", guion="A\nB")
+        content_id = enc["id"]
+        # Sin pedir nada, sale el de la rotación.
+        self.assertEqual(enc["formato"], content_manager.FORMATOS_EN_ROTACION[0])
+        self.assertEqual(
+            content_manager.leer_formato(database.get_content(content_id)["nota"]),
+            content_manager.FORMATOS_EN_ROTACION[0])
+        # `generar --formato` manda sobre la rotación, incluso con un formato fuera de ella:
+        # es la única vía para pedir a mano uno de los formatos viejos.
+        props = _json.loads(
+            content_manager.generar(content_id, formato="collage", dry_run=True)["comando"][2])
         self.assertEqual(props["formato"], "collage")
 
     def test_pieza_vieja_sin_formato_sale_como_mundo(self) -> None:
@@ -777,6 +829,94 @@ class TestGuardaCarnada(BaseContenido):
         self.assertTrue(any("pide_interaccion" in m for m in ctx.exception.motivos),
                         f"motivos sin pide_interaccion: {ctx.exception.motivos}")
 
+
+
+
+# ------------------------------------------- 9. el motor `socio` en la vía automática
+
+class TestMotorSocio(BaseContenido):
+    """El camino nuevo: el storyboard viaja del cerebro al render sin que nadie adivine nada."""
+
+    PLAN = {
+        "formato": "caso", "publico": "local", "estructura": "problema-solucion",
+        "narrador": "tercera", "gancho": "confesion", "visual": "objeto",
+        "ritmo": "medio", "cierre": "resumen",
+    }
+    # Cuatro frases: el gancho más tres líneas de guion (la última es el cierre hablado).
+    PLANOS = [
+        {"ve": "pieza", "pieza": "regla", "anim": "entra", "etiqueta": "MAL MARCADO"},
+        {"ve": "pieza", "pieza": "gridMal", "anim": "golpe"},
+        {"ve": "pieza", "pieza": "ficha", "anim": "empuja"},
+        {"ve": "pieza", "pieza": "boton", "anim": "late"},
+    ]
+    GUION = "El lote volvió completo.\nNadie tenía las medidas.\nUna hoja lo deja escrito."
+
+    def _encolar_socio(self, **kw):
+        datos = dict(tipo="video", gancho="El metro quedó mal marcado.", guion=self.GUION,
+                     formato="socio", planos=self.PLANOS,
+                     socio={"plan": self.PLAN, "remate": "El taller deja de adivinar."})
+        datos.update(kw)
+        return content_manager.encolar(**datos)
+
+    def test_el_storyboard_llega_entero_a_los_props_del_render(self) -> None:
+        import json as _json
+        content_id = self._encolar_socio()["id"]
+        res = content_manager.generar(content_id, dry_run=True)
+        props = _json.loads(res["comando"][2])
+        self.assertEqual(props["plan"], self.PLAN)
+        self.assertEqual(props["remate"], "El taller deja de adivinar.")
+        # Una vista y una animación por frase, en el mismo orden que la voz.
+        self.assertEqual(len(props["visuales"]), 4)
+        self.assertEqual([v["id"] for v in props["visuales"]],
+                         ["regla", "gridMal", "ficha", "boton"])
+        self.assertEqual(props["animaciones"], ["entra", "golpe", "empuja", "late"])
+        # El cierre hablado es la última línea del guion, no una frase de venta enlatada.
+        self.assertEqual(props["cierre"], "Una hoja lo deja escrito.")
+        self.assertEqual(props["bloques"], ["El lote volvió completo.", "Nadie tenía las medidas."])
+
+    def test_una_escena_vacia_tumba_la_pieza_en_vez_de_inventarse_algo(self) -> None:
+        """Lo contrario de lo que hacía el motor viejo, que adivinaba el objeto por las palabras."""
+        planos = [*self.PLANOS[:3]]          # falta el plano del cierre
+        content_id = self._encolar_socio(planos=planos)["id"]
+        res = content_manager.generar(content_id)
+        self.assertFalse(res["generado"])
+        self.assertIn("uno por frase", res["error"])
+
+    def test_el_plan_no_es_decorativo(self) -> None:
+        """Si el storyboard ignora el visual del plan, no se renderiza: si no, el plan sobra."""
+        plan_datos = {**self.PLAN, "visual": "datos"}
+        content_id = self._encolar_socio(socio={"plan": plan_datos, "remate": "Listo."})["id"]
+        res = content_manager.generar(content_id)
+        self.assertFalse(res["generado"])
+        self.assertIn("quedaría de adorno", res["error"])
+
+    def test_la_guarda_tambien_mira_lo_que_se_LEE_en_pantalla(self) -> None:
+        sucios = [{**self.PLANOS[0], "etiqueta": "Vale 50.000"}, *self.PLANOS[1:]]
+        with self.assertRaises(content_manager.GuardaBloqueada):
+            self._encolar_socio(planos=sucios)
+        self.assertEqual(database.list_content(), [])
+
+    def test_un_numero_en_el_dato_de_pantalla_no_se_cuela(self) -> None:
+        planos = [
+            {"ve": "dato", "valor": "50.000 pesos", "pie": "lo que cuesta repetir", "anim": "cuenta"},
+            *self.PLANOS[1:],
+        ]
+        with self.assertRaises(content_manager.GuardaBloqueada):
+            self._encolar_socio(planos=planos)
+
+    def test_el_reel_renderizado_queda_anotado_en_el_registro_con_su_pieza(self) -> None:
+        content_id = self._encolar_socio()["id"]
+        self.assertTrue(content_manager.generar(content_id)["generado"])
+        filas = reel_plan.leer_log()
+        self.assertEqual(len(filas), 1)
+        self.assertEqual(filas[0]["visual"], "objeto")
+        self.assertEqual(filas[0]["pieza"], str(content_id), "falta el puente con content_metrics")
+
+    def test_una_pieza_que_no_se_renderiza_no_quema_su_combinacion(self) -> None:
+        """El registro cuenta reels publicables, no intentos: si no, un fallo bloquea el plan."""
+        content_id = self._encolar_socio(planos=self.PLANOS[:3])["id"]
+        content_manager.generar(content_id)
+        self.assertEqual(reel_plan.leer_log(), [])
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

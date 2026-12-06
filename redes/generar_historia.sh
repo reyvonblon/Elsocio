@@ -11,9 +11,11 @@ SUBTEXTO="${3:-}"
 CIERRE="${4:-Responde esta historia con tu caso}"
 BADGE="${5:-HISTORIA}"
 TEMA="${6:-oscuro}"
+NICHO="${7:-}"
+VARIANTE="${8:-0}"
 
 if [ -z "$GANCHO" ]; then
-  echo "Uso: ./generar_historia.sh \"Gancho\" [nombre_salida] [subtexto] [cierre] [badge] [tema]"
+  echo "Uso: ./generar_historia.sh \"Gancho\" [nombre_salida] [subtexto] [cierre] [badge] [tema] [nicho] [variante]"
   exit 1
 fi
 
@@ -23,14 +25,20 @@ mkdir -p historias
 PROPS=$(python3 -c "
 import json, sys
 tema = 'crema' if sys.argv[5].strip().lower() == 'crema' else 'oscuro'
+try:
+    variante = int(sys.argv[7])
+except ValueError:
+    variante = 0
 print(json.dumps({
     'gancho': sys.argv[1],
     'subtexto': sys.argv[2],
     'cierre': sys.argv[3],
     'badge': sys.argv[4],
     'tema': tema,
+    'nicho': sys.argv[6].strip(),
+    'variante': variante,
 }, ensure_ascii=False))
-" "$GANCHO" "$SUBTEXTO" "$CIERRE" "$BADGE" "$TEMA")
+" "$GANCHO" "$SUBTEXTO" "$CIERRE" "$BADGE" "$TEMA" "$NICHO" "$VARIANTE")
 
 cd video-logo
 TMP_DIR="out/frames_hist_$$"

@@ -1,8 +1,16 @@
 import React from "react";
 import { z } from "zod";
 import { AbsoluteFill } from "remotion";
-import { PALETA, type TemaVisual } from "./EscenasIsometricas";
-import { elegirIndicePalabraClave } from "./ReelVertical";
+import { FUENTE_UI } from "./objetos/piezas";
+import {
+  acentoParaNicho,
+  CapaFondoEditorial,
+  FirmaSocio,
+  limpiarTextoEditorial,
+  MarcoEscena,
+  superficieEditorial,
+  TitularEditorial,
+} from "./socio/editorial";
 
 export const historiaVerticalSchema = z.object({
   gancho: z.string(),
@@ -10,243 +18,197 @@ export const historiaVerticalSchema = z.object({
   cierre: z.string().optional(),
   badge: z.string().optional(),
   tema: z.enum(["oscuro", "crema"]).optional(),
+  nicho: z.string().optional(),
+  variante: z.number().optional(),
 });
 
 type Props = z.infer<typeof historiaVerticalSchema>;
 
-const FUENTE =
-  "-apple-system,BlinkMacSystemFont,'SF Pro Display','SF Pro Text','Segoe UI',Helvetica,Arial,sans-serif";
-
 export const HistoriaVertical: React.FC<Props> = ({
   gancho,
   subtexto = "",
-  cierre = "Responde esta historia con tu caso",
+  cierre = "",
   badge = "HISTORIA",
   tema = "oscuro",
+  nicho = "",
+  variante = 0,
 }) => {
-  const esCrema = (tema as TemaVisual) === "crema";
-  const colorFondo = esCrema ? PALETA.crema : PALETA.tinta;
-  const colorTexto = esCrema ? PALETA.tinta : PALETA.blanco;
-  const colorSub = esCrema ? "#2c2823" : "#d5d5dc";
-  const grilla = esCrema
-    ? `linear-gradient(to right, rgba(10,10,10,0.055) 1px, transparent 1px),
-       linear-gradient(to bottom, rgba(10,10,10,0.055) 1px, transparent 1px)`
-    : `radial-gradient(rgba(255,255,255,0.13) 1.6px, transparent 1.6px)`;
+  const acentoBruto = acentoParaNicho(nicho, badge);
+  const s = superficieEditorial(tema, variante, acentoBruto);
 
-  const palabras = (gancho || "").trim().split(/\s+/).filter(Boolean);
-  const idxClave = elegirIndicePalabraClave(palabras);
-  const fontSize = gancho.length <= 36 ? 76 : gancho.length <= 58 ? 66 : 56;
-  const badgeLimpio = (badge || "HISTORIA").replace(/[0-9$%]/g, "").trim().toUpperCase() || "HISTORIA";
+  const ganchoLimpio = limpiarTextoEditorial(gancho);
+  const subLimpio = limpiarTextoEditorial(subtexto);
+  const cierreLimpio = limpiarTextoEditorial(cierre);
+  const badgeLimpio =
+    limpiarTextoEditorial((badge || "EL SOCIO").replace(/[0-9$%]/g, "")).toUpperCase() || "EL SOCIO";
+
+  const largo = ganchoLimpio.length;
+  const tamGancho = largo <= 34 ? 68 : largo <= 56 ? 58 : largo <= 82 ? 50 : 44;
+  const tamSub = subLimpio.length <= 95 ? 34 : 30;
+
+  // Alterna la escena del repertorio del nicho para que dos historias seguidas del mismo nicho no repitan dibujo.
+  const indiceEscena = Math.abs(Math.trunc(variante ?? 0)) % 3;
 
   return (
     <AbsoluteFill
       style={{
-        backgroundColor: colorFondo,
-        backgroundImage: grilla,
-        backgroundSize: esCrema ? "54px 54px" : "44px 44px",
-        padding: "240px 88px 310px",
+        background: s.fondo,
+        // Zonas seguras reales de Instagram Stories: 220px arriba (avatar/barras), 310px abajo (caja de respuesta).
+        padding: "224px 80px 300px",
         display: "flex",
         flexDirection: "column",
         justifyContent: "space-between",
-        fontFamily: FUENTE,
-        color: colorTexto,
+        fontFamily: s.fuenteCuerpo,
+        color: s.tinta,
+        position: "relative",
+        overflow: "hidden",
       }}
     >
-      {/* Cabecera dentro de zona segura de Instagram Stories */}
+      <CapaFondoEditorial s={s} />
+
+      {/* Cabecera limpia dentro de la zona segura */}
       <div
         style={{
-          display: "flex",
-          flexDirection: "row",
-          alignItems: "center",
-          justifyContent: "space-between",
-        }}
-      >
-        <div
-          style={{
-            display: "inline-flex",
-            alignItems: "center",
-            gap: 12,
-            padding: "10px 22px",
-            borderRadius: 999,
-            backgroundColor: esCrema ? "rgba(10,10,10,0.07)" : "rgba(255,255,255,0.08)",
-            border: `1.5px solid ${esCrema ? "rgba(10,10,10,0.16)" : "rgba(255,255,255,0.16)"}`,
-          }}
-        >
-          <span
-            style={{
-              width: 12,
-              height: 12,
-              borderRadius: "50%",
-              backgroundColor: PALETA.vino,
-              display: "inline-block",
-            }}
-          />
-          <span
-            style={{
-              fontSize: 22,
-              fontWeight: 800,
-              letterSpacing: "0.12em",
-            }}
-          >
-            {badgeLimpio}
-          </span>
-        </div>
-
-        <span
-          style={{
-            fontSize: 21,
-            fontWeight: 800,
-            letterSpacing: "0.12em",
-            opacity: 0.72,
-          }}
-        >
-          EL SOCIO
-        </span>
-      </div>
-
-      {/* Cuerpo editorial central */}
-      <div
-        style={{
+          position: "relative",
+          zIndex: 2,
           display: "flex",
           flexDirection: "column",
-          alignItems: "flex-start",
-          gap: 36,
+          gap: 16,
         }}
       >
-        <div
-          style={{
-            fontSize: 21,
-            fontWeight: 800,
-            letterSpacing: "0.16em",
-            color: PALETA.vino,
-          }}
-        >
-          VERDAD DE NEGOCIO
-        </div>
-
-        <div
-          style={{
-            display: "flex",
-            flexWrap: "wrap",
-            alignItems: "center",
-            columnGap: 16,
-            rowGap: 12,
-            fontSize,
-            fontWeight: 900,
-            lineHeight: 1.1,
-            letterSpacing: "-0.03em",
-          }}
-        >
-          {palabras.map((pal, idx) => {
-            const esClave = idx === idxClave;
-            return (
-              <span
-                key={`${idx}-${pal}`}
-                style={{
-                  display: "inline-block",
-                  color: esClave ? PALETA.blanco : colorTexto,
-                  backgroundColor: esClave ? PALETA.vino : "transparent",
-                  padding: esClave ? "3px 18px 7px" : "3px 0",
-                  borderRadius: esClave ? 12 : 0,
-                }}
-              >
-                {pal}
-              </span>
-            );
-          })}
-        </div>
-
-        <div
-          style={{
-            width: 112,
-            height: 6,
-            borderRadius: 999,
-            backgroundColor: PALETA.vino,
-          }}
-        />
-
-        {subtexto.trim() ? (
-          <div
-            style={{
-              fontSize: 38,
-              fontWeight: 600,
-              lineHeight: 1.34,
-              letterSpacing: "-0.01em",
-              color: colorSub,
-              maxWidth: 860,
-            }}
-          >
-            {subtexto.trim()}
-          </div>
-        ) : null}
-      </div>
-
-      {/* Pie con CTA y emblema de El Socio */}
-      <div
-        style={{
-          display: "flex",
-          flexDirection: "column",
-          alignItems: "flex-start",
-          gap: 34,
-          width: "100%",
-        }}
-      >
-        <div
-          style={{
-            display: "inline-flex",
-            alignItems: "center",
-            padding: "22px 34px",
-            borderRadius: 16,
-            backgroundColor: PALETA.vino,
-            color: PALETA.blanco,
-            fontSize: 29,
-            fontWeight: 800,
-            letterSpacing: "-0.01em",
-          }}
-        >
-          {cierre.trim() || "Responde esta historia con tu caso"}
-        </div>
-
-        <div
-          style={{
-            width: "100%",
-            display: "flex",
-            flexDirection: "row",
-            alignItems: "center",
-            justifyContent: "space-between",
-          }}
-        >
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
           <div style={{ display: "inline-flex", alignItems: "center", gap: 12 }}>
-            <svg width={44} height={34} viewBox="0 0 68 52" fill="none">
-              <rect x={20} y={4} width={28} height={20} rx={2} fill={colorTexto} />
-              <rect x={20} y={19} width={28} height={4} fill={PALETA.vino} />
-              <ellipse cx={34} cy={25} rx={24} ry={3.5} fill={colorTexto} />
-              <circle cx={24} cy={38} r={6.5} stroke={colorTexto} strokeWidth={2.6} />
-              <circle cx={44} cy={38} r={6.5} stroke={colorTexto} strokeWidth={2.6} />
-              <path d="M 30.5 38 Q 34 34.5 37.5 38" stroke={colorTexto} strokeWidth={2.4} />
-            </svg>
             <span
               style={{
-                fontFamily: "Georgia, 'Times New Roman', serif",
-                fontWeight: 800,
-                fontSize: 34,
-                color: colorTexto,
+                width: 10,
+                height: 10,
+                borderRadius: "50%",
+                backgroundColor: s.acento,
+                display: "inline-block",
+              }}
+            />
+            <span
+              style={{
+                fontFamily: FUENTE_UI,
+                fontSize: 20,
+                fontWeight: 700,
+                letterSpacing: "0.15em",
+                color: s.tinta,
               }}
             >
-              El Socio
+              {badgeLimpio}
             </span>
           </div>
 
           <span
             style={{
-              fontSize: 20,
-              fontWeight: 800,
-              letterSpacing: "0.08em",
-              opacity: 0.65,
+              fontFamily: FUENTE_UI,
+              fontSize: 18,
+              fontWeight: 700,
+              letterSpacing: "0.14em",
+              color: s.tintaSuave,
             }}
           >
-            SOLUCIONES REALES
+            @ELSOCIOTUIA
           </span>
+        </div>
+        <div style={{ width: "100%", height: 1.5, backgroundColor: s.linea }} />
+      </div>
+
+      {/* Centro: escena visual protagonista + titular + subtexto editorial */}
+      <div
+        style={{
+          position: "relative",
+          zIndex: 2,
+          flex: 1,
+          display: "flex",
+          flexDirection: "column",
+          justifyContent: "center",
+          gap: 44,
+          padding: "24px 0",
+        }}
+      >
+        <MarcoEscena
+          nicho={nicho}
+          badge={badge}
+          indiceEscena={indiceEscena}
+          acentoBruto={acentoBruto}
+          s={s}
+          alto={540}
+        />
+
+        <div style={{ display: "flex", flexDirection: "column", gap: 26 }}>
+          <div style={{ width: 72, height: 4, backgroundColor: s.acento, borderRadius: 2 }} />
+
+          <TitularEditorial texto={ganchoLimpio} s={s} fontSize={tamGancho} lineHeight={1.1} />
+
+          {subLimpio ? (
+            <div
+              style={{
+                fontFamily: s.fuenteCuerpo,
+                fontSize: tamSub,
+                fontWeight: 400,
+                lineHeight: 1.4,
+                letterSpacing: "-0.005em",
+                color: s.tintaSuave,
+                maxWidth: 880,
+              }}
+            >
+              {subLimpio}
+            </div>
+          ) : null}
+        </div>
+      </div>
+
+      {/* Pie honesto: firma real + indicación sutil hacia la caja nativa de respuesta (sin botón falso) */}
+      <div
+        style={{
+          position: "relative",
+          zIndex: 2,
+          display: "flex",
+          flexDirection: "column",
+          gap: 20,
+          paddingTop: 22,
+          borderTop: `1px solid ${s.linea}`,
+        }}
+      >
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 20 }}>
+          <FirmaSocio s={s} tamLogo={44} />
+
+          {cierreLimpio ? (
+            <div
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 10,
+                maxWidth: 500,
+                justifyContent: "flex-end",
+              }}
+            >
+              <span
+                style={{
+                  fontFamily: FUENTE_UI,
+                  fontSize: 18,
+                  fontWeight: 700,
+                  letterSpacing: "0.06em",
+                  color: s.acentoTexto,
+                  textAlign: "right",
+                  lineHeight: 1.3,
+                }}
+              >
+                {cierreLimpio}
+              </span>
+              <svg width={18} height={22} viewBox="0 0 18 22" fill="none" style={{ flexShrink: 0 }}>
+                <path
+                  d="M9 2 V19 M3 13 L9 19 L15 13"
+                  stroke={s.acentoTexto}
+                  strokeWidth={2.4}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </svg>
+            </div>
+          ) : null}
         </div>
       </div>
     </AbsoluteFill>
