@@ -41,6 +41,15 @@ CREATE TABLE IF NOT EXISTS imap_procesados (
     message_id TEXT PRIMARY KEY,
     processed_at TEXT
 );
+CREATE TABLE IF NOT EXISTS delegaciones_claude (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    fecha TEXT,
+    cliente TEXT,
+    tipo_trabajo TEXT,
+    rama_o_ruta TEXT,
+    estado TEXT,
+    resumen TEXT
+);
 CREATE TABLE IF NOT EXISTS landing_messages (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     message_id TEXT UNIQUE, mensaje TEXT, estado TEXT DEFAULT 'nuevo',
@@ -929,6 +938,38 @@ def mark_imap_processed(message_id: str) -> None:
         )
 
 
+def registrar_delegacion_claude(
+    cliente: str,
+    tipo_trabajo: str,
+    rama_o_ruta: str,
+    estado: str,
+    resumen: str,
+) -> int:
+    with _conn() as conn:
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS delegaciones_claude ("
+            "id INTEGER PRIMARY KEY AUTOINCREMENT, fecha TEXT, cliente TEXT, "
+            "tipo_trabajo TEXT, rama_o_ruta TEXT, estado TEXT, resumen TEXT)"
+        )
+        cur = conn.execute(
+            "INSERT INTO delegaciones_claude (fecha, cliente, tipo_trabajo, rama_o_ruta, estado, resumen) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            (_now(), cliente[:120], tipo_trabajo[:80], rama_o_ruta[:200], estado[:40], resumen[:1000]),
+        )
+        return int(cur.lastrowid or 0)
+
+
+def listar_delegaciones_claude(limit: int = 10) -> list[dict]:
+    try:
+        with _conn() as conn:
+            rows = conn.execute(
+                "SELECT * FROM delegaciones_claude ORDER BY id DESC LIMIT ?", (max(1, int(limit)),)
+            ).fetchall()
+            return [dict(r) for r in rows]
+    except Exception:
+        return []
+
+
 def list_reengagement_candidates(*, min_days_cold: int = 45, max_recontacts: int = 2, limit: int = 3) -> list[dict]:
     cutoff = (datetime.now() - timedelta(days=min_days_cold)).strftime("%Y-%m-%d %H:%M:%S")
     with _conn() as conn:
@@ -1409,12 +1450,12 @@ def content_created_today_by_tipo() -> dict[str, int]:
 
 
 def agent_content_cost_today_usd() -> float:
-    """Lo que `content_brain` ha gastado hoy dentro del presupuesto compartido."""
+    """Lo que `content_brain` / Reels ha gastado hoy dentro del presupuesto compartido."""
     today = datetime.now().strftime("%Y-%m-%d")
     with _conn() as conn:
         row = conn.execute(
             "SELECT COALESCE(SUM(costo_usd),0) AS usd FROM agent_log "
-            "WHERE herramienta LIKE 'content_brain%' AND fecha LIKE ?",
+            "WHERE (herramienta LIKE 'content_brain%' OR herramienta LIKE 'reels:%') AND fecha LIKE ?",
             (f"{today}%",),
         ).fetchone()
         return float(row["usd"])

@@ -45,6 +45,7 @@ import content_manager
 import reel_plan
 import reel_visual  # noqa: E402
 import database  # noqa: E402
+import ig_publisher  # noqa: E402
 import sales_agent  # noqa: E402
 
 GUIA_VIDEO_FILE = PROJECT_ROOT / "contexto" / "guia-estilo-video.md"
@@ -350,16 +351,17 @@ _CLAVES_ENV_CONTENIDO = (
 
 def cargar_config_contenido() -> dict[str, str]:
     cfg = sales_agent.cargar_config()
+    claves_sync = (*_CLAVES_ENV_CONTENIDO, *ig_publisher._CLAVES_IG_AJUSTABLES)
     if database.DB_PATH.exists():
         try:
             ajustes = database.get_settings()
-            for clave in _CLAVES_ENV_CONTENIDO:
+            for clave in claves_sync:
                 k_bd = clave.lower()
                 if ajustes.get(k_bd) and not cfg.get(clave):
                     cfg[clave] = str(ajustes[k_bd])
         except Exception:
             pass
-    for clave in _CLAVES_ENV_CONTENIDO:
+    for clave in claves_sync:
         if os.environ.get(clave):
             cfg[clave] = os.environ[clave]
     return cfg
@@ -367,10 +369,32 @@ def cargar_config_contenido() -> dict[str, str]:
 
 def leer_config_contenido(cfg: dict[str, str]) -> dict[str, object]:
     base = sales_agent.leer_configuracion(cfg)
-    max_videos = sales_agent._entero(cfg, "CONTENT_DAILY_VIDEOS", DEFAULT_DAILY_VIDEOS)
-    max_posts = sales_agent._entero(cfg, "CONTENT_DAILY_POSTS", DEFAULT_DAILY_POSTS)
-    max_historias = sales_agent._entero(cfg, "CONTENT_DAILY_STORIES", DEFAULT_DAILY_STORIES)
-    max_carruseles = sales_agent._entero(cfg, "CONTENT_DAILY_CAROUSELS", DEFAULT_DAILY_CAROUSELS)
+    # Fuente única de verdad con el publicador: si un formato tiene tope 0 en IG,
+    # tampoco se genera para no gastar saldo creando piezas que nunca saldrán.
+    lims_ig = ig_publisher.limites_diarios_ig(cfg)
+    total_ig = int(lims_ig.get("total", 0))
+    usa_por_tipo_ig = bool(lims_ig.get("usa_por_tipo"))
+    por_tipo_ig = dict(lims_ig.get("por_tipo") or {})
+    tipos_bloqueados_ig = sorted(
+        t for t in database.CONTENT_TIPOS
+        if total_ig <= 0 or (usa_por_tipo_ig and int(por_tipo_ig.get(t, 0)) <= 0)
+    )
+
+    def _si_permitido(valor: int, tipo: str) -> int:
+        return 0 if tipo in tipos_bloqueados_ig else valor
+
+    max_videos = _si_permitido(
+        sales_agent._entero(cfg, "CONTENT_DAILY_VIDEOS", DEFAULT_DAILY_VIDEOS), "video"
+    )
+    max_posts = _si_permitido(
+        sales_agent._entero(cfg, "CONTENT_DAILY_POSTS", DEFAULT_DAILY_POSTS), "post"
+    )
+    max_historias = _si_permitido(
+        sales_agent._entero(cfg, "CONTENT_DAILY_STORIES", DEFAULT_DAILY_STORIES), "historia"
+    )
+    max_carruseles = _si_permitido(
+        sales_agent._entero(cfg, "CONTENT_DAILY_CAROUSELS", DEFAULT_DAILY_CAROUSELS), "carrusel"
+    )
     suma_mix = max_videos + max_posts + max_historias + max_carruseles
 
     # Si `CONTENT_MAX_DAILY_PIECES` viene explícito (ej. "1" en pruebas o ajuste manual), manda él;
@@ -399,6 +423,7 @@ def leer_config_contenido(cfg: dict[str, str]) -> dict[str, object]:
         "max_carruseles": max_carruseles,
         "max_piezas": max_piezas,
         "tiene_max_explicito": tiene_max_explicito,
+        "tipos_bloqueados_ig": tipos_bloqueados_ig,
         "reserva_ventas_usd": reserva_ventas,
         "max_usd_contenido": max_usd_contenido,
         "colchon_piezas_listas": sales_agent._entero(cfg, "CONTENT_COLCHON_PIEZAS", 6),
@@ -461,9 +486,10 @@ def calcular_faltantes_hoy(conf: dict[str, object]) -> list[str]:
             faltan_c -= 1
 
     # Si `CONTENT_MAX_DAILY_PIECES` se subió por encima de la suma por tipo, rellena alternando.
-    ciclo_extra = ("video", "historia", "post")
+    bloqueados_ig = set(conf.get("tipos_bloqueados_ig") or ())
+    ciclo_extra = tuple(t for t in ("video", "historia", "post") if t not in bloqueados_ig)
     idx = 0
-    while bool(conf.get("tiene_max_explicito")) and len(cola) < cupo_restante:
+    while bool(conf.get("tiene_max_explicito")) and ciclo_extra and len(cola) < cupo_restante:
         cola.append(ciclo_extra[idx % len(ciclo_extra)])
         idx += 1
 
@@ -620,12 +646,18 @@ def elegir_formato_sugerido(conf: dict[str, object] | None = None) -> str:
         faltantes = calcular_faltantes_hoy(conf)
         if faltantes:
             return faltantes[0]
+    bloqueados_ig = set((conf or {}).get("tipos_bloqueados_ig") or ())
     recientes = database.list_content(limit=5) if database.DB_PATH.exists() else []
     tipos_rec = [str(p.get("tipo") or "") for p in recientes]
-    if tipos_rec[:2] == ["video", "video"]:
-        return "historia" if "historia" not in tipos_rec[:3] else "post"
-    if len(tipos_rec) >= 1 and tipos_rec[0] == "video" and "historia" not in tipos_rec[:2]:
+    if tipos_rec[:2] == ["video", "video"] and "historia" not in tipos_rec[:3] and "historia" not in bloqueados_ig:
         return "historia"
+    if tipos_rec[:2] == ["video", "video"] and "post" not in bloqueados_ig:
+        return "post"
+    if len(tipos_rec) >= 1 and tipos_rec[0] == "video" and "historia" not in tipos_rec[:2] and "historia" not in bloqueados_ig:
+        return "historia"
+    for candidato in ("video", "historia", "carrusel", "post"):
+        if candidato not in bloqueados_ig:
+            return candidato
     return "video"
 
 
@@ -899,6 +931,37 @@ class CerebroContenido:
         self.modelo = str(self.conf["modelo"])
         self.costo_corrida = 0.0
         self.turno = 0
+        import llm_router  # noqa: PLC0415
+
+        self.router = llm_router.RouterLLM(
+            self.cfg,
+            max_usd=float(self.conf["max_usd"]),
+            gasto_hoy_fn=self._gasto_hoy_usd,
+            llamador_anthropic=lambda k, c: sales_agent.llamar_api(k, c),
+        )
+
+    def formatear_metadatos_reel(self, texto_guion: str) -> dict[str, object]:
+        """Tarea mecánica (hashtags/metadatos): va a NIVEL_BARATO (escala a Sonnet si falla)."""
+        import llm_router  # noqa: PLC0415
+
+        resp = self.router.completar(
+            nivel=llm_router.NIVEL_BARATO,
+            tipo_tarea="metadatos_hashtags",
+            modulo="reels",
+            esperar_json=True,
+            system=(
+                "Genera únicamente JSON válido con 3 a 5 hashtags sobrios sin cifras ni emojis: "
+                '{"hashtags":["#ejemplo"],"confianza":"alta|media|baja"}.'
+            ),
+            messages=[{"role": "user", "content": (texto_guion or "")[:1200]}],
+            max_tokens=160,
+        )
+        uso = resp.get("usage", {}) or {}
+        meta_r = resp.get("_router") or {}
+        costo = float(meta_r.get("costo_usd") or 0.0)
+        self.costo_corrida += costo
+        self._log("reels:metadatos", resultado=str(meta_r.get("modelo") or ""), uso=uso, costo_usd=costo)
+        return resp
 
     def _gasto_hoy_usd(self) -> float:
         base = database.agent_cost_today_usd() if database.DB_PATH.exists() else 0.0
@@ -1051,6 +1114,17 @@ class CerebroContenido:
             tipo_forzado if tipo_forzado in database.CONTENT_TIPOS
             else elegir_formato_sugerido(self.conf)
         )
+        bloqueados_ig = set(self.conf.get("tipos_bloqueados_ig") or ())
+        if formato_elegido in bloqueados_ig:
+            return {
+                "ok": False,
+                "creada": False,
+                "motivo": (
+                    f"Tipo '{formato_elegido}' tiene tope diario 0 en Instagram "
+                    "(ig_publisher.limites_diarios_ig); no se genera para evitar piezas atascadas."
+                ),
+                "costo_usd": 0.0,
+            }
         system_prompt = construir_system_prompt_contenido()
         contexto_estable = construir_contexto_estable()
         # Un plan por reel, elegido por el código contra `reels_log.md`. Si la pieza de hoy no
@@ -1086,25 +1160,30 @@ class CerebroContenido:
                 ultimo_error = "tope_gasto"
                 break
             self.turno += 1
-            cuerpo = {
-                "model": self.modelo,
-                "max_tokens": MAX_TOKENS_CONTENIDO,
-                "system": _bloques_system(system_prompt, contexto_estable),
-                "tools": HERRAMIENTA_PIEZA,
-                "messages": mensajes,
-                "output_config": {"effort": "low"},
-            }
+            import llm_router  # noqa: PLC0415
+
             try:
-                respuesta = sales_agent.llamar_api(api_key, cuerpo)
-            except sales_agent.ErrorAPI as err:
-                self._log("content_brain_error", resultado=str(err)[:400])
+                respuesta = self.router.completar(
+                    nivel=llm_router.NIVEL_ESTANDAR,
+                    tipo_tarea="guion_reel",
+                    modulo="reels",
+                    system=_bloques_system(system_prompt, contexto_estable),
+                    tools=HERRAMIENTA_PIEZA,
+                    messages=mensajes,
+                    max_tokens=MAX_TOKENS_CONTENIDO,
+                    output_config={"effort": "low"},
+                    activar_cache=True,
+                )
+            except (sales_agent.ErrorAPI, llm_router.ErrorRouterLLM) as err:
+                self._log("reels:content_brain_error", resultado=str(err)[:400])
                 return {"ok": False, "creada": False, "motivo": f"API: {err}",
                         "costo_usd": round(self.costo_corrida, 6)}
 
             uso = respuesta.get("usage", {}) or {}
-            costo = sales_agent.calcular_costo_usd(self.modelo, uso)
+            meta_r = respuesta.get("_router") or {}
+            costo = float(meta_r.get("costo_usd") or sales_agent.calcular_costo_usd(self.modelo, uso))
             self.costo_corrida += costo
-            self._log("content_brain_api", resultado=f"stop={respuesta.get('stop_reason')}",
+            self._log("reels:content_brain_api", resultado=f"stop={respuesta.get('stop_reason')}",
                       uso=uso, costo_usd=costo)
 
             contenido = respuesta.get("content", []) or []
@@ -1277,26 +1356,31 @@ class CerebroContenido:
                     break
                 self.turno += 1
                 llamadas += 1
-                cuerpo = {
-                    "model": self.modelo,
-                    "max_tokens": MAX_TOKENS_PLAN_DIARIO,
-                    "system": _bloques_system(system_prompt, contexto_estable),
-                    "tools": HERRAMIENTA_PLAN_DIARIO,
-                    "messages": mensajes,
-                    "output_config": {"effort": "low"},
-                }
+                import llm_router  # noqa: PLC0415
+
                 try:
-                    respuesta = sales_agent.llamar_api(api_key, cuerpo)
-                except sales_agent.ErrorAPI as err:
-                    self._log("content_brain_error", resultado=str(err)[:400])
+                    respuesta = self.router.completar(
+                        nivel=llm_router.NIVEL_ESTANDAR,
+                        tipo_tarea="guion_reel",
+                        modulo="reels",
+                        system=_bloques_system(system_prompt, contexto_estable),
+                        tools=HERRAMIENTA_PLAN_DIARIO,
+                        messages=mensajes,
+                        max_tokens=MAX_TOKENS_PLAN_DIARIO,
+                        output_config={"effort": "low"},
+                        activar_cache=True,
+                    )
+                except (sales_agent.ErrorAPI, llm_router.ErrorRouterLLM) as err:
+                    self._log("reels:content_brain_error", resultado=str(err)[:400])
                     ultimo_error = f"API: {err}"
                     break
 
                 uso = respuesta.get("usage", {}) or {}
-                costo = sales_agent.calcular_costo_usd(self.modelo, uso)
+                meta_r = respuesta.get("_router") or {}
+                costo = float(meta_r.get("costo_usd") or sales_agent.calcular_costo_usd(self.modelo, uso))
                 corte = str(respuesta.get("stop_reason") or "")
                 self.costo_corrida += costo
-                self._log("content_brain_plan_api", resultado=f"stop={corte}",
+                self._log("reels:content_brain_plan_api", resultado=f"stop={corte}",
                           uso=uso, costo_usd=costo)
 
                 contenido = respuesta.get("content", []) or []
