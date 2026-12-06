@@ -47,6 +47,7 @@ import autopilot_dispatcher  # noqa: E402
 import content_manager  # noqa: E402
 import reel_plan  # noqa: E402
 import database  # noqa: E402
+import log_socio  # noqa: E402
 import sales_agent  # noqa: E402
 
 GRAPH_VERSION = "v21.0"
@@ -55,6 +56,7 @@ MAX_POLLS_META = 24
 PAUSA_POLL_SEG = 5.0
 TIMEOUT_HTTP_IG = 60
 MAX_JPEG_BYTES = 8 * 1024 * 1024  # Límite oficial de Meta para JPEG: 8 MB
+HORAS_COLA_ESTANCADA = 48.0
 
 
 class ErrorIG(Exception):
@@ -101,7 +103,8 @@ def cargar_config_ig() -> dict[str, str]:
 
     for clave in (
         "IG_USER_ID", "IG_ACCESS_TOKEN", "IG_GRAPH_HOST",
-        "IG_AUTO_PUBLISH", "IG_MEDIA_BASE_URL", *_CLAVES_IG_AJUSTABLES,
+        "IG_AUTO_PUBLISH", "REELS_REQUIERE_APROBACION", "IG_MEDIA_BASE_URL",
+        *_CLAVES_IG_AJUSTABLES,
     ):
         if os.environ.get(clave):
             cfg[clave] = os.environ[clave]
@@ -182,8 +185,11 @@ def limites_diarios_ig(cfg: dict[str, str]) -> dict[str, object]:
 
 
 def modo_autonomo_activo(cfg: dict[str, str] | None = None) -> bool:
-    """El interruptor del panel (`settings.ig_auto_publish`) manda sobre `.env`."""
+    """El candado `REELS_REQUIERE_APROBACION=true` manda sobre todo; si no, `settings.ig_auto_publish` manda sobre `.env`."""
     cfg = cargar_config_ig() if cfg is None else cfg
+    candado = str(cfg.get("REELS_REQUIERE_APROBACION", "")).strip().lower()
+    if candado in ("1", "true", "yes", "si", "sí", "on"):
+        return False
     if database.DB_PATH.exists():
         guardado = database.get_settings().get("ig_auto_publish")
         if guardado in ("0", "1"):
@@ -1164,6 +1170,46 @@ def _elegir_pieza_para_publicar(listas: list[dict], cfg: dict[str, str]) -> dict
             if str(p.get("tipo") or "") != ultimo_tipo:
                 return p
     return elegibles[0]
+
+
+def vigilar_cola_estancada(
+    umbral_horas: float = HORAS_COLA_ESTANCADA,
+    *,
+    ahora: datetime | None = None,
+    latido_id: str = "",
+) -> list[dict[str, object]]:
+    """Registra como anomalía en `el_socio_eventos.log` toda pieza con >48h en `'generado'`.
+
+    Solo avisa: nunca borra ni cambia el estado de ninguna pieza en `content_queue`.
+    """
+    if not database.DB_PATH.exists():
+        return []
+    ref = datetime.now() if ahora is None else ahora
+    log = log_socio.obtener_logger("ig_publisher", latido_id=latido_id)
+    estancadas: list[dict[str, object]] = []
+    for pieza in database.list_content(estado="generado", limit=200):
+        marca = str(pieza.get("updated_at") or pieza.get("created_at") or "").strip()
+        if not marca:
+            continue
+        try:
+            desde = datetime.fromisoformat(marca)
+        except ValueError:
+            continue
+        horas = (ref - desde).total_seconds() / 3600.0
+        if horas <= umbral_horas:
+            continue
+        item: dict[str, object] = {
+            "id": int(pieza["id"]),
+            "tipo": str(pieza.get("tipo") or ""),
+            "horas_en_generado": round(horas, 1),
+            "desde": marca,
+        }
+        estancadas.append(item)
+        log.warning(
+            "ANOMALIA cola_estancada: pieza id=%s tipo=%s lleva %.1fh en 'generado' (>%.0fh) sin publicarse",
+            item["id"], item["tipo"], horas, umbral_horas,
+        )
+    return estancadas
 
 
 def ciclo_publicacion_autonoma(*, cfg: dict[str, str] | None = None, dry_run: bool = False) -> dict:

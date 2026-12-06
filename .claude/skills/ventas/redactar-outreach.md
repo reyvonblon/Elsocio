@@ -18,10 +18,10 @@ Revisa el **dossier del prospecto** (web, marca real, ciudad, titulares, product
 - **Línea 3 (Llamado a la acción de cero fricción — da valor antes de pedir tiempo):**
   - Prohibido ponerles tarea ("cuéntame cuál es la tarea que más horas le quita a tu equipo esta semana").
   - Mejor ofrece algo fácil de aceptar con un "sí, dale":
-    - Catálogo / foto de producto: ofrecer hacerles 1–2 tomas de muestra a partir de una foto sencilla de un producto suyo para que vean el resultado sin compromiso.
+    - Catálogo / foto de producto: ofrecer hacerles 1–2 tomas de muestra a partir de una foto sencilla de un producto suyo para que vean el resultado real.
     - Modelado 3D: ofrecer mandarles un par de ejemplos de espacios/remodelaciones antes de que coticen su próxima obra.
     - Fichas técnicas: ofrecer mostrarles cómo queda una ficha lista para taller antes de su próxima producción.
-    - Automatización para agencias/estudios: contar brevemente un caso real (ej. el sistema que edita historias automáticas para un bar) y preguntar si vale la pena mostrarles cómo aplicaría en su operación, con salida suave ("si ahorita no es prioridad, sin problema").
+    - Automatización para agencias/estudios: describir en 1 línea el entregable exacto para su operación (solo cita un caso real si es del MISMO rubro y verificable) y cerrar con una pregunta u oferta directa y concreta (sin "sin compromiso", sin "ahorita", sin "sin problema", sin "muchas gracias").
 
 ## Paso 3: Formato limpio y rotación inteligente de modelos
 - El motor te asignará uno de 4 modelos sobrios (siempre dentro de la marca El Socio, sin trucos grotescos): `muestra_directa`, `observacion_puntual`, `caso_real` o `ultra_breve`. Respeta el modelo asignado para que el sistema pueda medir qué estilo genera más respuestas reales y priorizar el ganador.

@@ -2244,7 +2244,7 @@ class TestSegmentacionYRotacionNichos(BaseConBDTemporal):
 
 
 class TestCerebroAutonomoLui(BaseConBDTemporal):
-    """Pruebas del cerebro autónomo de Lui v2 (Tool Use nativo, máx 5 iteraciones, DRY_RUN)."""
+    """Pruebas del cerebro autónomo de Lui v2 (Tool Use nativo, máx 7 iteraciones, DRY_RUN)."""
 
     def setUp(self) -> None:
         super().setUp()
@@ -2262,14 +2262,43 @@ class TestCerebroAutonomoLui(BaseConBDTemporal):
             **kwargs,
         )
 
-    def test_tope_estricto_de_5_iteraciones(self) -> None:
+    def test_tope_estricto_de_7_iteraciones(self) -> None:
         resp_infinita = respuesta_falsa(bloque_tool("leer_estado_y_memoria", {}, "t1"))
         with mock.patch.object(sales_agent, "llamar_api", return_value=resp_infinita) as m_api:
             res = self._cerebro(dry_run=False).correr_ciclo()
         self.assertTrue(res["ok"])
-        self.assertEqual(res["iteraciones"], 5)
+        self.assertEqual(res["iteraciones"], 7)
         self.assertEqual(res["motivo"], "max_iteraciones")
-        self.assertEqual(m_api.call_count, 5)
+        self.assertEqual(m_api.call_count, 7)
+
+    def test_redactor_y_editor_revisar_borrador_comparten_criterios_exactos(self) -> None:
+        prompt_lui = sales_agent.construir_system_prompt_lui()
+        self.assertIn(sales_agent.CRITERIOS_EDITORIALES_CORREO, prompt_lui)
+        self.assertIn("máximo 7 iteraciones", prompt_lui)
+
+        capturado: dict = {}
+
+        def fake_api(_key: str, cuerpo: dict) -> dict:
+            capturado["cuerpo"] = cuerpo
+            return respuesta_falsa({"type": "text", "text": "APROBADO"}, stop="end_turn")
+
+        cuerpo_ok = (
+            "Hola,\n\n"
+            "Vi el catálogo de mesas en roble de su web y cómo muestran cada pieza por medida. "
+            "En El Socio armamos renders limpios para que sus clientes vean el mueble terminado antes de fabricar.\n\n"
+            "¿Les paso un ejemplo esta semana?"
+        )
+        with mock.patch.object(sales_agent, "llamar_api", side_effect=fake_api):
+            ok, veredicto = self._cerebro(dry_run=False).ejecutar_herramienta(
+                "revisar_borrador",
+                {"texto_correo": f"Asunto: renders Taller Roble\n{cuerpo_ok}", "contexto_lead": "Taller Roble (ES)"},
+            )
+        self.assertTrue(ok)
+        self.assertEqual(veredicto, "APROBADO")
+        sys_editor = capturado["cuerpo"]["system"]
+        sys_txt = sys_editor[0]["text"] if isinstance(sys_editor, list) else str(sys_editor)
+        self.assertIn(sales_agent.CRITERIOS_EDITORIALES_CORREO, sys_txt)
+        self.assertIn("APROBADO", sys_txt)
 
     def test_bloquea_enviar_correo_sin_revisar_borrador_aprobado(self) -> None:
         self.crear_lead("cliente@estudio.com", stage="nuevo_lead", mercado="ES")

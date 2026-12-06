@@ -50,3 +50,7 @@ data/uso_cache.json
 
 # copias de seguridad de ediciones puntuales
 *.bak
+
+# skills externas (se reinstalan, no se versionan)
+# npx skills add nextlevelbuilder/ui-ux-pro-max-skill --skill ui-ux-pro-max --agent claude-code
+.claude/skills/ui-ux-pro-max/

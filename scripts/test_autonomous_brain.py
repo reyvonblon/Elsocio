@@ -10,6 +10,7 @@ from __future__ import annotations
 import email
 import hashlib
 import json
+import logging
 import sqlite3
 import subprocess
 import sys
@@ -31,6 +32,7 @@ import reel_plan  # noqa: E402
 import database  # noqa: E402
 import ig_publisher  # noqa: E402
 import instalar_piloto  # noqa: E402
+import log_socio  # noqa: E402
 import panel_mensajes  # noqa: E402
 import panel_server  # noqa: E402
 import prospect_hunter  # noqa: E402
@@ -836,6 +838,14 @@ class TestInstagramGraphOficial(BaseAutonoma):
     def test_elige_host_oficial_segun_prefijo_de_token(self) -> None:
         self.assertIn("graph.instagram.com", ig_publisher._url_base_graph({"IG_ACCESS_TOKEN": "IGAA123"}))
         self.assertIn("graph.facebook.com", ig_publisher._url_base_graph({"IG_ACCESS_TOKEN": "EAAB123"}))
+
+    def test_candado_reels_requiere_aprobacion_bloquea_autopublicacion(self) -> None:
+        database.update_settings({"ig_auto_publish": "1"})
+        cfg_bloqueado = dict(self.CFG_IG, REELS_REQUIERE_APROBACION="true")
+        self.assertFalse(ig_publisher.modo_autonomo_activo(cfg_bloqueado))
+        res = ig_publisher.ciclo_publicacion_autonoma(cfg=cfg_bloqueado, dry_run=True)
+        self.assertFalse(res["ejecutado"])
+        self.assertEqual(res["razon"], "modo_preview_esperando_aprobacion")
 
     def test_flujo_completo_reel_oficial_con_polling_finished(self) -> None:
         cid, _ = self._pieza_generada("video")
@@ -1728,6 +1738,64 @@ class TestMixDiarioStoriesYReservaVentas(BaseAutonoma):
                 cfg=dict(cfg_ig), ruta_resultados=self.resultados,
             )
         self.assertEqual(sync_st["registradas"], 0)
+
+    def test_content_brain_no_genera_tipo_con_tope_ig_en_cero(self) -> None:
+        """Si `IG_DAILY_POSTS=0`, `content_brain` no debe planear ni generar posts (0 USD)."""
+        cfg = {
+            "ANTHROPIC_API_KEY": "clave-falsa",
+            "IG_DAILY_POSTS": "0",
+        }
+        conf = content_brain.leer_config_contenido(cfg)
+        self.assertEqual(conf["max_posts"], 0)
+        self.assertIn("post", conf["tipos_bloqueados_ig"])
+        faltantes = content_brain.calcular_faltantes_hoy(conf)
+        self.assertNotIn("post", faltantes)
+
+        # Incluso con `CONTENT_MAX_DAILY_PIECES` explícito o `--tipo post`, nunca llama a la API.
+        cfg_explicito = dict(cfg, CONTENT_MAX_DAILY_PIECES="6")
+        self.assertNotIn("post", content_brain.calcular_faltantes_hoy(
+            content_brain.leer_config_contenido(cfg_explicito)
+        ))
+        with mock.patch.object(sales_agent, "llamar_api",
+                               side_effect=AssertionError("no debe gastar API en tipo con tope 0")):
+            res = content_brain.CerebroContenido(cfg).crear_pieza_del_dia(
+                tipo_forzado="post", renderizar=False,
+            )
+        self.assertFalse(res["ok"])
+        self.assertFalse(res["creada"])
+        self.assertIn("tope diario 0", str(res["motivo"]))
+
+    def test_vigilar_cola_estancada_registra_anomalia_sin_borrar(self) -> None:
+        """Piezas con >48h en `'generado'` dejan WARNING en `el_socio_eventos.log` sin borrarse."""
+        cid_vieja = content_manager.encolar(tipo="post", gancho="Post atascado hace dias.")["id"]
+        cid_nueva = content_manager.encolar(tipo="video", gancho="Reel fresco de hoy.")["id"]
+        database.update_content(cid_vieja, estado="generado", archivo="/tmp/vieja.png")
+        database.update_content(cid_nueva, estado="generado", archivo="/tmp/nueva.mp4")
+        ahora = datetime(2026, 12, 6, 10, 0, 0)
+        hace_50h = (ahora - timedelta(hours=50)).strftime("%Y-%m-%d %H:%M:%S")
+        hace_10h = (ahora - timedelta(hours=10)).strftime("%Y-%m-%d %H:%M:%S")
+        with sqlite3.connect(self.db) as con:
+            con.execute("UPDATE content_queue SET updated_at=? WHERE id=?", (hace_50h, cid_vieja))
+            con.execute("UPDATE content_queue SET updated_at=? WHERE id=?", (hace_10h, cid_nueva))
+
+        log_tmp = self.tmp_dir / "el_socio_eventos.log"
+        base_logger = logging.getLogger("el_socio.ig_publisher")
+        handlers_previos = list(base_logger.handlers)
+        base_logger.handlers.clear()
+        try:
+            with mock.patch.object(log_socio, "LOG_PATH", log_tmp):
+                estancadas = ig_publisher.vigilar_cola_estancada(ahora=ahora, latido_id="test-48h")
+        finally:
+            for h in list(base_logger.handlers):
+                h.close()
+            base_logger.handlers[:] = handlers_previos
+
+        self.assertEqual([e["id"] for e in estancadas], [cid_vieja])
+        lineas = [json.loads(ln) for ln in log_tmp.read_text(encoding="utf-8").splitlines() if ln.strip()]
+        self.assertEqual(len(lineas), 1)
+        self.assertEqual(lineas[0]["level"], "WARNING")
+        self.assertIn(f"id={cid_vieja}", lineas[0]["msg"])
+        self.assertEqual(database.get_content(cid_vieja)["estado"], "generado")
 
 
 if __name__ == "__main__":

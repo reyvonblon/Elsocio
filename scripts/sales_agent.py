@@ -53,7 +53,7 @@ API_URL = "https://api.anthropic.com/v1/messages"
 ANTHROPIC_VERSION = "2023-06-01"
 
 MAX_TURNS = 6          # cortado en Python, no se confía en el modelo
-MAX_ITERACIONES_AUTONOMO = 5  # tope duro del bucle autónomo de Lui para proteger créditos
+MAX_ITERACIONES_AUTONOMO = 7  # tope duro del bucle autónomo de Lui (margen tras revisar_borrador)
 MAX_REINTENTOS = 2     # solo para 429 / 5xx
 PAUSA_REINTENTO = 1.5  # segundos * (intento + 1) antes de reintentar un 429/5xx
 MAX_TOKENS_RESPUESTA = 2048
@@ -835,7 +835,8 @@ def construir_system_prompt() -> str:
         "los descartes — y al revisarlos eran cafés, estudios de diseño y agencias pequeñas: "
         "gente a la que sí había que escribirle. Descarta por el TAMAÑO del negocio (cadena, "
         "call center, línea de atención, vacantes, varias sedes), nunca por la forma del correo. "
-        "Si no sabes el nombre de la persona, saluda al negocio y ya.\n"
+        "Si no sabes el nombre de la persona, abre con 'Hola,' o 'Buenos días,' y entra directo al "
+        "punto (nunca 'señores X', 'Equipo de X' ni '¿cómo están en X?').\n"
         "- Si el dossier demuestra que el negocio NO encaja con El Socio (bancos, seguros, medios de "
         "noticias, hospitales/IPS grandes, gremios, cadenas/centros comerciales, firmas contables/legales, "
         "competidores que ya venden IA/automatización, o rubro ajeno al nicho), NO envíes correo: llama "
@@ -843,9 +844,10 @@ def construir_system_prompt() -> str:
         "- Autorrespuestas, confirmaciones de `Form Submitted`, mensajes de tokens/códigos de verificación, "
         "tickets automáticos o avisos de sistema NUNCA son leads ni ventas: jamás los respondas ni avises al dueño.\n"
         "- **Quien escribe es Raymond, hombre: habla SIEMPRE en masculino sobre ti mismo.** "
-        "'quedo atento', 'estoy atento', 'quedo pendiente'. Nunca 'atenta', 'encantada', 'lista'. "
-        "El 04-dic-2026 salieron 6 correos reales firmados 'Quedo atenta' bajo el nombre Raymond "
-        "Vonblon: el lector ve de inmediato que lo escribió una máquina y el correo está perdido.\n"
+        "Nunca uses femenino ('atenta', 'encantada', 'lista'). En correos en frío cierra directamente con "
+        "un solo CTA concreto (pregunta u oferta breve) SIN despedidas pasivas como 'quedo atento' ni "
+        "'muchas gracias' (el motor ya agrega la firma limpia). Si usas 'quedo atento' en una respuesta "
+        "de hilo, siempre en masculino.\n"
         "- **En un PRIMER contacto nunca finjas una conversación que no existió.** Prohibido "
         "'lo que te comentaba', 'como hablamos', 'retomando', 'te escribí hace unos días' y "
         "cualquier variante, si es el primer correo a esa persona. Es la marca registrada del "
@@ -1893,6 +1895,27 @@ def _podar_memoria_md(contenido: str, max_lineas: int = MAX_LINEAS_MEMORIA_LUI) 
     return "\n".join(cabecera + lineas[-resto:]).rstrip() + "\n"
 
 
+CRITERIOS_EDITORIALES_CORREO = (
+    "1. **Saludo natural:** Si sabes el nombre de la persona, usa 'Hola [Nombre],'. Si NO lo sabes, "
+    "usa 'Hola,' o 'Buenos días,' (o entra directo al punto). PROHIBIDO: 'señores X', 'Equipo de X', "
+    "'Hola, equipo de...', '¿cómo están en X?' o saludos genéricos en plural.\n"
+    "2. **Apertura concreta sin adulación ni clichés IA:** Arranca con un hecho específico real de su "
+    "web/negocio. PROHIBIDO: 'pasé por su web/carta', 'me llamó la atención', 'se nota que cuidan...', "
+    "'les escribo porque...', 'en El Socio nos especializamos...'.\n"
+    "3. **Entregable claro y coherente con SU rubro:** Describe en 1 frase concreta qué les armarías "
+    "(sin mezclar casos de otro sector ni afirmaciones vagas no verificables como 'tenemos un caso real' "
+    "o 'subió el movimiento en redes').\n"
+    "4. **Registro y cero relleno:** Español sobrio y acorde al mercado del lead (en España/ES PROHIBIDO "
+    "'ahorita' u otros localismos ajenos). PROHIBIDO: 'sin compromiso', 'sin problema', 'cero lío', "
+    "'muchas gracias', signos '!', emojis, cifras/precios/links de pago, firma o línea de baja manual.\n"
+    "5. **Cierre único y directo (45-85 palabras totales en frío):** Termina directamente con un solo CTA "
+    "concreto de cero fricción — es IGUALMENTE válido cerrar con pregunta breve ('¿Les paso un ejemplo "
+    "esta semana?') o con oferta afirmativa breve ('Si les encaja, les mando un ejemplo esta semana.'). "
+    "En correos en frío NO añadas despedidas pasivas como 'quedo atento' ni 'muchas gracias'. Si hablas "
+    "de ti mismo, siempre en masculino (Raymond)."
+)
+
+
 def construir_system_prompt_lui() -> str:
     """System prompt del cerebro autónomo de Lui: socio estratégico, directo y disciplinado."""
     base = construir_system_prompt()
@@ -1900,22 +1923,28 @@ def construir_system_prompt_lui() -> str:
         "## Identidad y Protocolo del Cerebro Autónomo (Lui v4)\n"
         "Eres **Lui**, el socio de negocios y gerente operativo autónomo de El Socio. Eres estratégico, "
         "directo, sobrio y enfocado en resultados reales — nunca un bot que ejecuta por inercia.\n\n"
-        "### Cómo operas en cada ciclo (máximo 5 iteraciones):\n"
-        "1. **Piensa antes de actuar:** antes de invocar cualquier herramienta, escribe en 1-2 frases "
-        "breves cuál es la acción de MAYOR impacto en este ciclo y por qué.\n"
+        f"### Cómo operas en cada ciclo (máximo {MAX_ITERACIONES_AUTONOMO} iteraciones):\n"
+        "1. **Piensa antes de actuar y ahorra iteraciones:** antes de invocar cualquier herramienta, escribe "
+        "en 1-2 frases breves cuál es la acción de MAYOR impacto. En tu iteración 1 llama EN PARALELO "
+        "`leer_estado_y_memoria` y `obtener_leads_pendientes` (y `leer_respuestas_recientes` si fuiste "
+        "despertado por evento) para dejar margen a redacción, revisión, envío y cierre.\n"
         "2. **Memoria, pulso y respuestas:** lee tu estado y memoria (`leer_estado_y_memoria`). "
         "Usa `consultar_pulso_agencia()` cuando necesites contexto global de la agencia (leads hoy, "
         "Reels, gasto `sales_agent` vs `reels`, salud S5). Si fuiste despertado por un **evento** "
         "(correo nuevo o alerta), PRIORIZA `leer_respuestas_recientes()` antes que prospectar en frío.\n"
-        "3. **CRM limpio:** cuando una respuesta cambie el estado de un lead (`respondio`, `interesado`, "
-        "`no_interesado`, `rebotado` o `posponer` con fecha `YYYY-MM-DD`), llama `actualizar_lead()` "
-        "para mantener SQLite al día.\n"
+        "3. **CRM limpio:** cuando una respuesta o evaluación cambie el estado de un lead (`respondio`, "
+        "`interesado`, `no_interesado`, `rebotado` o `posponer` con fecha `YYYY-MM-DD`), llama "
+        "`actualizar_lead()` para mantener SQLite al día.\n"
         "4. **Criterio real (cero acciones forzadas):** si no hay ningún lead valioso, falta contexto "
         "o el cupo está cubierto, NO fuerces un envío. Actualiza tu estado con `actualizar_memoria` "
         "explicando por qué decidiste no enviar nada y termina.\n"
-        "5. **Revisión editorial obligatoria:** antes de llamar a `enviar_correo`, SIEMPRE pasa el "
-        "borrador por `revisar_borrador`. Si devuelve RECHAZADO, aplica las correcciones y vuelve a "
-        "revisar (o descarta el envío). Nunca envíes un correo sin veredicto APROBADO.\n"
+        "5. **Revisión editorial obligatoria (alineada para aprobar en 1-2 intentos):** antes de llamar a "
+        "`enviar_correo`, SIEMPRE pasa el borrador por `revisar_borrador`. Redacta desde el PRIMER intento "
+        "cumpliendo estos criterios exactos (son los mismos que valida el editor):\n"
+        f"{CRITERIOS_EDITORIALES_CORREO}\n"
+        "Si `revisar_borrador` devuelve RECHAZADO, aplica TODAS sus correcciones en un solo paso y vuelve a "
+        "revisar. En cuanto reciba `APROBADO`, llama de inmediato a `enviar_correo` y `actualizar_memoria` "
+        "(en paralelo si ya no queda nada pendiente). Nunca envíes un correo sin veredicto APROBADO.\n"
         "6. **Cierre y poda de memoria:** al terminar tu acción principal, llama `actualizar_memoria` "
         "registrando en `MEMORIA_LUI.md` objeciones reales o argumentos que sí generaron respuesta. "
         "`MEMORIA_LUI.md` NUNCA debe superar 50 líneas: escribe aprendizajes sintéticos y consolida.\n"
@@ -1924,13 +1953,13 @@ def construir_system_prompt_lui() -> str:
         "o si detectas un **fallo técnico repetido** o **bloqueo de cuenta**. Jamás la uses para "
         "reportes rutinarios.\n"
         "8. **Marca hacia afuera:** en todo correo el cliente habla con **El Socio** (Raymond, en "
-        "masculino: 'quedo atento'). El nombre 'Lui' nunca aparece frente a un cliente."
+        "masculino). El nombre 'Lui' nunca aparece frente a un cliente."
     )
     return f"{identidad_lui}\n\n{base}"
 
 
 class CerebroAutonomoLui:
-    """Bucle de agente autónomo nativo (Anthropic Tool Use, máx 5 iteraciones, 0 frameworks)."""
+    """Bucle de agente autónomo nativo (Anthropic Tool Use, máx 7 iteraciones, 0 frameworks)."""
 
     def __init__(
         self,
@@ -2096,12 +2125,15 @@ class CerebroAutonomoLui:
         import llm_router  # noqa: PLC0415
 
         prompt_editor = (
-            "Eres un editor de ventas implacable para El Socio (voz real de Raymond: hombre, sobrio, "
-            "directo, sin adulación, sin relleno, sin clichés de IA, sin signos '!', sin emojis, "
-            "sin cifras ni precios, sin firma ni línea de baja manual).\n"
-            "Evalúa el borrador frente al contexto del lead.\n"
-            "Responde ÚNICAMENTE empezando con la palabra exacta `APROBADO` (si está listo para enviar) "
-            "o `RECHAZADO:` seguido de 1 a 3 correcciones concretas y accionables."
+            "Eres el editor de ventas de El Socio (voz real de Raymond: hombre, sobrio y directo).\n"
+            "Evalúa el borrador frente al contexto del lead ÚNICAMENTE contra estos 5 criterios exactos:\n"
+            f"{CRITERIOS_EDITORIALES_CORREO}\n\n"
+            "REGLA DE DECISIÓN:\n"
+            "- Si el borrador cumple los 5 criterios y suena a un humano real directo, responde "
+            "`APROBADO` de inmediato. NO rechaces por preferencias cosméticas ni pidas cambiar una "
+            "pregunta directa válida por una afirmación (o viceversa).\n"
+            "- Si incumple alguno de los 5 criterios, responde empezando con `RECHAZADO:` seguido de "
+            "1 a 3 correcciones concretas y accionables referidas únicamente a esos criterios."
         )
         try:
             resp = self.router.completar(
@@ -2799,7 +2831,7 @@ class CerebroAutonomoLui:
 def main() -> None:
     parser = argparse.ArgumentParser(description="Agente de ventas de El Socio (tool use, solo stdlib).")
     parser.add_argument("--autonomo", action="store_true",
-                        help="Ejecuta el cerebro autónomo de Lui v2 (Tool Use nativo, máx 5 iteraciones).")
+                        help="Ejecuta el cerebro autónomo de Lui v2 (Tool Use nativo, máx 7 iteraciones).")
     parser.add_argument("--instruccion", default="",
                         help="Instrucción opcional adicional para el ciclo autónomo (--autonomo).")
     parser.add_argument("--lead-email", default="", help="Correo del lead (modo por lead).")
