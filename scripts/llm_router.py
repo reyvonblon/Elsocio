@@ -74,6 +74,7 @@ DEFAULT_OPUS_BUDGET_RATIO = 0.50
 MAX_REINTENTOS = 2
 PAUSA_REINTENTO = 1.5
 TIMEOUT_HTTP = 120
+LOCAL_GPU_CONNECT_TIMEOUT = 2  # timeout corto para GPU local apagada -> fallback inmediato
 
 PRECIOS_USD_MTOK = {
     "claude-haiku-4-5": {"entrada": 1.00, "salida": 5.00, "cache_escritura": 1.25, "cache_lectura": 0.10},
@@ -443,7 +444,8 @@ class RouterLLM:
         )
 
     def _invocar_openai_compatible(self, url: str, api_key: str, modelo: str, *,
-                                   system: object, messages: list[dict], max_tokens: int) -> dict:
+                                   system: object, messages: list[dict], max_tokens: int,
+                                   timeout: int = TIMEOUT_HTTP, sin_reintentos: bool = False) -> dict:
         headers = {"content-type": "application/json"}
         if api_key:
             headers["authorization"] = f"Bearer {api_key}"
@@ -455,7 +457,16 @@ class RouterLLM:
             "max_tokens": max_tokens,
             "messages": _mensajes_a_openai(system, messages),
         }
-        raw = _post_json(url, headers=headers, payload=payload)
+        if sin_reintentos:
+            datos = json.dumps(payload).encode("utf-8")
+            req = urllib.request.Request(url, data=datos, method="POST", headers=headers)
+            try:
+                with urllib.request.urlopen(req, timeout=timeout) as resp:
+                    raw = json.loads(resp.read().decode("utf-8"))
+            except Exception as err:
+                raise ErrorRouterLLM(f"local_gpu_timeout_o_red: {err}") from None
+        else:
+            raw = _post_json(url, headers=headers, payload=payload, timeout=timeout)
         return _normalizar_respuesta_openai(raw)
 
     def _registrar_escalamiento(self, modulo: str, tipo_tarea: str, motivo: str, modelo_destino: str) -> None:
@@ -541,26 +552,43 @@ class RouterLLM:
         costo_previo = 0.0
         resp: dict | None = None
 
-        if proveedor in ("local_gpu", "openrouter"):
+        if proveedor == "local_gpu":
             try:
-                if proveedor == "local_gpu":
-                    url = f"{destino['base_url']}/v1/chat/completions"
-                    resp = self._invocar_openai_compatible(
-                        url, _leer_var(self.cfg, "LOCAL_GPU_API_KEY", ""), modelo,
-                        system=system, messages=messages, max_tokens=max_tokens,
-                    )
+                url = f"{destino['base_url']}/v1/chat/completions"
+                resp = self._invocar_openai_compatible(
+                    url, _leer_var(self.cfg, "LOCAL_GPU_API_KEY", ""), modelo,
+                    system=system, messages=messages, max_tokens=max_tokens,
+                    timeout=LOCAL_GPU_CONNECT_TIMEOUT, sin_reintentos=True,
+                )
+                costo_previo = 0.0
+            except ErrorRouterLLM as err:
+                # GPU local apagada/inaccesible -> fallback inmediato a OpenRouter o Haiku
+                openrouter_key = _leer_var(self.cfg, "OPENROUTER_API_KEY", "")
+                fallback = True
+                if openrouter_key:
+                    proveedor = "openrouter"
+                    modelo = _leer_var(self.cfg, "LLM_MODEL_BARATO", MODELO_BARATO_DEFECTO)
+                    motivo_fb = f"fallback_openrouter_desde_local_gpu:{str(err)[:100]}"
                 else:
-                    resp = self._invocar_openai_compatible(
-                        OPENROUTER_API_URL, _leer_var(self.cfg, "OPENROUTER_API_KEY", ""), modelo,
-                        system=system, messages=messages, max_tokens=max_tokens,
-                    )
+                    proveedor = "anthropic"
+                    modelo = self._modelo_haiku()
+                    nivel_efectivo = NIVEL_BARATO
+                    motivo_fb = f"fallback_haiku_desde_local_gpu:{str(err)[:100]}"
+                resp = None
+
+        if resp is None and proveedor == "openrouter":
+            try:
+                resp = self._invocar_openai_compatible(
+                    OPENROUTER_API_URL, _leer_var(self.cfg, "OPENROUTER_API_KEY", ""), modelo,
+                    system=system, messages=messages, max_tokens=max_tokens,
+                )
                 costo_previo = calcular_costo_usd(proveedor, modelo, resp.get("usage") or {})
             except ErrorRouterLLM as err:
                 proveedor = "anthropic"
                 modelo = self._modelo_haiku()
                 nivel_efectivo = NIVEL_BARATO
                 fallback = True
-                motivo_fb = f"fallback_haiku_desde_{destino['proveedor']}:{str(err)[:120]}"
+                motivo_fb = f"fallback_haiku_desde_openrouter:{str(err)[:120]}"
                 resp = None
 
         if resp is None:

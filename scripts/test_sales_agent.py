@@ -2879,6 +2879,136 @@ class TestRouterMultimodeloYDelegacion(BaseConBDTemporal):
                 messages=[{"role": "user", "content": "Crea un reel"}],
             )
 
+    def test_actualizar_lead_validaciones_estados_y_dry_run(self) -> None:
+        lead = self.crear_lead("carmen@editorial.es", stage="contactado", mercado="ES")
+        lid = int(lead["id"])
+
+        # 1) Estado inválido -> rechazado
+        cerebro_prod = sales_agent.CerebroAutonomoLui(
+            dict(CFG_FALSA), dry_run=False, memoria_path=self.memoria_md, estado_path=self.estado_md, verbose=False,
+        )
+        ok_bad, _ = cerebro_prod.ejecutar_herramienta("actualizar_lead", {
+            "lead_id": lid, "estado": "inventado", "proxima_accion": "", "nota": "x",
+        })
+        self.assertFalse(ok_bad)
+
+        # 2) posponer sin fecha YYYY-MM-DD -> rechazado
+        ok_pos_bad, msg_pos = cerebro_prod.ejecutar_herramienta("actualizar_lead", {
+            "lead_id": lid, "estado": "posponer", "proxima_accion": "la otra semana", "nota": "viaje",
+        })
+        self.assertFalse(ok_pos_bad)
+        self.assertIn("YYYY-MM-DD", msg_pos)
+
+        # 3) DRY_RUN=true -> simula sin tocar SQLite
+        cerebro_dry = sales_agent.CerebroAutonomoLui(
+            dict(CFG_FALSA), dry_run=True, memoria_path=self.memoria_md, estado_path=self.estado_md, verbose=False,
+        )
+        ok_dry, msg_dry = cerebro_dry.ejecutar_herramienta("actualizar_lead", {
+            "lead_id": lid, "estado": "interesado", "proxima_accion": "enviar ejemplo", "nota": "pidió muestra",
+        })
+        self.assertTrue(ok_dry)
+        self.assertIn("DRY_RUN", msg_dry)
+        self.assertEqual(database.get_lead_by_id(lid)["stage"], "contactado")
+
+        # 4) Producción: interesado y posponer con YYYY-MM-DD válido -> escribe en SQLite
+        ok_ok, _ = cerebro_prod.ejecutar_herramienta("actualizar_lead", {
+            "lead_id": lid, "estado": "interesado", "proxima_accion": "mandar muestra", "nota": "respondió positivo",
+        })
+        self.assertTrue(ok_ok)
+        self.assertEqual(database.get_lead_by_id(lid)["stage"], "calificado")
+
+        fecha_futura = (datetime.now() + timedelta(days=5)).strftime("%Y-%m-%d")
+        ok_pos, _ = cerebro_prod.ejecutar_herramienta("actualizar_lead", {
+            "lead_id": lid, "estado": "posponer", "proxima_accion": fecha_futura, "nota": "retomar tras feria",
+        })
+        self.assertTrue(ok_pos)
+
+    def test_consultar_pulso_agencia_compacto_cero_tokens(self) -> None:
+        self.crear_lead("uno@estudio.es", stage="nuevo_lead", mercado="ES")
+        database.log_agent_action(lead_id=1, turno=1, modelo="claude-sonnet-5",
+                                  herramienta="sales_agent:llamada_api", costo_usd=0.05)
+        database.log_agent_action(lead_id=None, turno=1, modelo="claude-sonnet-5",
+                                  herramienta="reels:content_brain_api", costo_usd=0.08)
+        database.update_settings({
+            "salud_s5_json": json.dumps({"bateria_pct": 74, "ts": "2026-12-06 15:00"}),
+            "lui_fallos_consecutivos": json.dumps({"despacho_smtp": 0}),
+        })
+        cerebro = sales_agent.CerebroAutonomoLui(
+            dict(CFG_FALSA), dry_run=True, memoria_path=self.memoria_md, estado_path=self.estado_md, verbose=False,
+        )
+        with mock.patch.object(sales_agent, "llamar_api", side_effect=AssertionError("0 tokens")):
+            ok, salida = cerebro.ejecutar_herramienta("consultar_pulso_agencia", {})
+        self.assertTrue(ok)
+        lineas = salida.splitlines()
+        self.assertLessEqual(len(lineas), 6)
+        self.assertIn("sales_agent=$0.0500", salida)
+        self.assertIn("reels=$0.0800", salida)
+        self.assertIn("bat 74%", salida)
+
+    def test_puente_mac_delegar_claude_auth_y_bloqueos(self) -> None:
+        import puente_mac
+
+        cfg = {**CFG_FALSA, "PUENTE_MAC_TOKEN": "secreto-puente-123"}
+
+        # 1) Sin token -> 401
+        code401, resp401 = puente_mac.procesar_delegar_claude(
+            {}, {"cliente": "Estudio A", "instruccion": "Crear landing", "tipo_trabajo": "landing"},
+            cfg=cfg, dry_run=True,
+        )
+        self.assertEqual(code401, 401)
+        self.assertFalse(resp401["ok"])
+
+        # 2) Con token pero intentando tocar archivo protegido -> 403
+        code403, resp403 = puente_mac.procesar_delegar_claude(
+            {"Authorization": "Bearer secreto-puente-123"},
+            {"cliente": "interno", "instruccion": "Modifica scripts/llm_router.py", "tipo_trabajo": "codigo"},
+            cfg=cfg, dry_run=True,
+        )
+        self.assertEqual(code403, 403)
+        self.assertIn("BLOQUEADO", str(resp403.get("error")))
+
+        # 3) Con token válido y trabajo aislado en DRY_RUN -> 200
+        code200, resp200 = puente_mac.procesar_delegar_claude(
+            {"Authorization": "Bearer secreto-puente-123"},
+            {"cliente": "Editorial Norte", "instruccion": "Maquetar muestra KDP", "tipo_trabajo": "traduccion_kdp"},
+            cfg=cfg, dry_run=True,
+        )
+        self.assertEqual(code200, 200)
+        self.assertTrue(resp200["ok"])
+        self.assertTrue(resp200["dry_run"])
+
+    def test_local_gpu_timeout_2s_hace_fallback_inmediato(self) -> None:
+        import llm_router
+        import urllib.request
+
+        timeouts_vistos = []
+        modelos_anthropic = []
+
+        def fake_urlopen(req, timeout=None):
+            timeouts_vistos.append(timeout)
+            raise urllib.error.URLError("Connection refused")
+
+        def fake_anthropic(api_key, cuerpo):
+            modelos_anthropic.append(cuerpo["model"])
+            return respuesta_falsa({"type": "text", "text": "Resumen listo."}, stop="end_turn")
+
+        cfg = {
+            **CFG_FALSA,
+            "LOCAL_GPU_BASE_URL": "http://192.168.1.99:11434",
+            "OPENROUTER_API_KEY": "",
+        }
+        router = llm_router.RouterLLM(
+            cfg, max_usd=0.95, gasto_hoy_fn=lambda: 0.0, llamador_anthropic=fake_anthropic,
+        )
+        with mock.patch.object(urllib.request, "urlopen", side_effect=fake_urlopen):
+            resp = router.resumir_texto_corto("Texto largo del cliente sobre traduccion de libro")
+
+        self.assertEqual(timeouts_vistos, [llm_router.LOCAL_GPU_CONNECT_TIMEOUT])
+        self.assertEqual(llm_router.LOCAL_GPU_CONNECT_TIMEOUT, 2)
+        self.assertEqual(modelos_anthropic, ["claude-haiku-4-5"])
+        self.assertTrue(resp["_router"]["fallback"])
+        self.assertEqual(resp["_router"]["modelo"], "claude-haiku-4-5")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

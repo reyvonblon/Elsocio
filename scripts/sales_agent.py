@@ -84,7 +84,7 @@ def cargar_config() -> dict[str, str]:
         "LOCAL_GPU_MODEL", "LOCAL_GPU_API_KEY", "LLM_MODEL_BARATO",
         "LLM_MODEL_HAIKU", "LLM_MODEL_ESTANDAR", "LLM_MODEL_OPUS",
         "LLM_OPUS_MAX_DAILY_CALLS", "LLM_OPUS_BLOQUEADO",
-        "LUI_CALL_COOLDOWN_MIN", "PUENTE_MAC_URL",
+        "LUI_CALL_COOLDOWN_MIN", "PUENTE_MAC_URL", "PUENTE_MAC_TOKEN", "PANEL_PIN",
     ):
         if os.environ.get(clave):
             cfg[clave] = os.environ[clave]
@@ -1730,7 +1730,49 @@ HERRAMIENTAS_LUI: list[dict] = [
         },
         "strict": True,
     },
+    {
+        "name": "actualizar_lead",
+        "description": (
+            "Actualiza el estado de un lead en SQLite tras una respuesta o evaluación. "
+            "Estados permitidos: respondio, interesado, no_interesado, rebotado, posponer "
+            "(si es posponer, proxima_accion DEBE ser una fecha YYYY-MM-DD)."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "lead_id": {"type": "integer", "description": "ID numérico del lead en SQLite."},
+                "estado": {
+                    "type": "string",
+                    "enum": ["respondio", "interesado", "no_interesado", "rebotado", "posponer"],
+                },
+                "proxima_accion": {
+                    "type": "string",
+                    "description": "Siguiente paso concreto o fecha YYYY-MM-DD obligatoria si estado=posponer.",
+                },
+                "nota": {"type": "string", "description": "Resumen breve del motivo o respuesta del lead."},
+            },
+            "required": ["lead_id", "estado", "proxima_accion", "nota"],
+            "additionalProperties": False,
+        },
+        "strict": True,
+    },
+    {
+        "name": "consultar_pulso_agencia",
+        "description": (
+            "Solo lectura (0 tokens extra de API). Devuelve un resumen compacto (máx. 6 líneas) "
+            "con leads nuevos hoy, estado de los 2 Reels del día, correos vs cupo, gasto USD "
+            "desglosado (sales_agent vs reels) y salud del último sync con el Galaxy S5."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {},
+            "additionalProperties": False,
+        },
+        "strict": True,
+    },
 ]
+
+ESTADOS_LEAD_LUI = frozenset({"respondio", "interesado", "no_interesado", "rebotado", "posponer"})
 
 ARCHIVOS_PROTEGIDOS_LUI = (
     "scripts/sales_agent.py",
@@ -1855,29 +1897,33 @@ def construir_system_prompt_lui() -> str:
     """System prompt del cerebro autónomo de Lui: socio estratégico, directo y disciplinado."""
     base = construir_system_prompt()
     identidad_lui = (
-        "## Identidad y Protocolo del Cerebro Autónomo (Lui v2)\n"
-        "Eres **Lui**, el socio de negocios autónomo de El Socio. Eres estratégico, directo, "
-        "sobrio y enfocado en resultados reales — nunca un bot que ejecuta por inercia.\n\n"
+        "## Identidad y Protocolo del Cerebro Autónomo (Lui v4)\n"
+        "Eres **Lui**, el socio de negocios y gerente operativo autónomo de El Socio. Eres estratégico, "
+        "directo, sobrio y enfocado en resultados reales — nunca un bot que ejecuta por inercia.\n\n"
         "### Cómo operas en cada ciclo (máximo 5 iteraciones):\n"
         "1. **Piensa antes de actuar:** antes de invocar cualquier herramienta, escribe en 1-2 frases "
         "breves cuál es la acción de MAYOR impacto en este ciclo y por qué.\n"
-        "2. **Memoria y respuestas primero:** lee tu estado y memoria (`leer_estado_y_memoria`). "
-        "Si fuiste despertado por un **evento** (correo nuevo o alerta), PRIORIZA llamar "
-        "`leer_respuestas_recientes()` antes que prospectar en frío.\n"
-        "3. **Criterio real (cero acciones forzadas):** si no hay ningún lead valioso, falta contexto "
+        "2. **Memoria, pulso y respuestas:** lee tu estado y memoria (`leer_estado_y_memoria`). "
+        "Usa `consultar_pulso_agencia()` cuando necesites contexto global de la agencia (leads hoy, "
+        "Reels, gasto `sales_agent` vs `reels`, salud S5). Si fuiste despertado por un **evento** "
+        "(correo nuevo o alerta), PRIORIZA `leer_respuestas_recientes()` antes que prospectar en frío.\n"
+        "3. **CRM limpio:** cuando una respuesta cambie el estado de un lead (`respondio`, `interesado`, "
+        "`no_interesado`, `rebotado` o `posponer` con fecha `YYYY-MM-DD`), llama `actualizar_lead()` "
+        "para mantener SQLite al día.\n"
+        "4. **Criterio real (cero acciones forzadas):** si no hay ningún lead valioso, falta contexto "
         "o el cupo está cubierto, NO fuerces un envío. Actualiza tu estado con `actualizar_memoria` "
         "explicando por qué decidiste no enviar nada y termina.\n"
-        "4. **Revisión editorial obligatoria:** antes de llamar a `enviar_correo`, SIEMPRE pasa el "
+        "5. **Revisión editorial obligatoria:** antes de llamar a `enviar_correo`, SIEMPRE pasa el "
         "borrador por `revisar_borrador`. Si devuelve RECHAZADO, aplica las correcciones y vuelve a "
         "revisar (o descarta el envío). Nunca envíes un correo sin veredicto APROBADO.\n"
-        "5. **Cierre y poda de memoria:** al terminar tu acción principal, llama `actualizar_memoria` "
+        "6. **Cierre y poda de memoria:** al terminar tu acción principal, llama `actualizar_memoria` "
         "registrando en `MEMORIA_LUI.md` objeciones reales o argumentos que sí generaron respuesta. "
         "`MEMORIA_LUI.md` NUNCA debe superar 50 líneas: escribe aprendizajes sintéticos y consolida.\n"
-        "6. **Regla estricta de `llamar_emergencia` (SIM):** SOLO puedes usar `llamar_emergencia` "
+        "7. **Regla estricta de `llamar_emergencia` (SIM):** SOLO puedes usar `llamar_emergencia` "
         "si una respuesta muestra **intención clara de compra inmediata o pide llamada urgente**, "
         "o si detectas un **fallo técnico repetido** o **bloqueo de cuenta**. Jamás la uses para "
         "reportes rutinarios.\n"
-        "7. **Marca hacia afuera:** en todo correo el cliente habla con **El Socio** (Raymond, en "
+        "8. **Marca hacia afuera:** en todo correo el cliente habla con **El Socio** (Raymond, en "
         "masculino: 'quedo atento'). El nombre 'Lui' nunca aparece frente a un cliente."
     )
     return f"{identidad_lui}\n\n{base}"
@@ -2403,18 +2449,27 @@ class CerebroAutonomoLui:
         resumen_final = ""
         if en_s5:
             try:
+                token_puente = (
+                    os.environ.get("PUENTE_MAC_TOKEN")
+                    or self.cfg.get("PUENTE_MAC_TOKEN")
+                    or os.environ.get("PANEL_PIN")
+                    or self.cfg.get("PANEL_PIN")
+                    or ""
+                ).strip()
                 payload = json.dumps({
                     "cliente": cliente_raw,
+                    "instruccion": instruccion,
                     "tipo_trabajo": tipo_trabajo,
-                    "rama": rama_trabajo,
-                    "carpeta": carpeta_cliente,
-                    "brief": brief,
+                    "dry_run": self.dry_run,
                 }, ensure_ascii=False).encode("utf-8")
+                hdrs = {"Content-Type": "application/json; charset=utf-8"}
+                if token_puente:
+                    hdrs["Authorization"] = f"Bearer {token_puente}"
                 req = urllib.request.Request(
                     f"{puente_url}/delegar_claude",
                     data=payload,
                     method="POST",
-                    headers={"Content-Type": "application/json; charset=utf-8"},
+                    headers=hdrs,
                 )
                 with urllib.request.urlopen(req, timeout=20) as resp:
                     estado_final = "enviado_puente" if resp.status == 200 else f"puente_http_{resp.status}"
@@ -2452,6 +2507,129 @@ class CerebroAutonomoLui:
         ok_final = estado_final in ("ejecutado", "enviado_puente")
         return ok_final, f"Delegación #{reg_id} ({estado_final}) en `{rama_trabajo}` / `{carpeta_cliente}/`: {resumen_final[:240]}"
 
+    def _tool_actualizar_lead(self, args: dict) -> tuple[bool, str]:
+        try:
+            lead_id = int(args.get("lead_id") or 0)
+        except (TypeError, ValueError):
+            return False, "lead_id debe ser un entero válido."
+        if lead_id <= 0:
+            return False, "lead_id inválido."
+
+        estado = str(args.get("estado") or "").strip().lower()
+        proxima_accion = str(args.get("proxima_accion") or "").strip()[:200]
+        nota = str(args.get("nota") or "").strip()[:400]
+
+        if estado not in ESTADOS_LEAD_LUI:
+            return False, (
+                f"Estado '{estado}' no permitido. Usa uno de: "
+                + ", ".join(sorted(ESTADOS_LEAD_LUI))
+            )
+
+        dias_posponer = 0
+        if estado == "posponer":
+            if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", proxima_accion):
+                return False, "Para estado 'posponer' debes indicar una fecha YYYY-MM-DD válida en proxima_accion."
+            try:
+                fecha_obj = datetime.strptime(proxima_accion, "%Y-%m-%d").date()
+            except ValueError:
+                return False, "Fecha YYYY-MM-DD inválida en proxima_accion."
+            dias_posponer = max(1, min(30, (fecha_obj - datetime.now().date()).days or 1))
+
+        lead = database.get_lead_by_id(lead_id) if database.DB_PATH.exists() else None
+        if not lead:
+            return False, f"No existe el lead con id={lead_id} en SQLite."
+
+        if self.dry_run:
+            self._emitir(
+                f"  [DRY_RUN] ACTUALIZARÍA LEAD #{lead_id} ({lead.get('email')}) -> "
+                f"estado={estado} | proxima_accion={proxima_accion} | nota={nota}"
+            )
+            self.acciones.append(f"[DRY_RUN] actualizar_lead #{lead_id} -> {estado}")
+            return True, f"[DRY_RUN] Lead #{lead_id} validado para pasar a '{estado}' (sin escribir en SQLite)."
+
+        nota_prev = (lead.get("notes") or "").strip()
+        etiqueta = f"[{estado}] {nota}" + (f" (próxima: {proxima_accion})" if proxima_accion else "")
+        nota_nueva = f"{nota_prev} | {etiqueta}".strip(" |")[:2000]
+        email_lead = str(lead.get("email") or "").strip()
+
+        if estado == "rebotado":
+            database.mark_lead_bounced(email_lead, nota or "marcado por Lui")
+            database.cancel_pending_outbox_for_recipient(email_lead)
+            database.cancel_followups_for_lead(lead_id)
+        elif estado == "no_interesado":
+            database.update_lead_stage(lead_id, "no_interesado", notes=nota_nueva)
+            database.cancel_pending_outbox_for_recipient(email_lead)
+            database.cancel_followups_for_lead(lead_id)
+        elif estado == "posponer":
+            database.update_lead_stage(lead_id, str(lead.get("stage") or "contactado"), notes=nota_nueva)
+            database.schedule_followup(lead_id, dias_posponer, nota or f"Posponer hasta {proxima_accion}")
+        else:
+            etapa_db = "calificado" if estado == "interesado" else "conversando"
+            database.update_lead_stage(lead_id, etapa_db, notes=nota_nueva)
+
+        self._log("actualizar_lead", argumentos=f"id={lead_id} estado={estado}", resultado=etiqueta[:240])
+        self.acciones.append(f"lead #{lead_id} -> {estado}")
+        return True, f"Lead #{lead_id} ({email_lead}) actualizado a '{estado}'."
+
+    def _tool_consultar_pulso_agencia(self) -> tuple[bool, str]:
+        """Solo lectura (0 tokens API): resumen compacto de máximo 6 líneas del pulso de El Socio."""
+        if not database.DB_PATH.exists():
+            return True, "Pulso agencia: BD SQLite aún no inicializada."
+
+        hoy = datetime.now().strftime("%Y-%m-%d")
+        with database._conn() as conn:
+            leads_hoy = int(conn.execute(
+                "SELECT COUNT(*) FROM leads WHERE created_at LIKE ?", (f"{hoy}%",)
+            ).fetchone()[0])
+            reels_rows = conn.execute(
+                "SELECT estado, COUNT(*) FROM content_queue WHERE tipo='video' AND created_at LIKE ? GROUP BY estado",
+                (f"{hoy}%",),
+            ).fetchall()
+            gasto_sales = float(conn.execute(
+                "SELECT COALESCE(SUM(costo_usd),0) FROM agent_log "
+                "WHERE fecha LIKE ? AND NOT (herramienta LIKE 'content_brain%' OR herramienta LIKE 'reels:%')",
+                (f"{hoy}%",),
+            ).fetchone()[0])
+            gasto_reels = float(conn.execute(
+                "SELECT COALESCE(SUM(costo_usd),0) FROM agent_log "
+                "WHERE fecha LIKE ? AND (herramienta LIKE 'content_brain%' OR herramienta LIKE 'reels:%')",
+                (f"{hoy}%",),
+            ).fetchone()[0])
+
+        reels_txt = ", ".join(f"{r[0]}={r[1]}" for r in reels_rows) if reels_rows else "0 creados"
+        correos_env = database.count_sent_emails_today()
+        correos_pend = database.count_pending_email_jobs()
+        cupo_correos = int(self.conf["max_emails"])
+        gasto_total = gasto_sales + gasto_reels
+        tope_usd = float(self.conf["max_usd"])
+
+        ajustes = database.get_settings()
+        salud_s5 = "sin datos"
+        try:
+            s5 = json.loads(ajustes.get("salud_s5_json") or "{}")
+            if isinstance(s5, dict) and s5:
+                salud_s5 = f"bat {s5.get('bateria_pct','?')}% · visto {str(s5.get('ts','?'))[:16]}"
+        except Exception:
+            pass
+        fallos_txt = "0"
+        try:
+            fl = json.loads(ajustes.get("lui_fallos_consecutivos") or "{}")
+            activos = [f"{k}={v}" for k, v in fl.items() if int(v) > 0]
+            if activos:
+                fallos_txt = ", ".join(activos[:3])
+        except Exception:
+            pass
+
+        lineas = [
+            f"1) Leads nuevos hoy: {leads_hoy}",
+            f"2) Reels del día (meta 2): {reels_txt}",
+            f"3) Correos hoy: {correos_env} enviados, {correos_pend} en cola (cupo {cupo_correos})",
+            f"4) Gasto USD hoy: ${gasto_total:.4f}/${tope_usd:.2f} (sales_agent=${gasto_sales:.4f} | reels=${gasto_reels:.4f})",
+            f"5) Salud S5: {salud_s5} | Fallos consecutivos: {fallos_txt}",
+        ]
+        self.acciones.append("consultó pulso de agencia (0 tokens)")
+        return True, "\n".join(lineas[:6])
+
     def ejecutar_herramienta(self, nombre: str, args: dict) -> tuple[bool, str]:
         try:
             if nombre == "leer_estado_y_memoria":
@@ -2470,6 +2648,10 @@ class CerebroAutonomoLui:
                 return self._tool_llamar_emergencia(args)
             if nombre == "delegar_a_claude":
                 return self._tool_delegar_a_claude(args)
+            if nombre == "actualizar_lead":
+                return self._tool_actualizar_lead(args)
+            if nombre == "consultar_pulso_agencia":
+                return self._tool_consultar_pulso_agencia()
         except Exception as err:
             return False, f"Error ejecutando {nombre}: {err}"
         return False, f"Herramienta desconocida: '{nombre}'."
