@@ -2474,6 +2474,134 @@ class TestCerebroAutonomoLui(BaseConBDTemporal):
         self.assertTrue(dec_err["despertar"])
         self.assertIn("evento_fallos_criticos", str(dec_err["motivo"]))
 
+    def test_unseen_ya_en_imap_procesados_no_despierta_a_lui(self) -> None:
+        import imaplib
+        import socio_cerebro
+        from zoneinfo import ZoneInfo
+
+        self.crear_lead("vip@cliente.com", stage="contactado", mercado="ES")
+        msg_id = "<msg-ya-visto-001@cliente.com>"
+        database.mark_imap_processed(msg_id)
+
+        raw_header = (
+            b"From: Cliente VIP <vip@cliente.com>\r\n"
+            b"Message-ID: <msg-ya-visto-001@cliente.com>\r\n\r\n"
+        )
+
+        class FakeIMAPUnseen:
+            def __enter__(self):
+                return self
+            def __exit__(self, *a):
+                return False
+            def login(self, u, p):
+                return ("OK", [])
+            def select(self, box, readonly=False):
+                return ("OK", [b"1"])
+            def search(self, *a):
+                return ("OK", [b"1"])
+            def fetch(self, num, cmd):
+                return ("OK", [(b"1 (BODY[HEADER.FIELDS (FROM MESSAGE-ID)] {80})", raw_header)])
+
+        cfg = {**CFG_FALSA, "SMTP_USER": "elsocio@gmail.com", "SMTP_PASS": "x", "IMAP_HOST": "imap.gmail.com"}
+        with mock.patch.object(imaplib, "IMAP4_SSL", return_value=FakeIMAPUnseen()):
+            hay, remitentes = socio_cerebro.hay_correo_no_leido_de_lead(cfg)
+            self.assertFalse(hay)
+            self.assertEqual(remitentes, [])
+
+            dec = socio_cerebro.evaluar_disparo_lui_cero_tokens(
+                cfg,
+                {"lui_ultima_ventana": "2026-12-05 09:00"},
+                ahora_co=datetime(2026, 12, 5, 11, 0, tzinfo=ZoneInfo("America/Bogota")),
+            )
+        self.assertFalse(dec["despertar"])
+        self.assertEqual(dec["motivo"], "Sin novedades (0 tokens)")
+
+    def test_leer_respuestas_recientes_registra_y_marca_seen_fuera_de_dry_run(self) -> None:
+        import imaplib
+
+        self.crear_lead("autor2@libro.com", stage="contactado", mercado="ES")
+        raw_email = (
+            b"From: Autor <autor2@libro.com>\r\n"
+            b"Message-ID: <resp-real-99@libro.com>\r\n"
+            b"Subject: Re: traduccion\r\n"
+            b"Date: Sat, 06 Dec 2026 10:00:00 -0500\r\n"
+            b"Content-Type: text/plain; charset=utf-8\r\n\r\n"
+            b"Hola, me interesa agendar una llamada hoy.\r\n"
+        )
+
+        class FakeIMAPProd:
+            def __init__(self):
+                self.stored = []
+            def __enter__(self):
+                return self
+            def __exit__(self, *a):
+                return False
+            def login(self, u, p):
+                return ("OK", [])
+            def select(self, box, readonly=False):
+                return ("OK", [b"1"])
+            def search(self, *a):
+                return ("OK", [b"7"])
+            def fetch(self, num, cmd):
+                return ("OK", [(b"7 (BODY[] {120})", raw_email)])
+            def store(self, num, action, flags):
+                self.stored.append((num, action, flags))
+                return ("OK", [])
+
+        fake = FakeIMAPProd()
+        cfg = {**CFG_FALSA, "SMTP_USER": "elsocio@gmail.com", "SMTP_PASS": "x", "IMAP_HOST": "imap.gmail.com"}
+        cerebro = sales_agent.CerebroAutonomoLui(
+            cfg, dry_run=False, memoria_path=self.memoria_md, estado_path=self.estado_md, verbose=False,
+        )
+        with mock.patch.object(imaplib, "IMAP4_SSL", return_value=fake):
+            ok, _ = cerebro.ejecutar_herramienta("leer_respuestas_recientes", {"limite": 5})
+
+        self.assertTrue(ok)
+        self.assertTrue(database.is_imap_processed("<resp-real-99@libro.com>"))
+        self.assertEqual(fake.stored, [(b"7", "+FLAGS", "\\Seen")])
+
+    def test_llamar_emergencia_cooldown_bloquea_y_permite_al_expirar(self) -> None:
+        import time
+        import alertas_lui
+
+        with mock.patch.dict(os.environ, {"LUI_CALL_COOLDOWN_MIN": "60"}):
+            with mock.patch.object(
+                alertas_lui, "llamar_emergencia_raymond",
+                return_value={"ok": True, "numero": "+573001112233"},
+            ) as m_sim:
+                # 1) Primera llamada real -> pasa y guarda timestamp en SQLite
+                ok1, msg1 = self._cerebro(dry_run=False).ejecutar_herramienta(
+                    "llamar_emergencia", {"motivo": "Lead listo para comprar ya"},
+                )
+                self.assertTrue(ok1)
+                self.assertEqual(m_sim.call_count, 1)
+
+                # 2) Segunda llamada inmediata dentro de los 60 min -> BLOQUEADA por COOLDOWN_ACTIVO
+                ok2, msg2 = self._cerebro(dry_run=False).ejecutar_herramienta(
+                    "llamar_emergencia", {"motivo": "Reintento inmediato"},
+                )
+                self.assertFalse(ok2)
+                self.assertIn("COOLDOWN_ACTIVO", msg2)
+                self.assertEqual(m_sim.call_count, 1)
+
+                # 3) En DRY_RUN=true también simula el bloqueo del cooldown sin tocar SQLite ni SIM
+                ts_guardado = database.get_settings().get("lui_ultima_llamada_sim_ts")
+                ok_dry, msg_dry = self._cerebro(dry_run=True).ejecutar_herramienta(
+                    "llamar_emergencia", {"motivo": "Prueba dry run"},
+                )
+                self.assertFalse(ok_dry)
+                self.assertIn("COOLDOWN_ACTIVO", msg_dry)
+                self.assertEqual(database.get_settings().get("lui_ultima_llamada_sim_ts"), ts_guardado)
+                self.assertEqual(m_sim.call_count, 1)
+
+                # 4) Expira el cooldown (hace 65 minutos) -> permite llamar otra vez
+                database.update_settings({"lui_ultima_llamada_sim_ts": str(time.time() - 65 * 60)})
+                ok3, msg3 = self._cerebro(dry_run=False).ejecutar_herramienta(
+                    "llamar_emergencia", {"motivo": "Nueva emergencia tras expirar cooldown"},
+                )
+                self.assertTrue(ok3)
+                self.assertEqual(m_sim.call_count, 2)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

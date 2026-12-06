@@ -37,6 +37,10 @@ CREATE TABLE IF NOT EXISTS processed_replies (
     message_id TEXT PRIMARY KEY, sender_email TEXT, intent TEXT,
     snippet TEXT, processed_at TEXT
 );
+CREATE TABLE IF NOT EXISTS imap_procesados (
+    message_id TEXT PRIMARY KEY,
+    processed_at TEXT
+);
 CREATE TABLE IF NOT EXISTS landing_messages (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     message_id TEXT UNIQUE, mensaje TEXT, estado TEXT DEFAULT 'nuevo',
@@ -896,6 +900,32 @@ def record_processed_reply(message_id: str, sender_email: str, intent: str, snip
             "INSERT OR IGNORE INTO processed_replies (message_id, sender_email, intent, snippet, processed_at) "
             "VALUES (?,?,?,?,?)",
             (message_id, sender_email, intent, snippet, _now()),
+        )
+
+
+def is_imap_processed(message_id: str) -> bool:
+    mid = (message_id or "").strip()
+    if not mid:
+        return False
+    try:
+        with _conn() as conn:
+            row = conn.execute("SELECT 1 FROM imap_procesados WHERE message_id=?", (mid,)).fetchone()
+            return row is not None
+    except Exception:
+        return False
+
+
+def mark_imap_processed(message_id: str) -> None:
+    mid = (message_id or "").strip()
+    if not mid:
+        return
+    with _conn() as conn:
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS imap_procesados (message_id TEXT PRIMARY KEY, processed_at TEXT)"
+        )
+        conn.execute(
+            "INSERT OR IGNORE INTO imap_procesados (message_id, processed_at) VALUES (?, ?)",
+            (mid, _now()),
         )
 
 

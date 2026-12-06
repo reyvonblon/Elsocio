@@ -217,6 +217,8 @@ def ventana_activa_colombia(ahora_co: datetime, ultima_ventana: str = "") -> str
 
 def hay_correo_no_leido_de_lead(cfg: dict) -> tuple[bool, list[str]]:
     """Revisión ligera de 0 tokens (solo lectura PEEK) sobre correos UNSEEN de leads en SQLite."""
+    import email as _email_mod  # noqa: PLC0415
+
     user = (cfg.get("SMTP_USER") or "").strip()
     password = (cfg.get("SMTP_PASS") or "").strip()
     imap_host = (cfg.get("IMAP_HOST") or "").strip() or (
@@ -233,11 +235,14 @@ def hay_correo_no_leido_de_lead(cfg: dict) -> tuple[bool, list[str]]:
             if st != "OK" or not data or not data[0]:
                 return False, []
             for num in reversed(data[0].split()[-20:]):
-                fst, fdata = imap.fetch(num, "(BODY.PEEK[HEADER.FIELDS (FROM)])")
+                fst, fdata = imap.fetch(num, "(BODY.PEEK[HEADER.FIELDS (FROM MESSAGE-ID)])")
                 if fst != "OK" or not fdata or not isinstance(fdata[0], tuple):
                     continue
-                cab = fdata[0][1].decode("utf-8", errors="ignore")
-                _, remitente = parseaddr(cab.split(":", 1)[1] if ":" in cab else cab)
+                msg = _email_mod.message_from_bytes(fdata[0][1])
+                msg_id = (msg.get("Message-ID") or "").strip() or f"imap-{num.decode(errors='ignore')}"
+                if database.is_imap_processed(msg_id):
+                    continue
+                _, remitente = parseaddr(msg.get("From") or "")
                 remitente = remitente.strip().lower()
                 if remitente and remitente != user.lower() and database.get_lead_by_email(remitente):
                     hallados.append(remitente)

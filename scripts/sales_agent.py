@@ -2179,6 +2179,14 @@ class CerebroAutonomoLui:
                         "fecha": (msg.get("Date") or "")[:40],
                         "cuerpo": limpiar_cuerpo_respuesta(cuerpo_raw, max_chars=MAX_CHARS_RESPUESTA),
                     })
+                    if not self.dry_run:
+                        msg_id = (msg.get("Message-ID") or "").strip() or f"imap-{msg_num.decode(errors='ignore')}"
+                        if database.DB_PATH.exists():
+                            database.mark_imap_processed(msg_id)
+                        try:
+                            imap.store(msg_num, "+FLAGS", "\\Seen")
+                        except Exception:
+                            pass
         except Exception as err:
             return False, f"Error consultando IMAP: {err}"
 
@@ -2222,10 +2230,39 @@ class CerebroAutonomoLui:
         self.acciones.append("memoria y estado actualizados")
         return True, "ESTADO_LUI.md y MEMORIA_LUI.md actualizados (memoria podada <= 50 líneas)."
 
+    def _cooldown_llamada_min(self) -> int:
+        raw = (os.environ.get("LUI_CALL_COOLDOWN_MIN") or self.cfg.get("LUI_CALL_COOLDOWN_MIN") or "60").strip()
+        try:
+            return max(1, int(raw))
+        except ValueError:
+            return 60
+
     def _tool_llamar_emergencia(self, args: dict) -> tuple[bool, str]:
         motivo = (args.get("motivo") or "").strip()[:200]
         if not motivo:
             return False, "Debes indicar un motivo concreto para la llamada de emergencia."
+
+        cooldown_min = self._cooldown_llamada_min()
+        ahora = time.time()
+        ultima_ts = 0.0
+        if database.DB_PATH.exists():
+            try:
+                raw_ts = (database.get_settings().get("lui_ultima_llamada_sim_ts") or "").strip()
+                ultima_ts = float(raw_ts) if raw_ts else 0.0
+            except Exception:
+                ultima_ts = 0.0
+
+        if ultima_ts > 0.0 and (ahora - ultima_ts) < cooldown_min * 60:
+            hace_min = max(0, int((ahora - ultima_ts) // 60))
+            aviso = (
+                f"COOLDOWN_ACTIVO: ya se realizó una llamada hace {hace_min} min. "
+                "Registra el incidente en ESTADO_LUI.md sin reintentar."
+            )
+            if self.dry_run:
+                self._emitir(f"  [DRY_RUN] {aviso}")
+            self._log("llamar_emergencia", argumentos=motivo, resultado=aviso, bloqueado="cooldown_sim")
+            self.acciones.append(f"llamada SIM bloqueada ({hace_min}/{cooldown_min} min)")
+            return False, aviso
 
         if self.dry_run:
             self._emitir(f"  [DRY_RUN] ACTIVARÍA LLAMADA DE EMERGENCIA POR SIM | Motivo: {motivo}")
@@ -2238,6 +2275,11 @@ class CerebroAutonomoLui:
         self._log("llamar_emergencia", argumentos=motivo, resultado=json.dumps(res, ensure_ascii=False))
         self.acciones.append(f"llamada SIM: {res}")
         if res.get("ok"):
+            if database.DB_PATH.exists():
+                try:
+                    database.update_settings({"lui_ultima_llamada_sim_ts": str(ahora)})
+                except Exception:
+                    pass
             return True, f"Llamada de emergencia activada hacia {res.get('numero')}."
         return False, f"No se pudo activar la llamada SIM: {res.get('motivo') or res.get('stderr') or 'error'}."
 
