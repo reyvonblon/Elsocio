@@ -33,13 +33,16 @@ from __future__ import annotations
 
 import argparse
 import fcntl
+import imaplib
 import json
 import os
 import sys
 import tempfile
 import time
 from datetime import date, datetime
+from email.utils import parseaddr
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 LOCK_PATH = PROJECT_ROOT / "data" / "cerebro_autonomo.lock"
@@ -195,6 +198,142 @@ def _resumir_latido(reporte: dict[str, object]) -> dict[str, object]:
     }
 
 
+# ------------------------------------------------------------------ vigilante de 0 tokens (Lui v2)
+
+VENTANAS_VENTAS_CO = ("09:00", "13:30", "17:00")
+TZ_COLOMBIA = ZoneInfo("America/Bogota")
+MODULOS_CRITICOS_FALLOS = ("respuestas_imap", "despacho_smtp", "prospeccion", "token_ig", "agente_ventas")
+
+
+def ventana_activa_colombia(ahora_co: datetime, ultima_ventana: str = "") -> str:
+    """Devuelve 'YYYY-MM-DD HH:MM' si toca disparar una ventana fija que aún no corrió hoy."""
+    hhmm = ahora_co.strftime("%H:%M")
+    alcanzadas = [v for v in VENTANAS_VENTAS_CO if hhmm >= v]
+    if not alcanzadas:
+        return ""
+    clave = f"{ahora_co.strftime('%Y-%m-%d')} {alcanzadas[-1]}"
+    return "" if (ultima_ventana or "").strip() == clave else clave
+
+
+def hay_correo_no_leido_de_lead(cfg: dict) -> tuple[bool, list[str]]:
+    """Revisión ligera de 0 tokens (solo lectura PEEK) sobre correos UNSEEN de leads en SQLite."""
+    user = (cfg.get("SMTP_USER") or "").strip()
+    password = (cfg.get("SMTP_PASS") or "").strip()
+    imap_host = (cfg.get("IMAP_HOST") or "").strip() or (
+        "imap.gmail.com" if "gmail" in (cfg.get("SMTP_HOST") or "").lower() else ""
+    )
+    if not (user and password and imap_host) or not database.DB_PATH.exists():
+        return False, []
+    hallados: list[str] = []
+    try:
+        with imaplib.IMAP4_SSL(imap_host, 993, timeout=12) as imap:
+            imap.login(user, password)
+            imap.select("INBOX", readonly=True)
+            st, data = imap.search(None, "UNSEEN")
+            if st != "OK" or not data or not data[0]:
+                return False, []
+            for num in reversed(data[0].split()[-20:]):
+                fst, fdata = imap.fetch(num, "(BODY.PEEK[HEADER.FIELDS (FROM)])")
+                if fst != "OK" or not fdata or not isinstance(fdata[0], tuple):
+                    continue
+                cab = fdata[0][1].decode("utf-8", errors="ignore")
+                _, remitente = parseaddr(cab.split(":", 1)[1] if ":" in cab else cab)
+                remitente = remitente.strip().lower()
+                if remitente and remitente != user.lower() and database.get_lead_by_email(remitente):
+                    hallados.append(remitente)
+    except Exception:
+        return False, []
+    return bool(hallados), hallados
+
+
+def _leer_fallos_consecutivos(ajustes: dict) -> dict[str, int]:
+    crudo = (ajustes or {}).get("lui_fallos_consecutivos") or ""
+    if not crudo:
+        return {}
+    try:
+        dato = json.loads(crudo)
+        if isinstance(dato, dict):
+            return {str(k): int(v) for k, v in dato.items()}
+    except Exception:
+        pass
+    return {}
+
+
+def actualizar_fallos_consecutivos(reporte: dict[str, object], ajustes: dict) -> dict[str, int]:
+    """Actualiza el contador de fallos consecutivos por módulo crítico en SQLite."""
+    conteo = _leer_fallos_consecutivos(ajustes)
+    for mod in MODULOS_CRITICOS_FALLOS:
+        if mod not in reporte:
+            continue
+        val = reporte.get(mod)
+        if isinstance(val, dict) and val.get("error"):
+            conteo[mod] = int(conteo.get(mod, 0)) + 1
+        else:
+            conteo[mod] = 0
+    try:
+        database.update_settings({"lui_fallos_consecutivos": json.dumps(conteo, ensure_ascii=False)})
+    except Exception:
+        pass
+    return conteo
+
+
+def evaluar_disparo_lui_cero_tokens(
+    cfg: dict,
+    ajustes: dict,
+    *,
+    reporte_imap: dict | None = None,
+    fallos_consecutivos: dict[str, int] | None = None,
+    ahora_co: datetime | None = None,
+) -> dict[str, object]:
+    """Vigilante 100% Python (0 tokens): decide si despertar a Lui o seguir en guardia."""
+    ahora = ahora_co or datetime.now(TZ_COLOMBIA)
+    ventana = ventana_activa_colombia(ahora, str((ajustes or {}).get("lui_ultima_ventana") or ""))
+    if ventana:
+        return {
+            "despertar": True,
+            "motivo": f"ventana_fija:{ventana}",
+            "ventana": ventana,
+            "instruccion": f"Ventana fija de ventas ({ventana} hora Colombia). Prioriza la acción comercial de mayor impacto.",
+        }
+
+    # Despertar por evento (a): correo nuevo de un lead registrado
+    matched_imap = int((reporte_imap or {}).get("matched") or 0) if isinstance(reporte_imap, dict) else 0
+    hay_unseen, remitentes = hay_correo_no_leido_de_lead(cfg)
+    if matched_imap > 0 or hay_unseen:
+        detalle = ", ".join(remitentes[:3]) if remitentes else f"{matched_imap} respuesta(s) IMAP"
+        return {
+            "despertar": True,
+            "motivo": f"evento_correo_lead:{detalle}",
+            "ventana": "",
+            "instruccion": (
+                f"EVENTO URGENTE: llegó correo nuevo de un lead ({detalle}). "
+                "Prioriza llamar `leer_respuestas_recientes()` antes que prospectar en frío."
+            ),
+        }
+
+    # Despertar por evento (b): > 2 fallos consecutivos en un módulo crítico
+    fallos = fallos_consecutivos if fallos_consecutivos is not None else _leer_fallos_consecutivos(ajustes)
+    criticos = {m: n for m, n in fallos.items() if int(n) > 2}
+    if criticos:
+        detalle = ", ".join(f"{m}={n}" for m, n in criticos.items())
+        return {
+            "despertar": True,
+            "motivo": f"evento_fallos_criticos:{detalle}",
+            "ventana": "",
+            "instruccion": (
+                f"EVENTO TÉCNICO: más de 2 fallos consecutivos detectados ({detalle}). "
+                "Evalúa si corresponde `llamar_emergencia` y registra en `ESTADO_LUI.md`."
+            ),
+        }
+
+    return {
+        "despertar": False,
+        "motivo": "Sin novedades (0 tokens)",
+        "ventana": "",
+        "instruccion": "",
+    }
+
+
 def correr_latido_autonomo(*, dry_run: bool = False, sin_contenido: bool = False) -> dict[str, object]:
     if dry_run:
         return diagnostico_en_seco()
@@ -247,11 +386,30 @@ def correr_latido_autonomo(*, dry_run: bool = False, sin_contenido: bool = False
             reporte["respuestas_imap"] = _ejecutar_seguro(autopilot_dispatcher.sync_imap_replies)
             reporte["landing"] = _ejecutar_seguro(autopilot_dispatcher.sync_landing_messages)
 
-            # 3, 4 y 5: Prospección, redacción comercial y envío SMTP en ventana horaria.
-            _marcar_paso("Revisando prospección y agente comercial")
+            # 3, 4 y 5: Prospección + Vigilante de 0 tokens para Lui v2 + envío SMTP.
+            _marcar_paso("Evaluando vigilante 0 tokens y agente comercial")
             reporte["prospeccion"] = _ejecutar_seguro(autopilot_dispatcher.ensure_daily_pipeline)
-            if autopilot_dispatcher._tiene_anthropic_key(cfg):
-                reporte["agente_ventas"] = _ejecutar_seguro(autopilot_dispatcher.run_sales_agent_cycle)
+            fallos_actuales = actualizar_fallos_consecutivos(reporte, ajustes)
+
+            decision_lui = evaluar_disparo_lui_cero_tokens(
+                cfg,
+                ajustes,
+                reporte_imap=reporte.get("respuestas_imap") if isinstance(reporte.get("respuestas_imap"), dict) else None,
+                fallos_consecutivos=fallos_actuales,
+            )
+            if not decision_lui["despertar"]:
+                log.info("Sin novedades (0 tokens)")
+                reporte["agente_ventas"] = {"ran": False, "motivo": "Sin novedades (0 tokens)"}
+            elif autopilot_dispatcher._tiene_anthropic_key(cfg):
+                import sales_agent  # noqa: PLC0415
+
+                cerebro_lui = sales_agent.CerebroAutonomoLui(cfg, verbose=False)
+                reporte["agente_ventas"] = _ejecutar_seguro(
+                    cerebro_lui.correr_ciclo,
+                    instruccion_extra=str(decision_lui["instruccion"]),
+                )
+                if decision_lui["ventana"]:
+                    database.update_settings({"lui_ultima_ventana": str(decision_lui["ventana"])})
             else:
                 reporte["agente_ventas"] = {"ran": False, "reason": "sin_api_key"}
 
@@ -287,6 +445,11 @@ def correr_latido_autonomo(*, dry_run: bool = False, sin_contenido: bool = False
                     "omitido": "sin_contenido_flag" if sin_contenido else "fuera_de_ventana_horaria"
                 }
 
+            # Guarda contra piezas atascadas en silencio (>48 h en 'generado'): solo avisa en el log.
+            reporte["cola_estancada"] = _ejecutar_seguro(
+                ig_publisher.vigilar_cola_estancada, latido_id=LATIDO_ID,
+            )
+
             # 8: Resultados reales de mercado (silencios vencidos + comentarios reales IG) + panel.
             _marcar_paso("Sincronizando métricas y panel")
             reporte["silencios_correo"] = _ejecutar_seguro(
@@ -311,6 +474,7 @@ def correr_latido_autonomo(*, dry_run: bool = False, sin_contenido: bool = False
                 # Deja al S5 con copia fresca (<=15 min vieja): si la Mac se apaga de
                 # repente, el S5 toma el control sin perder lo que pasó en este latido.
                 reporte["sync_s5_push"] = _ejecutar_seguro(sync_s5.empujar_a_s5, database.DB_PATH)
+            actualizar_fallos_consecutivos(reporte, database.get_settings())
             return reporte
         finally:
             resumen = _resumir_latido(reporte)

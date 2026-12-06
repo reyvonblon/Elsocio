@@ -1563,6 +1563,10 @@ class AgenteVentas:
 
 # ------------------------------------------------------------------ cerebro autónomo de Lui (v2)
 
+MAX_LINEAS_MEMORIA_LUI = 50
+MAX_RESPUESTAS_RECIENTES = 5
+MAX_CHARS_RESPUESTA = 400
+
 HERRAMIENTAS_LUI: list[dict] = [
     {
         "name": "leer_estado_y_memoria",
@@ -1588,7 +1592,27 @@ HERRAMIENTAS_LUI: list[dict] = [
             "properties": {
                 "limite": {
                     "type": "integer",
-                    "description": "Cantidad máxima de leads por grupo (entre 1 y 10).",
+                    "description": "Cantidad máxima de leads por grupo (entre 1 y 5).",
+                },
+            },
+            "required": [],
+            "additionalProperties": False,
+        },
+        "strict": True,
+    },
+    {
+        "name": "leer_respuestas_recientes",
+        "description": (
+            "Consulta el buzón IMAP buscando respuestas recientes de leads registrados en SQLite "
+            "o respuestas a hilos enviados por El Socio. Devuelve máximo 5 respuestas compactas "
+            "(remitente, asunto, fecha y cuerpo limpio <= 400 caracteres)."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "limite": {
+                    "type": "integer",
+                    "description": "Cantidad máxima de respuestas a devolver (entre 1 y 5).",
                 },
             },
             "required": [],
@@ -1642,7 +1666,7 @@ HERRAMIENTAS_LUI: list[dict] = [
         "name": "actualizar_memoria",
         "description": (
             "Actualiza ESTADO_LUI.md con lo hecho y pendiente en este ciclo, y registra "
-            "en MEMORIA_LUI.md un aprendizaje nuevo si aplica."
+            "en MEMORIA_LUI.md un aprendizaje nuevo consolidado (MEMORIA_LUI.md nunca supera 50 líneas)."
         ),
         "input_schema": {
             "type": "object",
@@ -1653,7 +1677,7 @@ HERRAMIENTAS_LUI: list[dict] = [
                 },
                 "aprendizaje": {
                     "type": "string",
-                    "description": "Aprendizaje concreto o error a evitar (vacío si no hay nada nuevo).",
+                    "description": "Aprendizaje concreto, objeción real o argumento ganador (vacío si no hay nada nuevo).",
                 },
             },
             "required": ["nuevo_estado", "aprendizaje"],
@@ -1665,8 +1689,8 @@ HERRAMIENTAS_LUI: list[dict] = [
         "name": "llamar_emergencia",
         "description": (
             "Activa una llamada telefónica real a Raymond desde la SIM del Galaxy S5. "
-            "SOLO usar ante fallo técnico repetido, bloqueo de cuenta o lead de alto valor "
-            "que requiera intervención humana inmediata."
+            "SOLO usar si hay intención clara de compra inmediata, pedido de llamada urgente, "
+            "fallo técnico repetido o bloqueo de cuenta."
         ),
         "input_schema": {
             "type": "object",
@@ -1712,6 +1736,81 @@ def _huella_borrador(texto: str) -> str:
     return hashlib.sha256(normalizado.encode("utf-8")).hexdigest()[:24]
 
 
+_RE_CORTE_CITA = re.compile(
+    r"^(?:"
+    r"el\s+.{4,80}\s+escribi[oó]:|"
+    r"on\s+.{4,80}\s+wrote:|"
+    r"-{2,}\s*(?:original message|mensaje original|forwarded message)\s*-{2,}|"
+    r"(?:from|de):\s+.+@.+|"
+    r"--\s*$|"
+    r"enviado desde mi\b|"
+    r"sent from my\b|"
+    r"obtener outlook\b|"
+    r"get outlook\b"
+    r")",
+    re.IGNORECASE,
+)
+
+
+_RE_CORTE_INLINE = re.compile(
+    r"(?:\s+(?:on\s+.{4,80}\s+wrote:|el\s+.{4,80}\s+escribi[oó]:|-{2,}\s*(?:original message|mensaje original)\s*-{2,}|enviado desde mi\b|sent from my\b))",
+    re.IGNORECASE,
+)
+
+
+def limpiar_cuerpo_respuesta(texto: str, max_chars: int = MAX_CHARS_RESPUESTA) -> str:
+    """Limpia hilos citados y firmas largas y trunca a `max_chars` (400 por defecto)."""
+    lineas_limpias: list[str] = []
+    for raw in (texto or "").replace("\r\n", "\n").splitlines():
+        s = raw.strip()
+        if not s:
+            if lineas_limpias and lineas_limpias[-1] != "":
+                lineas_limpias.append("")
+            continue
+        if s.startswith(">"):
+            break
+        if _RE_CORTE_CITA.match(s):
+            break
+        lineas_limpias.append(s)
+    limpio = re.sub(r"\n{3,}", "\n\n", "\n".join(lineas_limpias)).strip()
+    m_inline = _RE_CORTE_INLINE.search(limpio)
+    if m_inline:
+        limpio = limpio[: m_inline.start()].strip()
+    limpio = re.sub(r"[ \t]{2,}", " ", limpio)
+    if len(limpio) <= max_chars:
+        return limpio
+    return limpio[: max(1, max_chars - 1)].rstrip() + "…"
+
+
+def _podar_memoria_md(contenido: str, max_lineas: int = MAX_LINEAS_MEMORIA_LUI) -> str:
+    """Garantiza que MEMORIA_LUI.md nunca supere `max_lineas` (50) consolidando líneas viejas."""
+    lineas = (contenido or "").splitlines()
+    if len(lineas) <= max_lineas:
+        return "\n".join(lineas).rstrip() + "\n"
+
+    # Conserva encabezados/reglas fijas al inicio y los aprendizajes más recientes al final.
+    indice_hist = -1
+    for i, ln in enumerate(lineas):
+        if ln.strip().lower().startswith("## historial de aprendizajes"):
+            indice_hist = i
+            break
+
+    if indice_hist != -1:
+        prefijo = lineas[: indice_hist + 1]
+        entradas = [ln for ln in lineas[indice_hist + 1 :] if ln.strip()]
+        espacio = max(1, max_lineas - len(prefijo) - 1)
+        if len(entradas) > espacio:
+            descartadas = len(entradas) - espacio
+            resumen = f"- [consolidado] {descartadas} aprendizaje(s) antiguo(s) compactado(s)."
+            recortadas = prefijo + [resumen] + entradas[-espacio:]
+            return "\n".join(recortadas[:max_lineas]).rstrip() + "\n"
+
+    # Fallback general: primeras 12 líneas de cabecera + las más recientes hasta max_lineas.
+    cabecera = lineas[: min(12, max_lineas // 3)]
+    resto = max(1, max_lineas - len(cabecera))
+    return "\n".join(cabecera + lineas[-resto:]).rstrip() + "\n"
+
+
 def construir_system_prompt_lui() -> str:
     """System prompt del cerebro autónomo de Lui: socio estratégico, directo y disciplinado."""
     base = construir_system_prompt()
@@ -1722,19 +1821,22 @@ def construir_system_prompt_lui() -> str:
         "### Cómo operas en cada ciclo (máximo 5 iteraciones):\n"
         "1. **Piensa antes de actuar:** antes de invocar cualquier herramienta, escribe en 1-2 frases "
         "breves cuál es la acción de MAYOR impacto en este ciclo y por qué.\n"
-        "2. **Memoria primero:** lee tu estado y memoria (`leer_estado_y_memoria`) y revisa los leads "
-        "pendientes (`obtener_leads_pendientes`) antes de decidir.\n"
+        "2. **Memoria y respuestas primero:** lee tu estado y memoria (`leer_estado_y_memoria`). "
+        "Si fuiste despertado por un **evento** (correo nuevo o alerta), PRIORIZA llamar "
+        "`leer_respuestas_recientes()` antes que prospectar en frío.\n"
         "3. **Criterio real (cero acciones forzadas):** si no hay ningún lead valioso, falta contexto "
         "o el cupo está cubierto, NO fuerces un envío. Actualiza tu estado con `actualizar_memoria` "
         "explicando por qué decidiste no enviar nada y termina.\n"
         "4. **Revisión editorial obligatoria:** antes de llamar a `enviar_correo`, SIEMPRE pasa el "
         "borrador por `revisar_borrador`. Si devuelve RECHAZADO, aplica las correcciones y vuelve a "
         "revisar (o descarta el envío). Nunca envíes un correo sin veredicto APROBADO.\n"
-        "5. **Cierre limpio:** al terminar tu acción principal, llama `actualizar_memoria` para dejar "
-        "trazabilidad clara de lo que hiciste, qué quedó pendiente y cualquier aprendizaje útil.\n"
+        "5. **Cierre y poda de memoria:** al terminar tu acción principal, llama `actualizar_memoria` "
+        "registrando en `MEMORIA_LUI.md` objeciones reales o argumentos que sí generaron respuesta. "
+        "`MEMORIA_LUI.md` NUNCA debe superar 50 líneas: escribe aprendizajes sintéticos y consolida.\n"
         "6. **Regla estricta de `llamar_emergencia` (SIM):** SOLO puedes usar `llamar_emergencia` "
-        "si detectas un **fallo técnico repetido**, un **bloqueo de cuenta** o un **lead de alto valor "
-        "que requiere intervención humana inmediata**. Jamás la uses para reportes rutinarios.\n"
+        "si una respuesta muestra **intención clara de compra inmediata o pide llamada urgente**, "
+        "o si detectas un **fallo técnico repetido** o **bloqueo de cuenta**. Jamás la uses para "
+        "reportes rutinarios.\n"
         "7. **Marca hacia afuera:** en todo correo el cliente habla con **El Socio** (Raymond, en "
         "masculino: 'quedo atento'). El nombre 'Lui' nunca aparece frente a un cliente."
     )
@@ -2016,6 +2118,77 @@ class CerebroAutonomoLui:
         self.acciones.append(f"correo encolado (job {job_id}) a {destinatario}")
         return True, f"Correo encolado correctamente (job {job_id}) para {destinatario}."
 
+    def _tool_leer_respuestas_recientes(self, args: dict) -> tuple[bool, str]:
+        import email as _email_mod  # noqa: PLC0415
+        import imaplib as _imaplib  # noqa: PLC0415
+        from email.utils import parseaddr as _parseaddr  # noqa: PLC0415
+
+        limite = max(1, min(MAX_RESPUESTAS_RECIENTES, int(args.get("limite") or MAX_RESPUESTAS_RECIENTES)))
+        user = (self.cfg.get("SMTP_USER") or "").strip()
+        password = (self.cfg.get("SMTP_PASS") or "").strip()
+        imap_host = (self.cfg.get("IMAP_HOST") or "").strip() or (
+            "imap.gmail.com" if "gmail" in (self.cfg.get("SMTP_HOST") or "").lower() else ""
+        )
+        if not (user and password and imap_host):
+            return True, json.dumps({"respuestas": [], "nota": "IMAP no configurado en .env"}, ensure_ascii=False)
+
+        # Conjunto de destinatarios a los que ya les escribimos en outbox (para detectar hilos)
+        enviados: set[str] = set()
+        if database.DB_PATH.exists():
+            try:
+                with database._conn() as conn:
+                    rows = conn.execute("SELECT DISTINCT LOWER(TRIM(recipient)) FROM outbox").fetchall()
+                    enviados = {str(r[0] or "").strip().lower() for r in rows if r and r[0]}
+            except Exception:
+                enviados = set()
+
+        respuestas: list[dict[str, str]] = []
+        try:
+            with _imaplib.IMAP4_SSL(imap_host, 993, timeout=15) as imap:
+                imap.login(user, password)
+                # En DRY_RUN=true (y en general para no alterar estado), solo lectura + BODY.PEEK[]
+                imap.select("INBOX", readonly=True if self.dry_run else False)
+                status, data = imap.search(None, "ALL")
+                if status != "OK" or not data or not data[0]:
+                    return True, json.dumps({"respuestas": [], "modo_peek": self.dry_run}, ensure_ascii=False)
+                msg_ids = data[0].split()[-30:]
+                fetch_cmd = "(BODY.PEEK[])" if self.dry_run else "(BODY.PEEK[])"
+                for msg_num in reversed(msg_ids):
+                    if len(respuestas) >= limite:
+                        break
+                    st, msg_data = imap.fetch(msg_num, fetch_cmd)
+                    if st != "OK" or not msg_data or not isinstance(msg_data[0], tuple):
+                        continue
+                    msg = _email_mod.message_from_bytes(msg_data[0][1])
+                    _, remitente = _parseaddr(msg.get("From") or "")
+                    remitente = remitente.strip().lower()
+                    if not remitente or remitente == user.lower():
+                        continue
+                    lead = database.get_lead_by_email(remitente) if database.DB_PATH.exists() else None
+                    asunto = autopilot_dispatcher._decode_mime_header(msg.get("Subject") or "")
+                    es_hilo_nuestro = remitente in enviados or asunto.lower().startswith(("re:", "rv:", "fwd:"))
+                    if not lead and not es_hilo_nuestro:
+                        continue
+                    cuerpo_raw = autopilot_dispatcher._extract_text_snippet(msg)
+                    if autopilot_dispatcher.es_correo_automatico(asunto, cuerpo_raw, sender_email=remitente):
+                        continue
+                    respuestas.append({
+                        "remitente": remitente,
+                        "empresa": (lead or {}).get("company") or "",
+                        "asunto": asunto[:120],
+                        "fecha": (msg.get("Date") or "")[:40],
+                        "cuerpo": limpiar_cuerpo_respuesta(cuerpo_raw, max_chars=MAX_CHARS_RESPUESTA),
+                    })
+        except Exception as err:
+            return False, f"Error consultando IMAP: {err}"
+
+        self.acciones.append(f"leyó {len(respuestas)} respuesta(s) reciente(s)" + (" [PEEK]" if self.dry_run else ""))
+        return True, json.dumps(
+            {"respuestas": respuestas, "modo_peek": self.dry_run, "total": len(respuestas)},
+            ensure_ascii=False,
+            indent=2,
+        )
+
     def _tool_actualizar_memoria(self, args: dict) -> tuple[bool, str]:
         nuevo_estado = (args.get("nuevo_estado") or "").strip()
         aprendizaje = (args.get("aprendizaje") or "").strip()
@@ -2031,7 +2204,7 @@ class CerebroAutonomoLui:
         if self.dry_run:
             self._emitir(f"  [DRY_RUN] ACTUALIZARÍA ESTADO_LUI.md:\n{nuevo_estado}")
             if aprendizaje:
-                self._emitir(f"  [DRY_RUN] AGREGARÍA A MEMORIA_LUI.md: - [{ahora}] {aprendizaje}")
+                self._emitir(f"  [DRY_RUN] AGREGARÍA A MEMORIA_LUI.md (máx {MAX_LINEAS_MEMORIA_LUI} líneas): - [{ahora}] {aprendizaje}")
             self.acciones.append("[DRY_RUN] memoria/estado simulados")
             return True, "[DRY_RUN] Actualización de estado y memoria simulada (archivos intactos)."
 
@@ -2042,12 +2215,12 @@ class CerebroAutonomoLui:
                 if self.memoria_path.is_file()
                 else "# Memoria de Lui (Aprendizajes Comerciales)\n\n## Historial de aprendizajes"
             )
-            nuevo_mem = f"{previo}\n- [{ahora}] {aprendizaje}\n"
+            nuevo_mem = _podar_memoria_md(f"{previo}\n- [{ahora}] {aprendizaje}\n", MAX_LINEAS_MEMORIA_LUI)
             _escribir_texto_atomico(self.memoria_path, nuevo_mem)
 
         self._log("actualizar_memoria", resultado="ESTADO_LUI.md y MEMORIA_LUI.md actualizados")
         self.acciones.append("memoria y estado actualizados")
-        return True, "ESTADO_LUI.md y MEMORIA_LUI.md actualizados."
+        return True, "ESTADO_LUI.md y MEMORIA_LUI.md actualizados (memoria podada <= 50 líneas)."
 
     def _tool_llamar_emergencia(self, args: dict) -> tuple[bool, str]:
         motivo = (args.get("motivo") or "").strip()[:200]
@@ -2074,6 +2247,8 @@ class CerebroAutonomoLui:
                 return self._tool_leer_estado_y_memoria()
             if nombre == "obtener_leads_pendientes":
                 return self._tool_obtener_leads_pendientes(args)
+            if nombre == "leer_respuestas_recientes":
+                return self._tool_leer_respuestas_recientes(args)
             if nombre == "revisar_borrador":
                 return self._tool_revisar_borrador(args)
             if nombre == "enviar_correo":

@@ -2362,6 +2362,118 @@ class TestCerebroAutonomoLui(BaseConBDTemporal):
         self.assertIn("+573001112233", msg)
         m_sim.assert_called_once_with("Bloqueo SMTP repetido 3 veces")
 
+    def test_poda_memoria_md_nunca_supera_50_lineas(self) -> None:
+        base = "# Memoria de Lui\n\n## Historial de aprendizajes\n" + "\n".join(
+            f"- [2026-12-01] Aprendizaje #{i}" for i in range(1, 60)
+        )
+        self.memoria_md.write_text(base + "\n", encoding="utf-8")
+        ok, _ = self._cerebro(dry_run=False).ejecutar_herramienta(
+            "actualizar_memoria",
+            {"nuevo_estado": "Ciclo ok", "aprendizaje": "Objeción real: piden ejemplo de portada."},
+        )
+        self.assertTrue(ok)
+        lineas = self.memoria_md.read_text(encoding="utf-8").splitlines()
+        self.assertLessEqual(len(lineas), 50)
+        self.assertIn("Objeción real: piden ejemplo de portada.", "\n".join(lineas))
+
+    def test_limpiar_cuerpo_respuesta_quita_citas_firmas_y_trunca_400(self) -> None:
+        largo = "Hola Raymond, " + ("me interesa ver un ejemplo de traducción " * 15) + "\n\n-- \nFirma gigante\nEl 5 dic 2026 escribió:\n> texto citado"
+        limpio = sales_agent.limpiar_cuerpo_respuesta(largo, max_chars=400)
+        self.assertLessEqual(len(limpio), 400)
+        self.assertNotIn("Firma gigante", limpio)
+        self.assertNotIn("texto citado", limpio)
+
+    def test_leer_respuestas_recientes_usa_peek_en_dry_run_y_compacta(self) -> None:
+        self.crear_lead("autor@libro.com", stage="contactado", mercado="ES")
+        raw_email = (
+            b"From: Autor <autor@libro.com>\r\n"
+            b"Subject: Re: portada libro\r\n"
+            b"Date: Sat, 05 Dec 2026 14:10:00 -0500\r\n"
+            b"Content-Type: text/plain; charset=utf-8\r\n\r\n"
+            b"Hola, si me interesa ver una muestra de las primeras paginas.\r\n"
+            b"On Sat, Dec 5 wrote:\r\n> Correo anterior largo\r\n"
+        )
+
+        class FakeIMAP:
+            def __init__(self, *a, **kw):
+                self.select_calls = []
+                self.fetch_calls = []
+            def __enter__(self):
+                return self
+            def __exit__(self, *a):
+                return False
+            def login(self, u, p):
+                return ("OK", [])
+            def select(self, box, readonly=False):
+                self.select_calls.append((box, readonly))
+                return ("OK", [b"1"])
+            def search(self, *a):
+                return ("OK", [b"1 2 3 4 5 6"])
+            def fetch(self, num, cmd):
+                self.fetch_calls.append(cmd)
+                return ("OK", [(b"1 (BODY[] {100})", raw_email)])
+
+        fake = FakeIMAP()
+        cfg = {**CFG_FALSA, "SMTP_USER": "elsocio@gmail.com", "SMTP_PASS": "x", "IMAP_HOST": "imap.gmail.com"}
+        cerebro = sales_agent.CerebroAutonomoLui(
+            cfg, dry_run=True, memoria_path=self.memoria_md, estado_path=self.estado_md, verbose=False,
+        )
+        import imaplib
+        with mock.patch.object(imaplib, "IMAP4_SSL", return_value=fake):
+            ok, salida = cerebro.ejecutar_herramienta("leer_respuestas_recientes", {"limite": 5})
+
+        self.assertTrue(ok)
+        self.assertIn(("INBOX", True), fake.select_calls)
+        self.assertTrue(all("BODY.PEEK[]" in c for c in fake.fetch_calls))
+        datos = json.loads(salida)
+        self.assertTrue(datos["modo_peek"])
+        self.assertLessEqual(len(datos["respuestas"]), 5)
+        self.assertEqual(datos["respuestas"][0]["remitente"], "autor@libro.com")
+        self.assertNotIn("Correo anterior largo", datos["respuestas"][0]["cuerpo"])
+
+    def test_vigilante_cero_tokens_ventanas_y_eventos(self) -> None:
+        import socio_cerebro
+        from zoneinfo import ZoneInfo
+
+        tz = ZoneInfo("America/Bogota")
+        # 1) Antes de 09:00 sin eventos -> 0 tokens
+        t_temprano = datetime(2026, 12, 5, 8, 30, tzinfo=tz)
+        with mock.patch.object(socio_cerebro, "hay_correo_no_leido_de_lead", return_value=(False, [])):
+            dec = socio_cerebro.evaluar_disparo_lui_cero_tokens(CFG_FALSA, {}, ahora_co=t_temprano)
+        self.assertFalse(dec["despertar"])
+        self.assertEqual(dec["motivo"], "Sin novedades (0 tokens)")
+
+        # 2) Ventana 09:00 -> dispara una vez; repetida ya NO dispara
+        t_9 = datetime(2026, 12, 5, 9, 5, tzinfo=tz)
+        with mock.patch.object(socio_cerebro, "hay_correo_no_leido_de_lead", return_value=(False, [])):
+            dec1 = socio_cerebro.evaluar_disparo_lui_cero_tokens(CFG_FALSA, {}, ahora_co=t_9)
+            dec2 = socio_cerebro.evaluar_disparo_lui_cero_tokens(
+                CFG_FALSA, {"lui_ultima_ventana": "2026-12-05 09:00"}, ahora_co=t_9,
+            )
+        self.assertTrue(dec1["despertar"])
+        self.assertEqual(dec1["ventana"], "2026-12-05 09:00")
+        self.assertFalse(dec2["despertar"])
+        self.assertEqual(dec2["motivo"], "Sin novedades (0 tokens)")
+
+        # 3) Fuera de ventana pero con correo UNSEEN de lead -> despierta por evento
+        with mock.patch.object(socio_cerebro, "hay_correo_no_leido_de_lead", return_value=(True, ["vip@cliente.com"])):
+            dec_ev = socio_cerebro.evaluar_disparo_lui_cero_tokens(
+                CFG_FALSA, {"lui_ultima_ventana": "2026-12-05 09:00"}, ahora_co=datetime(2026, 12, 5, 11, 0, tzinfo=tz),
+            )
+        self.assertTrue(dec_ev["despertar"])
+        self.assertIn("evento_correo_lead", str(dec_ev["motivo"]))
+
+        # 4) Fuera de ventana pero con >2 fallos consecutivos -> despierta por evento técnico
+        with mock.patch.object(socio_cerebro, "hay_correo_no_leido_de_lead", return_value=(False, [])):
+            dec_err = socio_cerebro.evaluar_disparo_lui_cero_tokens(
+                CFG_FALSA,
+                {"lui_ultima_ventana": "2026-12-05 13:30"},
+                fallos_consecutivos={"despacho_smtp": 3},
+                ahora_co=datetime(2026, 12, 5, 15, 0, tzinfo=tz),
+            )
+        self.assertTrue(dec_err["despertar"])
+        self.assertIn("evento_fallos_criticos", str(dec_err["motivo"]))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
