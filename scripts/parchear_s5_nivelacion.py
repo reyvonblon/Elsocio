@@ -194,9 +194,302 @@ PUERTA_NUEVO = '''        if not self._esta_autenticado():
 
         if ruta == "/api/preguntar":'''
 
+DB_SCHEMA_V3_VIEJO = '''CREATE TABLE IF NOT EXISTS processed_replies (
+    message_id TEXT PRIMARY KEY, sender_email TEXT, intent TEXT,
+    snippet TEXT, processed_at TEXT
+);'''
+
+DB_SCHEMA_V3_NUEVO = '''CREATE TABLE IF NOT EXISTS processed_replies (
+    message_id TEXT PRIMARY KEY, sender_email TEXT, intent TEXT,
+    snippet TEXT, processed_at TEXT
+);
+CREATE TABLE IF NOT EXISTS imap_procesados (
+    message_id TEXT PRIMARY KEY,
+    processed_at TEXT
+);
+CREATE TABLE IF NOT EXISTS delegaciones_claude (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    fecha TEXT,
+    cliente TEXT,
+    tipo_trabajo TEXT,
+    rama_o_ruta TEXT,
+    estado TEXT,
+    resumen TEXT
+);'''
+
+DB_HELPERS_V3_VIEJO = '''def record_processed_reply(message_id: str, sender_email: str, intent: str, snippet: str) -> None:
+    with _conn() as conn:
+        conn.execute(
+            "INSERT OR IGNORE INTO processed_replies (message_id, sender_email, intent, snippet, processed_at) "
+            "VALUES (?,?,?,?,?)",
+            (message_id, sender_email, intent, snippet, _now()),
+        )'''
+
+DB_HELPERS_V3_NUEVO = '''def record_processed_reply(message_id: str, sender_email: str, intent: str, snippet: str) -> None:
+    with _conn() as conn:
+        conn.execute(
+            "INSERT OR IGNORE INTO processed_replies (message_id, sender_email, intent, snippet, processed_at) "
+            "VALUES (?,?,?,?,?)",
+            (message_id, sender_email, intent, snippet, _now()),
+        )
+
+
+def is_imap_processed(message_id: str) -> bool:
+    mid = (message_id or "").strip()
+    if not mid:
+        return False
+    try:
+        with _conn() as conn:
+            row = conn.execute("SELECT 1 FROM imap_procesados WHERE message_id=?", (mid,)).fetchone()
+            return row is not None
+    except Exception:
+        return False
+
+
+def mark_imap_processed(message_id: str) -> None:
+    mid = (message_id or "").strip()
+    if not mid:
+        return
+    with _conn() as conn:
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS imap_procesados (message_id TEXT PRIMARY KEY, processed_at TEXT)"
+        )
+        conn.execute(
+            "INSERT OR IGNORE INTO imap_procesados (message_id, processed_at) VALUES (?, ?)",
+            (mid, _now()),
+        )
+
+
+def registrar_delegacion_claude(
+    cliente: str,
+    tipo_trabajo: str,
+    rama_o_ruta: str,
+    estado: str,
+    resumen: str,
+) -> int:
+    with _conn() as conn:
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS delegaciones_claude ("
+            "id INTEGER PRIMARY KEY AUTOINCREMENT, fecha TEXT, cliente TEXT, "
+            "tipo_trabajo TEXT, rama_o_ruta TEXT, estado TEXT, resumen TEXT)"
+        )
+        cur = conn.execute(
+            "INSERT INTO delegaciones_claude (fecha, cliente, tipo_trabajo, rama_o_ruta, estado, resumen) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            (_now(), cliente[:120], tipo_trabajo[:80], rama_o_ruta[:200], estado[:40], resumen[:1000]),
+        )
+        return int(cur.lastrowid or 0)
+
+
+def listar_delegaciones_claude(limit: int = 10) -> list[dict]:
+    try:
+        with _conn() as conn:
+            rows = conn.execute(
+                "SELECT * FROM delegaciones_claude ORDER BY id DESC LIMIT ?", (max(1, int(limit)),)
+            ).fetchall()
+            return [dict(r) for r in rows]
+    except Exception:
+        return []'''
+
+DB_REELS_COST_VIEJO = '''        row = conn.execute(
+            "SELECT COALESCE(SUM(costo_usd),0) AS usd FROM agent_log "
+            "WHERE herramienta LIKE 'content_brain%' AND fecha LIKE ?",
+            (f"{today}%",),
+        ).fetchone()'''
+
+DB_REELS_COST_NUEVO = '''        row = conn.execute(
+            "SELECT COALESCE(SUM(costo_usd),0) AS usd FROM agent_log "
+            "WHERE (herramienta LIKE 'content_brain%' OR herramienta LIKE 'reels:%') AND fecha LIKE ?",
+            (f"{today}%",),
+        ).fetchone()'''
+
+CEREBRO_VIGILANTE_IMPORTS_VIEJO = '''import argparse
+import fcntl
+import json
+import os
+import sys
+import tempfile
+import time
+from datetime import date, datetime
+from pathlib import Path'''
+
+CEREBRO_VIGILANTE_IMPORTS_NUEVO = '''import argparse
+import email as _email_mod
+import fcntl
+import imaplib
+import json
+import os
+import sys
+import tempfile
+import time
+from datetime import date, datetime, timedelta, timezone
+from email.utils import parseaddr
+from pathlib import Path
+
+VENTANAS_VENTAS_CO = ("09:00", "13:30", "17:00")
+try:
+    from zoneinfo import ZoneInfo as _ZoneInfo
+    TZ_COLOMBIA = _ZoneInfo("America/Bogota")
+except Exception:
+    TZ_COLOMBIA = timezone(timedelta(hours=-5))
+MODULOS_CRITICOS_FALLOS = ("respuestas_imap", "despacho_smtp", "prospeccion", "token_ig", "agente_ventas")
+
+
+def ventana_activa_colombia(ahora_co: datetime, ultima_ventana: str = "") -> str:
+    hhmm = ahora_co.strftime("%H:%M")
+    alcanzadas = [v for v in VENTANAS_VENTAS_CO if hhmm >= v]
+    if not alcanzadas:
+        return ""
+    clave = f"{ahora_co.strftime('%Y-%m-%d')} {alcanzadas[-1]}"
+    return "" if (ultima_ventana or "").strip() == clave else clave
+
+
+def hay_correo_no_leido_de_lead(cfg: dict) -> tuple[bool, list[str]]:
+    user = (cfg.get("SMTP_USER") or "").strip()
+    password = (cfg.get("SMTP_PASS") or "").strip()
+    imap_host = (cfg.get("IMAP_HOST") or "").strip() or (
+        "imap.gmail.com" if "gmail" in (cfg.get("SMTP_HOST") or "").lower() else ""
+    )
+    if not (user and password and imap_host) or not database.DB_PATH.exists():
+        return False, []
+    hallados: list[str] = []
+    try:
+        with imaplib.IMAP4_SSL(imap_host, 993, timeout=12) as imap:
+            imap.login(user, password)
+            imap.select("INBOX", readonly=True)
+            st, data = imap.search(None, "UNSEEN")
+            if st != "OK" or not data or not data[0]:
+                return False, []
+            for num in reversed(data[0].split()[-20:]):
+                fst, fdata = imap.fetch(num, "(BODY.PEEK[HEADER.FIELDS (FROM MESSAGE-ID)])")
+                if fst != "OK" or not fdata or not isinstance(fdata[0], tuple):
+                    continue
+                msg = _email_mod.message_from_bytes(fdata[0][1])
+                msg_id = (msg.get("Message-ID") or "").strip() or f"imap-{num.decode(errors='ignore')}"
+                if database.is_imap_processed(msg_id):
+                    continue
+                _, remitente = parseaddr(msg.get("From") or "")
+                remitente = remitente.strip().lower()
+                if remitente and remitente != user.lower() and database.get_lead_by_email(remitente):
+                    hallados.append(remitente)
+    except Exception:
+        return False, []
+    return bool(hallados), hallados
+
+
+def _leer_fallos_consecutivos(ajustes: dict) -> dict[str, int]:
+    crudo = (ajustes or {}).get("lui_fallos_consecutivos") or ""
+    if not crudo:
+        return {}
+    try:
+        dato = json.loads(crudo)
+        if isinstance(dato, dict):
+            return {str(k): int(v) for k, v in dato.items()}
+    except Exception:
+        pass
+    return {}
+
+
+def actualizar_fallos_consecutivos(reporte: dict[str, object], ajustes: dict) -> dict[str, int]:
+    conteo = _leer_fallos_consecutivos(ajustes)
+    for mod in MODULOS_CRITICOS_FALLOS:
+        if mod not in reporte:
+            continue
+        val = reporte.get(mod)
+        if isinstance(val, dict) and val.get("error"):
+            conteo[mod] = int(conteo.get(mod, 0)) + 1
+        else:
+            conteo[mod] = 0
+    try:
+        database.update_settings({"lui_fallos_consecutivos": json.dumps(conteo, ensure_ascii=False)})
+    except Exception:
+        pass
+    return conteo
+
+
+def evaluar_disparo_lui_cero_tokens(
+    cfg: dict,
+    ajustes: dict,
+    *,
+    reporte_imap: dict | None = None,
+    fallos_consecutivos: dict[str, int] | None = None,
+    ahora_co: datetime | None = None,
+) -> dict[str, object]:
+    ahora = ahora_co or datetime.now(TZ_COLOMBIA)
+    ventana = ventana_activa_colombia(ahora, str((ajustes or {}).get("lui_ultima_ventana") or ""))
+    if ventana:
+        return {
+            "despertar": True,
+            "motivo": f"ventana_fija:{ventana}",
+            "ventana": ventana,
+            "instruccion": f"Ventana fija de ventas ({ventana} hora Colombia). Prioriza la acción comercial de mayor impacto.",
+        }
+    matched_imap = int((reporte_imap or {}).get("matched") or 0) if isinstance(reporte_imap, dict) else 0
+    hay_unseen, remitentes = hay_correo_no_leido_de_lead(cfg)
+    if matched_imap > 0 or hay_unseen:
+        detalle = ", ".join(remitentes[:3]) if remitentes else f"{matched_imap} respuesta(s) IMAP"
+        return {
+            "despertar": True,
+            "motivo": f"evento_correo_lead:{detalle}",
+            "ventana": "",
+            "instruccion": (
+                f"EVENTO URGENTE: llegó correo nuevo de un lead ({detalle}). "
+                "Prioriza llamar `leer_respuestas_recientes()` antes que prospectar en frío."
+            ),
+        }
+    fallos = fallos_consecutivos if fallos_consecutivos is not None else _leer_fallos_consecutivos(ajustes)
+    criticos = {m: n for m, n in fallos.items() if int(n) > 2}
+    if criticos:
+        detalle = ", ".join(f"{m}={n}" for m, n in criticos.items())
+        return {
+            "despertar": True,
+            "motivo": f"evento_fallos_criticos:{detalle}",
+            "ventana": "",
+            "instruccion": (
+                f"EVENTO TÉCNICO: más de 2 fallos consecutivos detectados ({detalle}). "
+                "Evalúa si corresponde `llamar_emergencia` y registra en `ESTADO_LUI.md`."
+            ),
+        }
+    return {"despertar": False, "motivo": "Sin novedades (0 tokens)", "ventana": "", "instruccion": ""}'''
+
+CEREBRO_VIGILANTE_LLAMADA_VIEJO = '''            if autopilot_dispatcher._tiene_anthropic_key(cfg):
+                reporte["agente_ventas"] = _ejecutar_seguro(autopilot_dispatcher.run_sales_agent_cycle)
+            else:
+                reporte["agente_ventas"] = {"ran": False, "reason": "sin_api_key"}'''
+
+CEREBRO_VIGILANTE_LLAMADA_NUEVO = '''            fallos_actuales = actualizar_fallos_consecutivos(reporte, ajustes)
+            decision_lui = evaluar_disparo_lui_cero_tokens(
+                cfg,
+                ajustes,
+                reporte_imap=reporte.get("respuestas_imap") if isinstance(reporte.get("respuestas_imap"), dict) else None,
+                fallos_consecutivos=fallos_actuales,
+            )
+            if not decision_lui["despertar"]:
+                log.info("Sin novedades (0 tokens)")
+                reporte["agente_ventas"] = {"ran": False, "motivo": "Sin novedades (0 tokens)"}
+            elif autopilot_dispatcher._tiene_anthropic_key(cfg):
+                import sales_agent  # noqa: PLC0415
+
+                cerebro_lui = sales_agent.CerebroAutonomoLui(cfg, verbose=False)
+                reporte["agente_ventas"] = _ejecutar_seguro(
+                    cerebro_lui.correr_ciclo,
+                    instruccion_extra=str(decision_lui["instruccion"]),
+                )
+                if decision_lui["ventana"]:
+                    database.update_settings({"lui_ultima_ventana": str(decision_lui["ventana"])})
+            else:
+                reporte["agente_ventas"] = {"ran": False, "reason": "sin_api_key"}'''
+
 PARCHES = [
     _parche("database.py", "def conectar(", PRAGMAS_VIEJO, PRAGMAS_NUEVO),
+    _parche("database.py", "CREATE TABLE IF NOT EXISTS imap_procesados", DB_SCHEMA_V3_VIEJO, DB_SCHEMA_V3_NUEVO),
+    _parche("database.py", "def is_imap_processed(", DB_HELPERS_V3_VIEJO, DB_HELPERS_V3_NUEVO),
+    _parche("database.py", "herramienta LIKE 'reels:%'", DB_REELS_COST_VIEJO, DB_REELS_COST_NUEVO),
     _parche("socio_cerebro.py", "LATIDO_ID = log_socio", CEREBRO_VIEJO, CEREBRO_NUEVO),
+    _parche("socio_cerebro.py", "def evaluar_disparo_lui_cero_tokens(",
+            CEREBRO_VIGILANTE_IMPORTS_VIEJO, CEREBRO_VIGILANTE_IMPORTS_NUEVO),
+    _parche("socio_cerebro.py", "decision_lui = evaluar_disparo_lui_cero_tokens(",
+            CEREBRO_VIGILANTE_LLAMADA_VIEJO, CEREBRO_VIGILANTE_LLAMADA_NUEVO),
     _parche("panel_server.py", "_PROXY_CONFIABLE", COOKIE_VIEJO, COOKIE_NUEVO),
     _parche("panel_server.py", "def _csrf_ok", IP_VIEJO, IP_NUEVO),
     _parche("panel_server.py", "_POST_MUTADORES and not self._csrf_ok()",
