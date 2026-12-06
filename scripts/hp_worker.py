@@ -1,0 +1,240 @@
+#!/usr/bin/env python3
+"""Control remoto del nodo trabajador Windows HP GPU (`hp-gpu` / 192.168.1.40) desde el Mac.
+
+Solo stdlib de Python (`subprocess`, `urllib`, `json`, `argparse`, `pathlib`).
+Todo el trabajo remoto vive aislado en `D:\\ElSocioWorker` sin tocar archivos personales.
+
+Uso:
+    python3 scripts/hp_worker.py --ping
+    python3 scripts/hp_worker.py --render-3d ruta/script_bpy.py --out carpeta_destino_mac
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import socket
+import subprocess
+import sys
+import time
+import urllib.request
+import uuid
+from pathlib import Path
+
+HP_HOST = os.environ.get("HP_GPU_SSH_HOST", "hp-gpu")
+HP_IP = os.environ.get("HP_GPU_IP", "192.168.1.40")
+OLLAMA_PORT = int(os.environ.get("HP_OLLAMA_PORT", "11434"))
+WORKER_ROOT_WIN = r"D:\ElSocioWorker"
+BLENDER_JOBS_WIN = r"D:\ElSocioWorker\blender_jobs"
+RENDERS_OUT_WIN = r"D:\ElSocioWorker\renders_out"
+
+
+def _puerto_abierto(ip: str, puerto: int, timeout: float = 1.5) -> bool:
+    try:
+        with socket.create_connection((ip, puerto), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
+def _ssh(cmd: str, *, timeout: int = 15) -> tuple[bool, str, str]:
+    try:
+        proc = subprocess.run(
+            ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=2", HP_HOST, cmd],
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+        )
+        return proc.returncode == 0, (proc.stdout or "").strip(), (proc.stderr or "").strip()
+    except Exception as exc:
+        return False, "", str(exc)
+
+
+def _detectar_blender_remoto() -> str:
+    ps = (
+        'powershell -NoProfile -Command "'
+        "$cands = @('D:\\ElSocioWorker\\blender\\blender.exe') + "
+        "(Get-ChildItem 'D:\\ElSocioWorker\\blender' -Filter blender.exe -Recurse -ErrorAction SilentlyContinue | Select-Object -ExpandProperty FullName) + "
+        "(Get-ChildItem 'C:\\Program Files\\Blender Foundation' -Filter blender.exe -Recurse -ErrorAction SilentlyContinue | Select-Object -ExpandProperty FullName); "
+        "$hit = $cands | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1; "
+        "if ($hit) { Write-Output $hit }"
+        '"'
+    )
+    ok, out, _ = _ssh(ps, timeout=10)
+    if ok and out:
+        return out.splitlines()[-1].strip()
+    return ""
+
+
+def ping_hp() -> dict[str, object]:
+    """Verifica en <=2s si la HP está prendida, estado GPU (nvidia-smi), Ollama y Blender."""
+    t0 = time.monotonic()
+    ssh_abierto = _puerto_abierto(HP_IP, 22, timeout=1.5)
+    if not ssh_abierto:
+        return {
+            "ok": False,
+            "online": False,
+            "ip": HP_IP,
+            "latencia_s": round(time.monotonic() - t0, 3),
+            "motivo": "hp_apagada_o_sin_red",
+        }
+
+    # 1) Ollama HTTP check (<= 1.5s)
+    ollama_ok = False
+    modelos_ollama: list[str] = []
+    try:
+        with urllib.request.urlopen(f"http://{HP_IP}:{OLLAMA_PORT}/api/tags", timeout=1.5) as resp:
+            if resp.status == 200:
+                datos = json.loads(resp.read().decode("utf-8"))
+                ollama_ok = True
+                modelos_ollama = [str(m.get("name") or "") for m in (datos.get("models") or [])]
+    except Exception:
+        ollama_ok = False
+
+    # 2) nvidia-smi + Blender path por SSH
+    ok_gpu, out_gpu, _ = _ssh(
+        "nvidia-smi --query-gpu=name,memory.total,memory.free,temperature.gpu --format=csv,noheader",
+        timeout=6,
+    )
+    gpu_info: dict[str, str] = {}
+    if ok_gpu and out_gpu:
+        partes = [p.strip() for p in out_gpu.splitlines()[0].split(",")]
+        if len(partes) >= 4:
+            gpu_info = {
+                "nombre": partes[0],
+                "vram_total": partes[1],
+                "vram_libre": partes[2],
+                "temperatura_c": partes[3],
+            }
+
+    blender_bin = _detectar_blender_remoto()
+
+    return {
+        "ok": True,
+        "online": True,
+        "ip": HP_IP,
+        "latencia_s": round(time.monotonic() - t0, 3),
+        "gpu": gpu_info,
+        "ollama_ok": ollama_ok,
+        "ollama_modelos": modelos_ollama,
+        "blender_ok": bool(blender_bin),
+        "blender_bin": blender_bin,
+    }
+
+
+def render_3d_remoto(script_bpy: Path, out_dir: Path, *, timeout_s: int = 300) -> dict[str, object]:
+    """Envía script Python de Blender por scp a D:\\ElSocioWorker, renderiza headless y trae resultados."""
+    script_path = Path(script_bpy).expanduser().resolve()
+    if not script_path.is_file():
+        return {"ok": False, "motivo": f"No existe el script: {script_path}"}
+
+    if not _puerto_abierto(HP_IP, 22, timeout=2.0):
+        return {"ok": False, "motivo": "HP GPU apagada o inaccesible por SSH."}
+
+    blender_bin = _detectar_blender_remoto()
+    if not blender_bin:
+        return {"ok": False, "motivo": "No se encontró blender.exe en la HP."}
+
+    out_local = Path(out_dir).expanduser().resolve()
+    out_local.mkdir(parents=True, exist_ok=True)
+
+    job_id = f"job_{time.strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:6]}"
+    remote_script_win = f"{BLENDER_JOBS_WIN}\\{job_id}.py"
+    remote_script_scp = f"D:/ElSocioWorker/blender_jobs/{job_id}.py"
+    remote_out_win = f"{RENDERS_OUT_WIN}\\{job_id}"
+    remote_out_scp = f"D:/ElSocioWorker/renders_out/{job_id}"
+
+    t0 = time.monotonic()
+    # 1) Preparar carpeta de salida del job en la HP
+    ok_mk, _, err_mk = _ssh(
+        f'powershell -NoProfile -Command "New-Item -ItemType Directory -Force -Path \'{remote_out_win}\' | Out-Null"',
+        timeout=10,
+    )
+    if not ok_mk:
+        return {"ok": False, "motivo": f"No se pudo crear carpeta remota: {err_mk}"}
+
+    # 2) Subir script bpy por scp
+    up = subprocess.run(
+        ["scp", "-q", "-o", "BatchMode=yes", str(script_path), f"{HP_HOST}:{remote_script_scp}"],
+        capture_output=True, text=True, timeout=30, check=False,
+    )
+    if up.returncode != 0:
+        return {"ok": False, "motivo": f"Error scp subiendo script: {(up.stderr or up.stdout).strip()[:240]}"}
+
+    # 3) Ejecutar Blender headless en la HP pasando --out <carpeta_remota>
+    render_cmd = (
+        f'powershell -NoProfile -Command "& \'{blender_bin}\' -b -P \'{remote_script_win}\' -- --out \'{remote_out_win}\'"'
+    )
+    ok_r, out_r, err_r = _ssh(render_cmd, timeout=timeout_s)
+    duracion_render = round(time.monotonic() - t0, 2)
+
+    if not ok_r:
+        _ssh(
+            f'powershell -NoProfile -Command "Remove-Item -Force -Recurse -ErrorAction SilentlyContinue \'{remote_script_win}\',\'{remote_out_win}\'"',
+            timeout=10,
+        )
+        return {
+            "ok": False,
+            "motivo": "Fallo en render Blender headless",
+            "duracion_s": duracion_render,
+            "stderr": (err_r or out_r)[-500:],
+        }
+
+    # 4) Listar y traer archivos generados (PNG/MP4/JPG/MOV) de vuelta al Mac
+    ok_ls, out_ls, _ = _ssh(
+        f'powershell -NoProfile -Command "Get-ChildItem -File \'{remote_out_win}\' | Select-Object -ExpandProperty Name"',
+        timeout=10,
+    )
+    archivos_remotos = [ln.strip() for ln in (out_ls or "").splitlines() if ln.strip()] if ok_ls else []
+    descargados: list[str] = []
+    for nombre in archivos_remotos:
+        destino_local = out_local / nombre
+        dl = subprocess.run(
+            ["scp", "-q", "-o", "BatchMode=yes", f"{HP_HOST}:{remote_out_scp}/{nombre}", str(destino_local)],
+            capture_output=True, text=True, timeout=60, check=False,
+        )
+        if dl.returncode == 0 and destino_local.is_file():
+            descargados.append(str(destino_local))
+
+    # 5) Limpiar temporales en D:\ElSocioWorker
+    _ssh(
+        f'powershell -NoProfile -Command "Remove-Item -Force -Recurse -ErrorAction SilentlyContinue \'{remote_script_win}\',\'{remote_out_win}\'"',
+        timeout=10,
+    )
+
+    return {
+        "ok": bool(descargados),
+        "job_id": job_id,
+        "blender_bin": blender_bin,
+        "duracion_s": round(time.monotonic() - t0, 2),
+        "archivos_descargados": descargados,
+        "motivo": "" if descargados else "Blender terminó pero no produjo archivos en --out",
+    }
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="Control remoto del nodo HP GPU (Ollama + Blender headless).")
+    ap.add_argument("--ping", action="store_true", help="Verifica estado, GPU, Ollama y Blender en la HP.")
+    ap.add_argument("--render-3d", default="", help="Ruta local al script Python de Blender (.py).")
+    ap.add_argument("--out", default="redes/renders_hp", help="Carpeta local destino en el Mac.")
+    ap.add_argument("--timeout", type=int, default=300, help="Timeout máximo en segundos para el render.")
+    args = ap.parse_args()
+
+    if args.ping:
+        res = ping_hp()
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0 if res.get("ok") else 1
+
+    if args.render_3d:
+        res = render_3d_remoto(Path(args.render_3d), Path(args.out), timeout_s=args.timeout)
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0 if res.get("ok") else 1
+
+    ap.print_help()
+    return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

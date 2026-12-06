@@ -458,13 +458,24 @@ class RouterLLM:
             "messages": _mensajes_a_openai(system, messages),
         }
         if sin_reintentos:
+            import socket as _sock  # noqa: PLC0415
+            import urllib.parse as _uparse  # noqa: PLC0415
+
+            parsed = _uparse.urlparse(url)
+            host = parsed.hostname or ""
+            port = parsed.port or (443 if parsed.scheme == "https" else 80)
+            try:
+                with _sock.create_connection((host, port), timeout=timeout):
+                    pass
+            except Exception as err:
+                raise ErrorRouterLLM(f"local_gpu_unreachable_2s: {err}") from None
             datos = json.dumps(payload).encode("utf-8")
             req = urllib.request.Request(url, data=datos, method="POST", headers=headers)
             try:
-                with urllib.request.urlopen(req, timeout=timeout) as resp:
+                with urllib.request.urlopen(req, timeout=30) as resp:
                     raw = json.loads(resp.read().decode("utf-8"))
             except Exception as err:
-                raise ErrorRouterLLM(f"local_gpu_timeout_o_red: {err}") from None
+                raise ErrorRouterLLM(f"local_gpu_read_error: {err}") from None
         else:
             raw = _post_json(url, headers=headers, payload=payload, timeout=timeout)
         return _normalizar_respuesta_openai(raw)
@@ -554,7 +565,8 @@ class RouterLLM:
 
         if proveedor == "local_gpu":
             try:
-                url = f"{destino['base_url']}/v1/chat/completions"
+                base_local = str(destino["base_url"]).rstrip("/")
+                url = f"{base_local}/chat/completions" if base_local.endswith("/v1") else f"{base_local}/v1/chat/completions"
                 resp = self._invocar_openai_compatible(
                     url, _leer_var(self.cfg, "LOCAL_GPU_API_KEY", ""), modelo,
                     system=system, messages=messages, max_tokens=max_tokens,

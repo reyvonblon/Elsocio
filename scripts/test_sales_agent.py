@@ -2979,14 +2979,14 @@ class TestRouterMultimodeloYDelegacion(BaseConBDTemporal):
 
     def test_local_gpu_timeout_2s_hace_fallback_inmediato(self) -> None:
         import llm_router
-        import urllib.request
+        import socket as _sock
 
         timeouts_vistos = []
         modelos_anthropic = []
 
-        def fake_urlopen(req, timeout=None):
+        def fake_connect(addr, timeout=None):
             timeouts_vistos.append(timeout)
-            raise urllib.error.URLError("Connection refused")
+            raise OSError("Connection refused")
 
         def fake_anthropic(api_key, cuerpo):
             modelos_anthropic.append(cuerpo["model"])
@@ -2994,13 +2994,13 @@ class TestRouterMultimodeloYDelegacion(BaseConBDTemporal):
 
         cfg = {
             **CFG_FALSA,
-            "LOCAL_GPU_BASE_URL": "http://192.168.1.99:11434",
+            "LOCAL_GPU_BASE_URL": "http://192.168.1.99:11434/v1",
             "OPENROUTER_API_KEY": "",
         }
         router = llm_router.RouterLLM(
             cfg, max_usd=0.95, gasto_hoy_fn=lambda: 0.0, llamador_anthropic=fake_anthropic,
         )
-        with mock.patch.object(urllib.request, "urlopen", side_effect=fake_urlopen):
+        with mock.patch.object(_sock, "create_connection", side_effect=fake_connect):
             resp = router.resumir_texto_corto("Texto largo del cliente sobre traduccion de libro")
 
         self.assertEqual(timeouts_vistos, [llm_router.LOCAL_GPU_CONNECT_TIMEOUT])
