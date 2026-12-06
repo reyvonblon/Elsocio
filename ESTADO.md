@@ -10,6 +10,10 @@
   bordes del latido con `sync_s5.py`. La BD es SQLite en modo WAL y se restaura SIEMPRE
   con `backup()` + `quick_check`, nunca con `mv`/`replace`.
 - **Relevo Mac↔S5 jala datos en los dos sentidos** (arreglado 2026-12-05). 345 leads.
+- **El panel sobrevive al Mac apagado** (2026-12-06). `tunel_panel.py` revisa cada 60 s
+  quién manda y republica la URL en el Worker fijo; antes lo hacía una sola vez al
+  arrancar y el enlace quedaba muerto. El S5 ya abre su túnel siempre, pero calla
+  mientras vea la Mac viva. **El motor SÍ está parado: saldo API en cero (06-dic).**
 - **Router de agentes.** `socio_router.py` decide por reglas y sin gastar tokens quién
   hace cada tarea: shell, Hydrogen (leer), Carbon (código simple), Neon en modo plan
   (código avanzado: propone, Lui aplica) y **Lui obligatorio para venta, precios,
