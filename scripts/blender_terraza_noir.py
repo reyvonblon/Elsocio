@@ -55,7 +55,7 @@ def _parse_args() -> dict[str, str]:
     args = argv[argv.index("--") + 1 :] if "--" in argv else []
     res = {
         "out": ".",
-        "frames": "168",
+        "frames": "192",
         "samples": "6",
         "stills_only": "",
         "mixamo_dir": r"D:\ElSocioWorker\assets_3d\mixamo",
@@ -672,41 +672,112 @@ def _configurar_iluminacion() -> None:
     o_vr.rotation_euler = (Vector((0.38, 1.42, 1.22)) - o_vr.location).to_track_quat("-Z", "Y").to_euler()
 
 
-def _montar_personaje_3d(mixamo_dir: str, wav_lipsync: str) -> None:
-    """Acopla el rig 3D Mixamo si existe `socio_base.fbx`; si no, monta cabeza 3D oficial + traje sastre 3D Cómic Noir."""
+def _buscar_anim_mixamo(mdir: Path, *nombres: str) -> Path | None:
+    anim_dir = mdir / "animaciones"
+    for nm in nombres:
+        for base in (anim_dir, mdir):
+            p = base / nm
+            if p.is_file() and p.stat().st_size > 1000:
+                return p
+    return None
+
+
+def _montar_personaje_3d(mixamo_dir: str, wav_lipsync: str) -> dict[str, object]:
+    """Acopla el rig 3D Mixamo (`socio_base.fbx`) con NLA de 8s + sastrería limpia + lip-sync de bigote."""
     if blender_socio_rig is None:
-        return
+        return {"modo": "sin_rig"}
     mdir = Path(mixamo_dir)
     base_fbx = mdir / "socio_base.fbx"
     if base_fbx.is_file():
-        clips_orden = [
-            ("idle_terraza", mdir / "idle_terraza.fbx"),
-            ("contestar_telefono", mdir / "contestar_telefono.fbx"),
-            ("gesto_sobrado", mdir / "gesto_sobrado.fbx"),
-            ("brindis", mdir / "brindis.fbx"),
-        ]
-        presentes = [(n, p) for n, p in clips_orden if p.is_file()]
-        blender_socio_rig.ensamblar_socio_mixamo(
+        idle_p = _buscar_anim_mixamo(mdir, "idle_terraza.fbx", "weight_shift.fbx", "adile_terraza.fbx")
+        tel_p = _buscar_anim_mixamo(mdir, "contestar_telefono.fbx", "talking_on_a_cell_phone.fbx")
+        cocky_p = _buscar_anim_mixamo(mdir, "being_cocky.fbx", "gesto_sobrado.fbx")
+        sarc_p = _buscar_anim_mixamo(mdir, "sarcastic_head_nod.fbx", "dismissing_gesture.fbx", "gesto_sobrado2.fbx")
+
+        secuencia_nla: list[dict[str, object]] = []
+        if idle_p:
+            # Pista 0: Idle continuo de respaldo (frames 1..196 -> 0 snaps a T-pose)
+            secuencia_nla.append({
+                "clip": idle_p.stem,
+                "archivo": str(idle_p),
+                "track": 0,
+                "inicio": 1,
+                "fin": 196,
+                "blend_in": 0,
+                "blend_out": 0,
+                "extrapolation": "HOLD",
+            })
+
+        if tel_p:
+            secuencia_nla.append({
+                "clip": tel_p.stem,
+                "archivo": str(tel_p),
+                "track": 1,
+                "inicio": 92,
+                "fin": 194,
+                "blend_in": 7,
+                "blend_out": 6,
+                "extrapolation": "HOLD_FORWARD",
+            })
+        else:
+            # Sin clip real de teléfono -> acting sobrado Lucifer en altavoz: being_cocky + sarcastic_head_nod
+            if cocky_p:
+                secuencia_nla.append({
+                    "clip": cocky_p.stem,
+                    "archivo": str(cocky_p),
+                    "track": 1,
+                    "inicio": 92,
+                    "fin": 152,
+                    "blend_in": 7,
+                    "blend_out": 7,
+                    "extrapolation": "NOTHING",
+                })
+            if sarc_p:
+                secuencia_nla.append({
+                    "clip": sarc_p.stem,
+                    "archivo": str(sarc_p),
+                    "track": 2,
+                    "inicio": 145,
+                    "fin": 196,
+                    "blend_in": 7,
+                    "blend_out": 0,
+                    "extrapolation": "HOLD_FORWARD",
+                })
+
+        info = blender_socio_rig.ensamblar_socio_mixamo(
             base_fbx,
-            presentes,
-            ubicacion=(0.38, 1.42, 0.0),
-            rotacion_z_deg=-12.0,
+            secuencia_nla=secuencia_nla,
+            ubicacion=(0.44, 1.48, 0.0),
+            rotacion_z_deg=-15.0,
+            blend_frames=7,
             wav_lipsync=wav_lipsync or None,
+            frame_inicio_lipsync=100,
             fps=FPS_SERIE,
         )
-        return
+        import json as _json
+        resumen_rig = {
+            "modo": "mixamo_3d_rigged",
+            "head_bone": info.get("head_bone"),
+            "head_info": info.get("head_info"),
+            "sastreria_piezas": info.get("sastreria_piezas"),
+            "ajuste_suelo_z_m": info.get("ajuste_suelo_z_m"),
+            "strips_nla": info.get("strips_nla"),
+        }
+        print("MIXAMO_RIG_OK|" + _json.dumps(resumen_rig, ensure_ascii=False), flush=True)
+        return resumen_rig
 
-    # Mientras el usuario coloca socio_base.fbx, montar cabeza 3D real + traje sastre Cómic Noir (CERO PNG 2D!)
+    # Respaldo solo si no existiera socio_base.fbx
     mats = blender_socio_rig.libreria_materiales_comic_noir()
     blender_socio_rig.construir_cuerpo_sastre_placeholder(
-        mats, ubicacion=(0.38, 1.42, 0.0), rotacion_z_deg=-14.0, solo_busto=False,
+        mats, ubicacion=(0.44, 1.48, 0.0), rotacion_z_deg=-15.0, solo_busto=False,
     )
     piezas = blender_socio_rig.construir_cabeza_socio_3d(mats, con_tinta=True)
-    piezas["root"].location = (0.38, 1.415, 1.55)
-    piezas["root"].rotation_euler = (math.radians(-4.0), math.radians(3.0), math.radians(-14.0))
+    piezas["root"].location = (0.44, 1.475, 1.55)
+    piezas["root"].rotation_euler = (math.radians(-4.0), math.radians(3.0), math.radians(-15.0))
 
     if wav_lipsync and os.path.isfile(wav_lipsync):
-        blender_socio_rig.aplicar_lipsync_audio(piezas, wav_lipsync, fps=FPS_SERIE, frame_inicio=106)
+        blender_socio_rig.aplicar_lipsync_audio(piezas, wav_lipsync, fps=FPS_SERIE, frame_inicio=100)
+    return {"modo": "placeholder"}
 
 
 def _configurar_camara_y_animacion_24fps(
@@ -734,7 +805,7 @@ def _configurar_camara_y_animacion_24fps(
     cam_data.sensor_width = 36.0
     cam_data.dof.use_dof = True
     cam_data.dof.focus_object = focus_t
-    cam_data.dof.aperture_fstop = 2.4
+    cam_data.dof.aperture_fstop = 2.6
     cam_data.dof.aperture_blades = 7
 
     cam = bpy.data.objects.new("Camara_Noir", cam_data)
@@ -746,63 +817,83 @@ def _configurar_camara_y_animacion_24fps(
     tr.track_axis = "TRACK_NEGATIVE_Z"
     tr.up_axis = "UP_Y"
 
-    def _kf_pos(obj, f: int, loc: tuple[float, float, float]) -> None:
+    def _kf_pos(obj, f: int, loc: tuple[float, float, float], interp: str = "BEZIER") -> None:
         obj.location = loc
         obj.keyframe_insert(data_path="location", frame=f)
+        if obj.animation_data and obj.animation_data.action:
+            for fc in obj.animation_data.action.fcurves:
+                for kp in fc.keyframe_points:
+                    if int(round(kp.co.x)) == f:
+                        kp.interpolation = interp
 
-    # Coreografía a 24 fps (168 frames = 7.0s):
-    # 1) Frames 1–37 (0.0–1.54s): Plano abierto elegante + dolly-in
-    _kf_pos(cam, 1, (-0.02, -2.68, 1.44))
-    _kf_pos(look_at, 1, (-0.02, 1.12, 1.08))
-    _kf_pos(focus_t, 1, (0.04, 1.05, 1.08))
-    cam_data.dof.aperture_fstop = 2.6
-    cam_data.dof.keyframe_insert(data_path="aperture_fstop", frame=1)
+    def _kf_dof(f: int, fstop: float, lens: float, interp: str = "BEZIER") -> None:
+        cam_data.dof.aperture_fstop = fstop
+        cam_data.dof.keyframe_insert(data_path="aperture_fstop", frame=f)
+        cam_data.lens = lens
+        cam_data.keyframe_insert(data_path="lens", frame=f)
+        if cam_data.animation_data and cam_data.animation_data.action:
+            for fc in cam_data.animation_data.action.fcurves:
+                for kp in fc.keyframe_points:
+                    if int(round(kp.co.x)) == f:
+                        kp.interpolation = interp
 
-    _kf_pos(cam, 37, (-0.02, -2.18, 1.38))
-    _kf_pos(look_at, 37, (-0.06, 1.05, 1.04))
-    _kf_pos(focus_t, 37, (-0.06, 0.98, 1.04))
-    cam_data.dof.aperture_fstop = 2.4
-    cam_data.dof.keyframe_insert(data_path="aperture_fstop", frame=37)
+    # Coreografía cinematográfica exacta de 8.0 s (192 frames @ 24 fps):
+    # PLANO 1 — Frames 1–53 (0.0s–2.2s): Plano medio-abierto elegante con El Socio en idle + teléfono vibrando
+    _kf_pos(cam, 1, (-0.02, -2.58, 1.44), "BEZIER")
+    _kf_pos(look_at, 1, (0.04, 1.18, 1.16), "BEZIER")
+    _kf_pos(focus_t, 1, (0.20, 1.28, 1.26), "BEZIER")
+    _kf_dof(1, 2.8, 44.0, "BEZIER")
 
-    # 2) Frames 51–101 (2.12–4.21s): Punch-in rápido hacia el teléfono rojo vibrando (frame_telefono = 68)
-    _kf_pos(cam, 51, (-0.22, -0.22, 1.15))
-    _kf_pos(look_at, 51, (px + 0.02, py, pz + 0.08))
-    _kf_pos(focus_t, 51, (px, py, pz + 0.08))
-    cam_data.dof.aperture_fstop = 1.8
-    cam_data.dof.keyframe_insert(data_path="aperture_fstop", frame=51)
+    # Corte limpio en frame 53 -> 54 (CONSTANT en frame 53 para que corte de plano sin barrido mareante)
+    _kf_pos(cam, 53, (-0.02, -2.28, 1.40), "CONSTANT")
+    _kf_pos(look_at, 53, (0.02, 1.14, 1.14), "CONSTANT")
+    _kf_pos(focus_t, 53, (0.14, 1.18, 1.20), "CONSTANT")
+    _kf_dof(53, 2.6, 46.0, "CONSTANT")
 
-    _kf_pos(cam, 101, (-0.27, -0.08, 1.12))
-    _kf_pos(look_at, 101, (px + 0.01, py, pz + 0.08))
-    _kf_pos(focus_t, 101, (px, py, pz + 0.08))
-    cam_data.dof.aperture_fstop = 1.8
-    cam_data.dof.keyframe_insert(data_path="aperture_fstop", frame=101)
+    # PLANO 2 — Frames 54–96 (2.2s–4.0s): Punch-in cerrado al teléfono rojo retro vibrando + bokeh Art-Deco
+    _kf_pos(cam, 54, (-0.23, -0.22, 1.15), "BEZIER")
+    _kf_pos(look_at, 54, (px + 0.02, py, pz + 0.08), "BEZIER")
+    _kf_pos(focus_t, 54, (px, py, pz + 0.08), "BEZIER")
+    _kf_dof(54, 1.8, 48.0, "BEZIER")
 
-    # 3) Frames 117–168 (4.88–7.0s): Paneo suave de vuelta a El Socio 3D con rack focus
-    _kf_pos(cam, 117, (0.24, -1.04, 1.44))
-    _kf_pos(look_at, 117, (0.38, 1.42, 1.36))
-    _kf_pos(focus_t, 117, (0.38, 1.42, 1.36))
-    cam_data.dof.aperture_fstop = 2.2
-    cam_data.dof.keyframe_insert(data_path="aperture_fstop", frame=117)
+    _kf_pos(cam, 96, (-0.28, -0.08, 1.12), "CONSTANT")
+    _kf_pos(look_at, 96, (px + 0.01, py, pz + 0.08), "CONSTANT")
+    _kf_pos(focus_t, 96, (px, py, pz + 0.08), "CONSTANT")
+    _kf_dof(96, 1.8, 50.0, "CONSTANT")
 
-    _kf_pos(cam, n_frames, (0.30, -0.88, 1.46))
-    _kf_pos(look_at, n_frames, (0.38, 1.42, 1.40))
-    _kf_pos(focus_t, n_frames, (0.38, 1.42, 1.40))
-    cam_data.dof.aperture_fstop = 2.2
-    cam_data.dof.keyframe_insert(data_path="aperture_fstop", frame=n_frames)
+    # PLANO 3 — Frames 97–192 (4.0s–8.0s): Plano medio-cerrado heroico de El Socio hablando (zona segura 9:16)
+    _kf_pos(cam, 97, (0.20, -0.34, 1.54), "BEZIER")
+    _kf_pos(look_at, 97, (0.44, 1.48, 1.48), "BEZIER")
+    _kf_pos(focus_t, 97, (0.44, 1.48, 1.54), "BEZIER")
+    _kf_dof(97, 2.4, 52.0, "BEZIER")
 
-    # 3 ráfagas de timbre a 24 fps: [38..53], [60..75], [83..98]
-    ring_windows = [(38, 53), (60, 75), (83, 98)]
+    _kf_pos(cam, n_frames, (0.28, -0.18, 1.56), "BEZIER")
+    _kf_pos(look_at, n_frames, (0.44, 1.48, 1.50), "BEZIER")
+    _kf_pos(focus_t, n_frames, (0.44, 1.48, 1.55), "BEZIER")
+    _kf_dof(n_frames, 2.4, 54.0, "BEZIER")
+
+    # 3 ráfagas de timbre a 24 fps en 0.0s–4.0s: [16..31], [44..59], [70..86] + brillo altavoz estable en 97..192
+    ring_windows = [(16, 31), (44, 59), (70, 86)]
     em_node = anillo_luz.data.materials[0].node_tree.nodes["Emission"]
     for f in range(1, n_frames + 1):
         en_timbre = any(a <= f <= b for a, b in ring_windows)
+        en_altavoz = f >= 97
         if en_timbre:
             vib = math.sin(f * 3.4)
             hop = abs(math.sin(f * 2.8))
             handset.location = (0.0, 0.012, 0.146 + 0.015 * hop)
             handset.rotation_euler = (math.radians(3.5 * vib), math.radians(5.8 * vib), 0.0)
             phone_root.location = (px + 0.004 * vib, py, pz)
-            luz_tel.data.energy = 14.0 + 16.0 * hop
-            em_node.inputs["Strength"].default_value = 1.2 + 1.4 * hop
+            luz_tel.data.energy = 15.0 + 17.0 * hop
+            em_node.inputs["Strength"].default_value = 1.3 + 1.5 * hop
+        elif en_altavoz:
+            # Teléfono en altavoz brillando suavemente abajo mientras El Socio contesta sobrado
+            pulso = 0.5 + 0.5 * math.sin((f - 97) * 0.22)
+            handset.location = (0.0, 0.012, 0.146)
+            handset.rotation_euler = (0.0, 0.0, 0.0)
+            phone_root.location = (px, py, pz)
+            luz_tel.data.energy = 7.5 + 3.5 * pulso
+            em_node.inputs["Strength"].default_value = 0.75 + 0.35 * pulso
         else:
             handset.location = (0.0, 0.012, 0.146)
             handset.rotation_euler = (0.0, 0.0, 0.0)

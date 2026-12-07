@@ -35,11 +35,11 @@ import hp_worker  # noqa: E402
 import render_serie_socio  # noqa: E402
 import voz_socio_s5  # noqa: E402
 
-OUT_DEFECTO = PROJECT_ROOT / "redes" / "previews" / "prueba_blender_noir"
+OUT_DEFECTO = PROJECT_ROOT / "redes" / "previews" / "prueba_mixamo_8s"
 BLENDER_SCRIPT = PROJECT_ROOT / "scripts" / "blender_terraza_noir.py"
 RIG_SCRIPT = PROJECT_ROOT / "scripts" / "blender_socio_rig.py"
 FPS = 24
-FRAMES_TEST = 168  # 7.0 s @ 24 fps (estándar cine/animación)
+FRAMES_TEST = 192  # 8.0 s @ 24 fps (estándar cine/animación)
 
 # Postproceso cinematográfico `colorimetria-pro` (dark-luxury noir: grano sutil + viñeta editorial + contraste limpio)
 FILTRO_CINE_NOIR = (
@@ -50,7 +50,7 @@ FILTRO_CINE_NOIR = (
 
 
 def _generar_audio_prueba_noir(out_m4a: Path, dur_s: float, voz_s5_wav: Path) -> dict[str, object]:
-    """Mezcla timbre RING-RING! + clic + bajo jazz-noir (-20 dB) + voz real S5 Enceladus a -14 LUFS."""
+    """Mezcla timbre RING-RING! + clic altavoz + bajo jazz-noir (-19 dB) + voz Enceladus v3 a -14 LUFS."""
     ff = hp_worker._ffmpeg_local()
     with tempfile.TemporaryDirectory(prefix="noir_audio_") as tmp_s:
         tmp = Path(tmp_s)
@@ -69,13 +69,13 @@ def _generar_audio_prueba_noir(out_m4a: Path, dur_s: float, voz_s5_wav: Path) ->
             )
             tiene_voz = voz_trim.is_file() and voz_trim.stat().st_size > 4000
 
-        # 3 ráfagas sincronizadas a frames [38..53], [60..75], [83..98] @ 24fps + clic en 4.25s
+        # 3 ráfagas sincronizadas a frames [16..31], [44..59], [70..86] @ 24fps + clic altavoz en 4.02s
         n_total = int(round(dur_s * render_serie_socio.SR_MIX))
         sfx_buf = [0.0] * n_total
-        render_serie_socio._add_buf(sfx_buf, 38 / FPS, render_serie_socio._sfx_ring(0.56), gain=0.52)
-        render_serie_socio._add_buf(sfx_buf, 60 / FPS, render_serie_socio._sfx_ring(0.56), gain=0.58)
-        render_serie_socio._add_buf(sfx_buf, 83 / FPS, render_serie_socio._sfx_ring(0.56), gain=0.54)
-        render_serie_socio._add_buf(sfx_buf, 4.25, render_serie_socio._sfx_click(0.10, 1050.0), gain=0.58)
+        render_serie_socio._add_buf(sfx_buf, 16 / FPS, render_serie_socio._sfx_ring(0.60), gain=0.50)
+        render_serie_socio._add_buf(sfx_buf, 44 / FPS, render_serie_socio._sfx_ring(0.60), gain=0.58)
+        render_serie_socio._add_buf(sfx_buf, 70 / FPS, render_serie_socio._sfx_ring(0.62), gain=0.60)
+        render_serie_socio._add_buf(sfx_buf, 4.02, render_serie_socio._sfx_click(0.10, 1050.0), gain=0.58)
 
         dummy_sfx = tmp / "dummy_sfx.wav"
         render_serie_socio._generar_cama_jazz_noir_y_sfx(
@@ -83,7 +83,7 @@ def _generar_audio_prueba_noir(out_m4a: Path, dur_s: float, voz_s5_wav: Path) ->
             bed_wav,
             dur_s,
             {
-                "descolgar": 4.25, "whip_e2": 99.0, "sello_94": 99.0,
+                "descolgar": 4.02, "whip_e2": 99.0, "sello_94": 99.0,
                 "vaso_thud": 99.0, "sprint": 99.0, "palanca": 99.0,
                 "campana_3": 99.0, "hielos": 99.0,
             },
@@ -102,7 +102,7 @@ def _generar_audio_prueba_noir(out_m4a: Path, dur_s: float, voz_s5_wav: Path) ->
             fc = (
                 "[0:a]volume=0.72[sfx];"
                 "[1:a]volume=-19dB[bed];"
-                "[2:a]adelay=4380|4380,volume=1.05[voz];"
+                "[2:a]adelay=4160|4160,volume=1.08[voz];"
                 "[sfx][bed][voz]amix=inputs=3:duration=longest:normalize=0,"
                 "loudnorm=I=-14:TP=-1.0:LRA=9[mix]"
             )
@@ -128,7 +128,13 @@ def _generar_audio_prueba_noir(out_m4a: Path, dur_s: float, voz_s5_wav: Path) ->
     return {"ok": True, "audio": str(out_m4a), "con_voz_enceladus": tiene_voz}
 
 
-def ejecutar_prueba_blender(out_dir: Path, *, frames: int = FRAMES_TEST, samples: int = 6) -> dict[str, object]:
+def ejecutar_prueba_blender(
+    out_dir: Path,
+    *,
+    frames: int = FRAMES_TEST,
+    samples: int = 6,
+    mp4_name: str = "prueba_socio_mixamo_8s.mp4",
+) -> dict[str, object]:
     t_total0 = time.monotonic()
     out_local = Path(out_dir).expanduser().resolve()
     out_local.mkdir(parents=True, exist_ok=True)
@@ -142,7 +148,9 @@ def ejecutar_prueba_blender(out_dir: Path, *, frames: int = FRAMES_TEST, samples
     if not blender_exe or not ffmpeg_exe:
         return {"ok": False, "motivo": f"Faltan binarios en D:\\ElSocioWorker (blender={bool(blender_exe)}, ffmpeg={bool(ffmpeg_exe)})"}
 
-    voz_s5_wav = PROJECT_ROOT / "redes" / "previews" / "prueba_enceladus_v2" / "01_alo_trago.wav"
+    voz_s5_wav = PROJECT_ROOT / "redes" / "previews" / "prueba_enceladus_v3" / "01_alo_trago.wav"
+    if not voz_s5_wav.is_file():
+        voz_s5_wav = PROJECT_ROOT / "redes" / "previews" / "prueba_enceladus_v2" / "01_alo_trago.wav"
     if not voz_s5_wav.is_file():
         voz_s5_wav = out_local / "voz_s5_enceladus_prueba.wav"
         if not voz_s5_wav.is_file():
@@ -180,8 +188,8 @@ $ProgressPreference = "SilentlyContinue"
 $root = "D:\ElSocioWorker"
 $env:TEMP = "$root\tmp"
 $env:TMP = "$root\tmp"
-$env:LOCALAPPDATA = "$root\tts_models\localappdata"
-$env:APPDATA = "$root\tts_models\appdata"
+$env:LOCALAPPDATA = "$root\cache"
+$env:APPDATA = "$root\cache"
 
 $job = "{job_win}"
 $sw = [System.Diagnostics.Stopwatch]::StartNew()
@@ -195,8 +203,9 @@ $vramPost = (& nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits 
 
 # Postproceso cinematografico en FFmpeg (grano sutil, vineta editorial, contraste dark-luxury)
 $vf = "{FILTRO_CINE_NOIR}"
-& "{ffmpeg_exe}" -y -v error -i "$job\frames\frame_0001.png" -vf $vf -q:v 2 "$job\frame_0.jpg"
-& "{ffmpeg_exe}" -y -v error -i "$job\frames\frame_0068.png" -vf $vf -q:v 2 "$job\frame_telefono.jpg"
+& "{ffmpeg_exe}" -y -v error -i "$job\frames\frame_0020.png" -vf $vf -q:v 2 "$job\f_idle.jpg"
+& "{ffmpeg_exe}" -y -v error -i "$job\frames\frame_0072.png" -vf $vf -q:v 2 "$job\f_telefono.jpg"
+& "{ffmpeg_exe}" -y -v error -i "$job\frames\frame_0130.png" -vf $vf -q:v 2 "$job\f_hablando.jpg"
 & "{ffmpeg_exe}" -y -v error -framerate {FPS} -i "$job\frames\frame_%04d.png" -vf $vf -c:v libx264 -crf 17 -pix_fmt yuv420p -movflags +faststart "$job\terraza_raw.mp4"
 if ($LASTEXITCODE -ne 0) {{ Write-Error "FFmpeg fallo en postproceso"; exit $LASTEXITCODE }}
 
@@ -228,6 +237,7 @@ Write-Output "HP_NOIR_OK|render_s=$renderSec|vram_post_mb=$vramPost"
 
     render_s = 0.0
     vram_post_mb = ""
+    rig_info: dict[str, object] = {}
     for ln in out_r.splitlines():
         if ln.startswith("HP_NOIR_OK|"):
             for p in ln.split("|")[1:]:
@@ -238,12 +248,23 @@ Write-Output "HP_NOIR_OK|render_s=$renderSec|vram_post_mb=$vramPost"
                         pass
                 elif p.startswith("vram_post_mb="):
                     vram_post_mb = p.split("=", 1)[1].strip()
+        elif ln.startswith("MIXAMO_RIG_OK|"):
+            try:
+                rig_info = json.loads(ln.split("|", 1)[1])
+            except Exception:
+                pass
 
-    # Traer video base y frames clave al Mac
+    # Traer video base y 3 frames clave al Mac
     raw_mp4 = out_local / ".terraza_raw.mp4"
-    frame_0 = out_local / "frame_0.jpg"
-    frame_tel = out_local / "frame_telefono.jpg"
-    for remote_n, local_p in (("terraza_raw.mp4", raw_mp4), ("frame_0.jpg", frame_0), ("frame_telefono.jpg", frame_tel)):
+    f_idle = out_local / "f_idle.jpg"
+    f_tel = out_local / "f_telefono.jpg"
+    f_hab = out_local / "f_hablando.jpg"
+    for remote_n, local_p in (
+        ("terraza_raw.mp4", raw_mp4),
+        ("f_idle.jpg", f_idle),
+        ("f_telefono.jpg", f_tel),
+        ("f_hablando.jpg", f_hab),
+    ):
         subprocess.run(
             ["scp", "-q", "-o", "BatchMode=yes", f"{hp_worker.HP_HOST}:{job_scp}/{remote_n}", str(local_p)],
             capture_output=True, encoding="utf-8", errors="replace", timeout=120, check=True,
@@ -251,12 +272,12 @@ Write-Output "HP_NOIR_OK|render_s=$renderSec|vram_post_mb=$vramPost"
 
     hp_worker._ssh_ps(f"Remove-Item -Force -Recurse -ErrorAction SilentlyContinue '{job_win}'", timeout=15)
 
-    # Mezclar audio (timbre + bajo jazz-noir + voz S5 Enceladus) y ensamblar terraza_test.mp4
+    # Mezclar audio (timbre + bajo jazz-noir + voz Enceladus v3) y ensamblar MP4 final
     dur_s = round(frames / float(FPS), 2)
     mix_m4a = out_local / ".noir_audio.m4a"
     audio_info = _generar_audio_prueba_noir(mix_m4a, dur_s, voz_s5_wav)
 
-    final_mp4 = out_local / "terraza_test.mp4"
+    final_mp4 = out_local / mp4_name
     ff = hp_worker._ffmpeg_local()
     subprocess.run(
         [ff, "-y", "-v", "error", "-i", str(raw_mp4), "-i", str(mix_m4a),
@@ -267,16 +288,20 @@ Write-Output "HP_NOIR_OK|render_s=$renderSec|vram_post_mb=$vramPost"
     mix_m4a.unlink(missing_ok=True)
 
     return {
-        "ok": final_mp4.is_file() and frame_0.is_file() and frame_tel.is_file(),
+        "ok": final_mp4.is_file() and f_idle.is_file() and f_tel.is_file() and f_hab.is_file(),
         "motor": "hp_gpu_blender_eevee_next",
         "frames": frames,
+        "fps": FPS,
         "duracion_video_s": dur_s,
         "render_blender_s": render_s,
+        "sec_por_frame": round(render_s / max(1, frames), 3),
         "duracion_total_s": round(time.monotonic() - t_total0, 2),
         "vram_post_proceso_mb": vram_post_mb,
+        "rig_info": rig_info,
         "mp4": str(final_mp4),
-        "frame_0": str(frame_0),
-        "frame_telefono": str(frame_tel),
+        "f_idle": str(f_idle),
+        "f_telefono": str(f_tel),
+        "f_hablando": str(f_hab),
         "voz_s5_prueba": str(voz_s5_wav),
         "con_voz_enceladus": audio_info.get("con_voz_enceladus", False),
     }

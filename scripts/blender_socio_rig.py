@@ -262,11 +262,11 @@ def libreria_materiales_comic_noir() -> dict[str, bpy.types.Material]:
         ),
         "guantes": crear_shader_comic_noir(
             "Comic_Guantes_Cuero",
-            (0.005, 0.005, 0.007, 1.0),
-            (0.018, 0.019, 0.025, 1.0),
-            (0.14, 0.15, 0.18, 1.0),
-            fuerza_rim=0.65,
-            fuerza_rim_vino=0.12,
+            (0.003, 0.003, 0.004, 1.0),
+            (0.0095, 0.0105, 0.014, 1.0),
+            (0.038, 0.042, 0.052, 1.0),
+            fuerza_rim=0.52,
+            fuerza_rim_vino=0.14,
             suave=True,
         ),
     }
@@ -342,7 +342,7 @@ def construir_cabeza_socio_3d(
     bm_n = bmesh.new()
     bmesh.ops.create_cone(
         bm_n, cap_ends=True, cap_tris=False, segments=28,
-        radius1=0.056, radius2=0.050, depth=0.085, matrix=Matrix.Translation((0.0, 0.008, -0.118)),
+        radius1=0.058, radius2=0.050, depth=0.108, matrix=Matrix.Translation((0.0, 0.008, -0.128)),
     )
     cuello = _mesh_desde_bm("Socio_Cuello", bm_n, mats["cabeza"])
     cuello.parent = root
@@ -753,55 +753,120 @@ def aplicar_lipsync_audio(
 
 
 # ============================================================================
-# 4. ACOPLADOR AUTOMÁTICO DE MIXAMO (RIG + HEAD SWAP + SHADER + NLA EDITOR)
+# 4. ACOPLADOR AUTOMÁTICO DE MIXAMO (RIG + HEAD SWAP + SASTRERÍA NÍTIDA + NLA)
 # ============================================================================
 
-def _buscar_hueso_cabeza(armature: bpy.types.Object) -> str:
-    preferidos = ("mixamorig:Head", "mixamorig1:Head", "Head", "head")
+def _buscar_hueso(armature: bpy.types.Object, *candidatos: str) -> str | None:
     nombres = [b.name for b in armature.data.bones]
-    for cand in preferidos:
+    for cand in candidatos:
         if cand in nombres:
             return cand
-    for nm in nombres:
-        if nm.lower().endswith("head") and "top" not in nm.lower():
-            return nm
-    raise RuntimeError(f"No se encontró el hueso Head en el rig Mixamo ({nombres[:12]})")
+    for cand in candidatos:
+        suf = cand.split(":")[-1].lower()
+        for nm in nombres:
+            if nm.lower().endswith(suf) and "top" not in nm.lower() and "end" not in nm.lower():
+                return nm
+    return None
 
 
-def _ocultar_cabeza_base_mixamo(mallas: list[bpy.types.Object], head_bone: str) -> None:
-    """Oculta mallas de cabeza/pelo/ojos y aplica Mask modifier sobre vértices de la cabeza en mallas unificadas."""
+def _buscar_hueso_cabeza(armature: bpy.types.Object) -> str:
+    hb = _buscar_hueso(armature, "mixamorig:Head", "mixamorig1:Head", "Head", "head")
+    if not hb:
+        nombres = [b.name for b in armature.data.bones]
+        raise RuntimeError(f"No se encontró el hueso Head en el rig Mixamo ({nombres[:12]})")
+    return hb
+
+
+def _vincular_a_hueso(obj: bpy.types.Object, armature: bpy.types.Object, bone_name: str) -> None:
+    """Vincula un objeto en espacio mundo (escala 1:1 en metros) al hueso Mixamo en Rest Pose mediante CHILD_OF exacto."""
+    bpy.context.view_layer.update()
+    pb = armature.pose.bones[bone_name]
+    bone_world = armature.matrix_world @ pb.matrix
+    loc_b, rot_b, _ = bone_world.decompose()
+    bone_noscale = Matrix.Translation(loc_b) @ rot_b.to_matrix().to_4x4()
+    con = obj.constraints.new(type="CHILD_OF")
+    con.target = armature
+    con.subtarget = bone_name
+    con.use_scale_x = False
+    con.use_scale_y = False
+    con.use_scale_z = False
+    con.inverse_matrix = bone_noscale.inverted()
+
+
+def _ocultar_cabeza_base_mixamo(
+    mallas: list[bpy.types.Object],
+    armature: bpy.types.Object,
+    head_bone: str,
+) -> dict[str, Any]:
+    """Oculta únicamente los vértices de la cabeza negra base sin tocar cuello/hombros y devuelve su centro 3D."""
     claves_ocultar = ("head", "hair", "eye", "lash", "brow", "teeth", "tongue", "beard", "hat", "cap", "glasses")
     huesos_cabeza = {head_bone, f"{head_bone}Top_End", "mixamorig:HeadTop_End", "HeadTop_End"}
 
+    bpy.context.view_layer.update()
+    pb_head = armature.pose.bones[head_bone]
+    head_base_w = armature.matrix_world @ pb_head.head
+    head_top_w = armature.matrix_world @ pb_head.tail
+    z_corte_min = head_base_w.z - 0.026
+    z_centro_min = head_base_w.z - 0.010
+
+    pts_centro: list[Vector] = []
+    verts_enmascarados = 0
+
     for obj in mallas:
         low = obj.name.lower()
-        if any(k in low for k in claves_ocultar) and "body" not in low and "suit" not in low and "shirt" not in low:
+        if any(k in low for k in claves_ocultar) and "body" not in low and "suit" not in low and "shirt" not in low and "base" not in low:
             obj.hide_viewport = True
             obj.hide_render = True
             continue
 
-        # Para personajes Mixamo de una sola malla, enmascarar los vértices controlados por Head
         vgs = [vg for vg in obj.vertex_groups if vg.name in huesos_cabeza]
         if vgs:
             vg_mask = obj.vertex_groups.new(name="ElSocio_MaskHead")
             idxs_cabeza: list[int] = []
+            mw = obj.matrix_world
             for v in obj.data.vertices:
                 w_head = 0.0
                 for g in v.groups:
                     vg_name = obj.vertex_groups[g.group].name
                     if vg_name in huesos_cabeza:
                         w_head += g.weight
-                if w_head >= 0.45:
+                vw = mw @ v.co
+                if w_head >= 0.25 and vw.z >= z_corte_min:
                     idxs_cabeza.append(v.index)
+                if w_head >= 0.40 and vw.z >= z_centro_min:
+                    pts_centro.append(vw)
             if idxs_cabeza:
+                verts_enmascarados += len(idxs_cabeza)
                 vg_mask.add(idxs_cabeza, 1.0, "REPLACE")
                 mod_m = obj.modifiers.new(name="Ocultar_Cabeza_Base", type="MASK")
                 mod_m.vertex_group = vg_mask.name
                 mod_m.invert_vertex_group = True
 
+    if pts_centro:
+        cx = sum(p.x for p in pts_centro) / len(pts_centro)
+        cy = sum(p.y for p in pts_centro) / len(pts_centro)
+        z_min = min(p.z for p in pts_centro)
+        z_max = max(p.z for p in pts_centro)
+        centro = Vector((cx, cy, (z_min + z_max) * 0.5))
+        altura_cab = max(0.16, z_max - z_min)
+    else:
+        centro = (head_base_w + head_top_w) * 0.5
+        altura_cab = 0.23
 
-def _aplicar_shader_comic_a_mixamo(mallas: list[bpy.types.Object], mats: dict[str, bpy.types.Material]) -> None:
-    """Reemplaza los materiales realistas del FBX de Mixamo por nuestro Shader Cómic Noir + contornos de tinta."""
+    return {
+        "centro_world": centro,
+        "altura_m": altura_cab,
+        "verts_enmascarados": verts_enmascarados,
+    }
+
+
+def _aplicar_shader_comic_a_mixamo(
+    mallas: list[bpy.types.Object],
+    mats: dict[str, bpy.types.Material],
+    *,
+    usar_sastreria_limpia: bool = True,
+) -> None:
+    """Aplica el Shader Cómic Noir al cuerpo Mixamo eliminando bordes dentados de camisa/corbata en la malla triangular."""
     for obj in mallas:
         if obj.hide_render:
             continue
@@ -810,28 +875,306 @@ def _aplicar_shader_comic_a_mixamo(mallas: list[bpy.types.Object], mats: dict[st
         else:
             for idx, m_old in enumerate(obj.data.materials):
                 nm = (m_old.name if m_old else "").lower()
-                if any(k in nm for k in ("tie", "corbata")):
-                    obj.data.materials[idx] = mats["corbata"]
-                elif any(k in nm for k in ("shirt", "camisa", "collar", "cuff", "pocket")):
-                    obj.data.materials[idx] = mats["camisa"]
-                elif any(k in nm for k in ("skin", "body", "hand", "glove", "arm")):
+                if any(k in nm for k in ("glove", "guante", "hand")):
                     obj.data.materials[idx] = mats["guantes"]
+                elif not usar_sastreria_limpia and any(k in nm for k in ("tie", "corbata")):
+                    obj.data.materials[idx] = mats["corbata"]
+                elif not usar_sastreria_limpia and any(k in nm for k in ("shirt", "camisa", "collar", "cuff", "pocket")):
+                    obj.data.materials[idx] = mats["camisa"]
                 else:
+                    # Todo el torso/saco/pantalón en negro carbón uniforme: 0 bordes de sierra triangulares
                     obj.data.materials[idx] = mats["traje"]
-        agregar_contorno_tinta(obj, mats["tinta"], grosor=0.0032)
+        agregar_contorno_tinta(obj, mats["tinta"], grosor=0.0028)
+
+
+def _acoplar_sastreria_limpia_mixamo(
+    world_root: bpy.types.Object,
+    armature: bpy.types.Object,
+    mallas: list[bpy.types.Object],
+    mats: dict[str, bpy.types.Material],
+) -> dict[str, bpy.types.Object]:
+    """Acopla geometría limpia y nítida (camisa en V, solapas, corbata vino #9E1B24, pañuelo, cuello y puños)
+    vinculada por huesos al rig Mixamo en escala real 1:1 para erradicar 100% los dientes de sierra."""
+    bpy.context.view_layer.update()
+    inv_root = world_root.matrix_world.inverted()
+
+    # Muestrear superficie frontal real del pecho en espacio local 1:1 (metros, +Z arriba, -Y frente) de world_root
+    body = mallas[0]
+    mw_body = body.matrix_world
+    pts_local = [inv_root @ (mw_body @ v.co) for v in body.data.vertices]
+
+    def _front_y(x_min: float, x_max: float, z_min: float, z_max: float, default_y: float = -0.118) -> float:
+        cand = [p.y for p in pts_local if x_min <= p.x <= x_max and z_min <= p.z <= z_max and p.y < 0.0]
+        if not cand:
+            return default_y
+        cand.sort()
+        return cand[max(0, int(len(cand) * 0.01))]
+
+    def _neck_radius(z_neck: float) -> tuple[float, float, float]:
+        cand = [p for p in pts_local if abs(p.z - z_neck) < 0.025 and abs(p.x) < 0.10]
+        if not cand:
+            return 0.062, 0.064, 0.0
+        rx = (max(p.x for p in cand) - min(p.x for p in cand)) * 0.5
+        ry = (max(p.y for p in cand) - min(p.y for p in cand)) * 0.5
+        cy = (max(p.y for p in cand) + min(p.y for p in cand)) * 0.5
+        return max(0.052, rx), max(0.052, ry), cy
+
+    y_top = _front_y(-0.045, 0.045, 1.47, 1.54, -0.105)
+    y_upper = _front_y(-0.045, 0.045, 1.41, 1.47, -0.132)
+    y_mid = _front_y(-0.045, 0.045, 1.32, 1.41, -0.142)
+    y_low = _front_y(-0.040, 0.040, 1.25, 1.32, -0.138)
+    y_bot = _front_y(-0.035, 0.035, 1.18, 1.25, -0.132)
+    y_pock = _front_y(0.075, 0.135, 1.34, 1.40, y_mid + 0.010)
+
+    creados: dict[str, bpy.types.Object] = {}
+    spine2_bone = _buscar_hueso(armature, "mixamorig:Spine2", "Spine2", "mixamorig:Spine1", "Spine1")
+    neck_bone = _buscar_hueso(armature, "mixamorig:Neck", "Neck")
+    l_fore = _buscar_hueso(armature, "mixamorig:LeftForeArm", "LeftForeArm")
+    r_fore = _buscar_hueso(armature, "mixamorig:RightForeArm", "RightForeArm")
+
+    # 1) Pechera de camisa hueso en V + solapas nítidas + corbata vino + pañuelo -> vinculados a Spine2
+    pecho_root = bpy.data.objects.new("Socio_Pecho_Sastre_Root", None)
+    bpy.context.collection.objects.link(pecho_root)
+    pecho_root.matrix_world = world_root.matrix_world.copy()
+
+    bm_sh = bmesh.new()
+    z_rows = [1.205, 1.285, 1.370, 1.455, 1.540]
+    w_rows = [0.008, 0.028, 0.048, 0.065, 0.072]
+    y_rows = [
+        y_bot - 0.010,
+        y_low - 0.011,
+        y_mid - 0.012,
+        y_upper - 0.012,
+        y_top - 0.010,
+    ]
+    rings_front = []
+    rings_back = []
+    for zr, wr, yr in zip(z_rows, w_rows, y_rows):
+        rf = [bm_sh.verts.new((-wr, yr + 0.008 * (wr / 0.072), zr)),
+              bm_sh.verts.new((0.0, yr - 0.002, zr)),
+              bm_sh.verts.new((wr, yr + 0.008 * (wr / 0.072), zr))]
+        rb = [bm_sh.verts.new((-wr, yr + 0.028, zr)),
+              bm_sh.verts.new((0.0, yr + 0.022, zr)),
+              bm_sh.verts.new((wr, yr + 0.028, zr))]
+        rings_front.append(rf)
+        rings_back.append(rb)
+    for i in range(len(z_rows) - 1):
+        for j in range(2):
+            bm_sh.faces.new((rings_front[i][j], rings_front[i][j + 1], rings_front[i + 1][j + 1], rings_front[i + 1][j]))
+            bm_sh.faces.new((rings_back[i][j + 1], rings_back[i][j], rings_back[i + 1][j], rings_back[i + 1][j + 1]))
+        bm_sh.faces.new((rings_back[i][0], rings_front[i][0], rings_front[i + 1][0], rings_back[i + 1][0]))
+        bm_sh.faces.new((rings_front[i][2], rings_back[i][2], rings_back[i + 1][2], rings_front[i + 1][2]))
+    bmesh.ops.recalc_face_normals(bm_sh, faces=list(bm_sh.faces))
+    camisa_v = _mesh_desde_bm("Socio_Camisa_V_Limpia", bm_sh, mats["camisa"])
+    camisa_v.parent = pecho_root
+
+    # Solapas sastre limpias enmarcando la V blanca (punta afilada abajo, cortes rectos de novela gráfica, cero sierra!)
+    bm_lap = bmesh.new()
+    lap_w_extra = [0.010, 0.026, 0.036, 0.042, 0.044]
+    for side in (-1, 1):
+        lap_rings = []
+        for zr, wr, yr, lw in zip(z_rows, w_rows, y_rows, lap_w_extra):
+            inner_x = side * (wr - 0.003)
+            outer_x = side * (wr + lw)
+            yf = yr - 0.003 + 0.008 * (wr / 0.072)
+            yb = yf + 0.022
+            v0 = bm_lap.verts.new((inner_x, yf, zr))
+            v1 = bm_lap.verts.new((outer_x, yf + 0.012, zr))
+            v2 = bm_lap.verts.new((outer_x, yb + 0.014, zr))
+            v3 = bm_lap.verts.new((inner_x, yb, zr))
+            lap_rings.append((v0, v1, v2, v3))
+        for i in range(len(lap_rings) - 1):
+            a, b = lap_rings[i], lap_rings[i + 1]
+            for k in range(4):
+                kn = (k + 1) % 4
+                bm_lap.faces.new((a[k], a[kn], b[kn], b[k]))
+        bm_lap.faces.new((lap_rings[0][3], lap_rings[0][2], lap_rings[0][1], lap_rings[0][0]))
+        bm_lap.faces.new((lap_rings[-1][0], lap_rings[-1][1], lap_rings[-1][2], lap_rings[-1][3]))
+    bmesh.ops.recalc_face_normals(bm_lap, faces=list(bm_lap.faces))
+    solapas = _mesh_desde_bm("Socio_Solapas_Limpias", bm_lap, mats["traje"])
+    solapas.parent = pecho_root
+    agregar_contorno_tinta(solapas, mats["tinta"], grosor=0.0018)
+
+    # Corbata rojo vino (#9E1B24) esculpida y afilada apoyada limpiamente frente a la camisa (cero poke-through)
+    bm_tie = bmesh.new()
+    bmesh.ops.create_cone(
+        bm_tie, cap_ends=True, cap_tris=False, segments=16,
+        radius1=0.015, radius2=0.023, depth=0.036,
+        matrix=Matrix.Translation((0.0, y_top - 0.018, 1.516)) @ Matrix.Diagonal((1.0, 0.58, 1.0, 1.0)),
+    )
+    t_z = [1.215, 1.258, 1.360, 1.448, 1.508]
+    t_w = [0.002, 0.024, 0.020, 0.015, 0.013]
+    t_y = [
+        y_bot - 0.018,
+        y_low - 0.019,
+        y_mid - 0.020,
+        y_upper - 0.020,
+        y_top - 0.018,
+    ]
+    t_rings = []
+    for zt, wt, yt in zip(t_z, t_w, t_y):
+        t_rings.append((
+            bm_tie.verts.new((-wt, yt, zt)),
+            bm_tie.verts.new((wt, yt, zt)),
+            bm_tie.verts.new((wt * 0.85, yt + 0.009, zt)),
+            bm_tie.verts.new((-wt * 0.85, yt + 0.009, zt)),
+        ))
+    for i in range(len(t_rings) - 1):
+        a, b = t_rings[i], t_rings[i + 1]
+        for k in range(4):
+            kn = (k + 1) % 4
+            bm_tie.faces.new((a[k], a[kn], b[kn], b[k]))
+    bm_tie.faces.new((t_rings[0][3], t_rings[0][2], t_rings[0][1], t_rings[0][0]))
+    bm_tie.faces.new((t_rings[-1][0], t_rings[-1][1], t_rings[-1][2], t_rings[-1][3]))
+    bmesh.ops.recalc_face_normals(bm_tie, faces=list(bm_tie.faces))
+    corbata = _mesh_desde_bm("Socio_Corbata_Limpia", bm_tie, mats["corbata"])
+    corbata.parent = pecho_root
+    agregar_contorno_tinta(corbata, mats["tinta"], grosor=0.0014)
+
+    # Pañuelo de bolsillo blanco doblado nítido sobre el pecho izquierdo (+X)
+    bm_pk = bmesh.new()
+    bmesh.ops.create_cube(
+        bm_pk, size=1.0,
+        matrix=Matrix.Translation((0.102, y_pock - 0.010, 1.372))
+        @ Matrix.Rotation(math.radians(-14.0), 4, "Z")
+        @ Matrix.Rotation(math.radians(-8.0), 4, "Y")
+        @ Matrix.Diagonal((0.052, 0.008, 0.016, 1.0)),
+    )
+    panuelo = _mesh_desde_bm("Socio_Panuelo_Limpio", bm_pk, mats["camisa"], smooth=False)
+    panuelo.parent = pecho_root
+    agregar_contorno_tinta(panuelo, mats["tinta"], grosor=0.0012)
+
+    if spine2_bone:
+        _vincular_a_hueso(pecho_root, armature, spine2_bone)
+    creados["pecho_root"] = pecho_root
+
+    # 2) Cuello de camisa hueso estilizado y entallado abrazando 360° el cuello -> vinculado a Neck
+    if neck_bone:
+        pb_neck = armature.pose.bones[neck_bone]
+        neck_loc_local = (inv_root @ (armature.matrix_world @ ((pb_neck.head + pb_neck.tail) * 0.5)))
+        rx_n, ry_n, cy_n = _neck_radius(neck_loc_local.z)
+        rx_col = min(rx_n, 0.068)
+        ry_col = min(ry_n, 0.066)
+        cuello_root = bpy.data.objects.new("Socio_Cuello_Camisa_Root", None)
+        bpy.context.collection.objects.link(cuello_root)
+        cuello_root.matrix_world = world_root.matrix_world.copy()
+
+        bm_col = bmesh.new()
+        bmesh.ops.create_cone(
+            bm_col, cap_ends=True, cap_tris=False, segments=32,
+            radius1=rx_col + 0.005, radius2=rx_col - 0.002, depth=0.032,
+            matrix=Matrix.Translation((0.0, cy_n - 0.002, neck_loc_local.z - 0.022))
+            @ Matrix.Diagonal((1.0, max(0.88, (ry_col + 0.004) / max(0.01, rx_col + 0.005)), 1.0, 1.0)),
+        )
+        cuello_cam = _mesh_desde_bm("Socio_Cuello_Camisa_Limpio", bm_col, mats["camisa"])
+        mod_bc = cuello_cam.modifiers.new("Bevel", "BEVEL")
+        mod_bc.width = 0.003
+        mod_bc.segments = 2
+        cuello_cam.parent = cuello_root
+        agregar_contorno_tinta(cuello_cam, mats["tinta"], grosor=0.0015)
+
+        _vincular_a_hueso(cuello_root, armature, neck_bone)
+        creados["cuello_root"] = cuello_root
+
+    # 3) Puños blancos sastre estilizados asomando 2 cm entre manga y guante -> vinculados a ForeArm
+    pts_world = [mw_body @ v.co for v in body.data.vertices]
+    for tag, fb_name in (("Izq", l_fore), ("Der", r_fore)):
+        if not fb_name:
+            continue
+        pb_f = armature.pose.bones[fb_name]
+        w_head = armature.matrix_world @ pb_f.head
+        w_tail = armature.matrix_world @ pb_f.tail
+        eje = (w_tail - w_head).normalized()
+        cuff_pos = w_tail - eje * 0.012
+        rot_q = Vector((0.0, 0.0, 1.0)).rotation_difference(eje)
+
+        # Medir el radio radial real en la muñeca para un puño entallado (no abultado)
+        radios_w: list[float] = []
+        for pw in pts_world:
+            dv = pw - cuff_pos
+            proj = dv.dot(eje)
+            if abs(proj) <= 0.016:
+                rad = (dv - eje * proj).length
+                if rad <= 0.085:
+                    radios_w.append(rad)
+        radios_w.sort()
+        r_med = radios_w[int(len(radios_w) * 0.78)] if radios_w else 0.040
+        r_cuff = max(0.039, min(0.047, r_med + 0.002))
+
+        bm_cf = bmesh.new()
+        bmesh.ops.create_cone(
+            bm_cf, cap_ends=True, cap_tris=False, segments=28,
+            radius1=r_cuff, radius2=r_cuff * 0.90, depth=0.022,
+        )
+        cuff = _mesh_desde_bm(f"Socio_Puno_{tag}_Limpio", bm_cf, mats["camisa"])
+        cuff.location = cuff_pos
+        cuff.rotation_euler = rot_q.to_euler()
+        agregar_contorno_tinta(cuff, mats["tinta"], grosor=0.0012)
+        _vincular_a_hueso(cuff, armature, fb_name)
+        creados[f"puno_{tag.lower()}"] = cuff
+
+    return creados
+
+
+def _cargar_accion_fbx(anim_path: Path, nombre_accion: str) -> bpy.types.Action | None:
+    """Importa un clip FBX Mixamo (Without Skin o With Skin), extrae su Action limpia y elimina objetos temporales."""
+    objs_pre = set(bpy.data.objects)
+    acts_pre = set(bpy.data.actions)
+    bpy.ops.import_scene.fbx(filepath=str(anim_path), automatic_bone_orientation=True)
+    objs_tmp = [o for o in bpy.data.objects if o not in objs_pre]
+    acts_new = [a for a in bpy.data.actions if a not in acts_pre]
+
+    act_sel = None
+    if acts_new:
+        act_sel = max(acts_new, key=lambda a: (a.frame_range[1] - a.frame_range[0]))
+        act_sel.name = nombre_accion
+        act_sel.use_fake_user = True
+
+    for tmp_o in objs_tmp:
+        bpy.data.objects.remove(tmp_o, do_unlink=True)
+    return act_sel
+
+
+def _anclar_pies_al_suelo(world_root: bpy.types.Object, mallas: list[bpy.types.Object], frames_muestra: list[int]) -> float:
+    """Mide el vértice más bajo de los zapatos en frames animados y ajusta world_root.location.z para pies exactos en Z=0."""
+    scene = bpy.context.scene
+    depsgraph = bpy.context.evaluated_depsgraph_get()
+    min_z_global = 999.0
+    for fr in frames_muestra:
+        scene.frame_set(fr)
+        depsgraph.update()
+        for m in mallas:
+            if m.hide_render:
+                continue
+            eval_obj = m.evaluated_get(depsgraph)
+            mesh = eval_obj.to_mesh()
+            mw = eval_obj.matrix_world
+            if mesh.vertices:
+                z_min_f = min((mw @ v.co).z for v in mesh.vertices)
+                if z_min_f < min_z_global:
+                    min_z_global = z_min_f
+            eval_obj.to_mesh_clear()
+    if min_z_global < 900.0 and abs(min_z_global) > 0.002:
+        world_root.location.z -= min_z_global
+        bpy.context.view_layer.update()
+        return round(-min_z_global, 4)
+    return 0.0
 
 
 def ensamblar_socio_mixamo(
     base_fbx: str | Path,
     animaciones_fbx: list[tuple[str, str | Path]] | None = None,
     *,
-    ubicacion: tuple[float, float, float] = (0.38, 1.42, 0.0),
-    rotacion_z_deg: float = -12.0,
-    blend_frames: int = 10,
+    secuencia_nla: list[dict[str, Any]] | None = None,
+    ubicacion: tuple[float, float, float] = (0.44, 1.48, 0.0),
+    rotacion_z_deg: float = -15.0,
+    blend_frames: int = 7,
     wav_lipsync: str | Path | None = None,
+    frame_inicio_lipsync: int = 100,
     fps: int = 24,
 ) -> dict[str, Any]:
-    """Importa el rig Mixamo en traje, acopla nuestra cabeza 3D a `mixamorig:Head`, aplica Shader Cómic Noir y encadena NLA."""
+    """Importa `socio_base.fbx` preservando su eje nativo FBX (+90° X, escala 0.01) bajo `ElSocio_World_Root`,
+    oculta solo la cabeza base, acopla cabeza 3D y sastrería nítida a huesos y encadena clips en el NLA Editor."""
     base_p = Path(base_fbx)
     if not base_p.is_file():
         raise FileNotFoundError(f"No existe el modelo base Mixamo: {base_p}")
@@ -846,70 +1189,117 @@ def ensamblar_socio_mixamo(
         raise RuntimeError(f"El archivo {base_p.name} no contiene ningún Armature Mixamo.")
     mallas = [o for o in nuevos if o.type == "MESH"]
 
+    # Dejar en Rest Pose T-pose limpio ANTES de medir y acoplar cabeza/sastrería
+    if armature.animation_data:
+        armature.animation_data.action = None
     armature.name = "ElSocio_Mixamo_Rig"
-    armature.location = ubicacion
-    armature.rotation_euler = (0.0, 0.0, math.radians(rotacion_z_deg))
+
+    # Envolver el Armature en un Empty mundo (1:1 en metros) para NO alterar su rotación nativa +90° X ni su escala 0.01
+    world_root = bpy.data.objects.new("ElSocio_World_Root", None)
+    bpy.context.collection.objects.link(world_root)
+    world_root.location = ubicacion
+    world_root.rotation_euler = (0.0, 0.0, math.radians(rotacion_z_deg))
+    armature.parent = world_root
+    bpy.context.view_layer.update()
 
     head_bone = _buscar_hueso_cabeza(armature)
-    _ocultar_cabeza_base_mixamo(mallas, head_bone)
-    _aplicar_shader_comic_a_mixamo(mallas, mats)
+    head_info = _ocultar_cabeza_base_mixamo(mallas, armature, head_bone)
+    _aplicar_shader_comic_a_mixamo(mallas, mats, usar_sastreria_limpia=True)
+    sastreria = _acoplar_sastreria_limpia_mixamo(world_root, armature, mallas, mats)
 
-    # Construir cabeza 3D icónica y emparentarla al hueso Head del Armature Mixamo
+    # Construir cabeza 3D oficial y posicionarla en el centro exacto del cráneo base -> CHILD_OF a mixamorig:Head
     piezas = construir_cabeza_socio_3d(mats, con_tinta=True)
     head_root = piezas["root"]
-    head_root.parent = armature
-    head_root.parent_type = "BONE"
-    head_root.parent_bone = head_bone
-    # Offset calibrado sobre el extremo del hueso mixamorig:Head
-    head_root.location = (0.0, 0.08, 0.0)
-    head_root.rotation_euler = (math.radians(-90.0), 0.0, 0.0)
+    centro_cab: Vector = head_info["centro_world"]
+    head_root.location = (centro_cab.x, centro_cab.y, centro_cab.z - 0.010)
+    head_root.rotation_euler = (0.0, 0.0, math.radians(rotacion_z_deg))
+    escala_cab = max(0.92, min(1.06, head_info["altura_m"] / 0.232))
+    head_root.scale = (escala_cab, escala_cab, escala_cab)
+    _vincular_a_hueso(head_root, armature, head_bone)
 
-    # Encadenar clips .fbx (Without Skin) en el NLA Editor
+    # Encadenar clips en el NLA Editor
     strips_info: list[dict[str, Any]] = []
-    if animaciones_fbx:
-        armature.animation_data_create()
-        armature.animation_data.action = None
+    armature.animation_data_create()
+    armature.animation_data.action = None
+
+    if secuencia_nla:
+        tracks: dict[int, Any] = {}
+        for idx_s, item in enumerate(secuencia_nla):
+            ap = Path(item["archivo"])
+            if not ap.is_file():
+                continue
+            etiqueta = str(item.get("clip") or ap.stem)
+            act = _cargar_accion_fbx(ap, f"Act_{idx_s}_{etiqueta}")
+            if not act:
+                continue
+            tr_idx = int(item.get("track", 0))
+            if tr_idx not in tracks:
+                tr = armature.animation_data.nla_tracks.new()
+                tr.name = f"ElSocio_NLA_{tr_idx}"
+                tracks[tr_idx] = tr
+            f_start, f_end = act.frame_range
+            dur_act = max(1, int(round(f_end - f_start)))
+            inicio = int(item.get("inicio", 1))
+            fin_req = int(item.get("fin", inicio + dur_act))
+            strip = tracks[tr_idx].strips.new(name=etiqueta, start=inicio, action=act)
+            strip.action_frame_start = f_start
+            strip.action_frame_end = min(f_end, f_start + max(1, fin_req - inicio))
+            if (fin_req - inicio) > dur_act:
+                strip.repeat = max(1.0, (fin_req - inicio) / float(dur_act))
+            strip.blend_type = "REPLACE"
+            strip.blend_in = float(item.get("blend_in", blend_frames))
+            strip.blend_out = float(item.get("blend_out", blend_frames))
+            strip.extrapolation = str(item.get("extrapolation", "HOLD" if tr_idx == 0 else "NOTHING"))
+            strips_info.append({
+                "clip": etiqueta,
+                "archivo": ap.name,
+                "track": tr_idx,
+                "inicio_f": inicio,
+                "fin_f": int(round(strip.frame_end)),
+                "blend_in": strip.blend_in,
+                "blend_out": strip.blend_out,
+            })
+    elif animaciones_fbx:
         track = armature.animation_data.nla_tracks.new()
         track.name = "ElSocio_Actuacion"
         cursor_frame = 1
-
-        for etiqueta, anim_path in animaciones_fbx:
+        for idx_s, (etiqueta, anim_path) in enumerate(animaciones_fbx):
             ap = Path(anim_path)
             if not ap.is_file():
                 continue
-            objs_pre = set(bpy.data.objects)
-            acts_pre = set(bpy.data.actions)
-            bpy.ops.import_scene.fbx(filepath=str(ap), automatic_bone_orientation=True)
-            objs_tmp = [o for o in bpy.data.objects if o not in objs_pre]
-            acts_new = [a for a in bpy.data.actions if a not in acts_pre]
+            act = _cargar_accion_fbx(ap, f"Act_{idx_s}_{etiqueta}")
+            if not act:
+                continue
+            f_start, f_end = act.frame_range
+            dur_f = max(1, int(round(f_end - f_start)))
+            strip = track.strips.new(name=etiqueta, start=cursor_frame, action=act)
+            strip.blend_in = min(blend_frames, dur_f // 3)
+            strip.blend_out = min(blend_frames, dur_f // 3)
+            strip.extrapolation = "HOLD_FORWARD"
+            strips_info.append({
+                "clip": etiqueta,
+                "archivo": ap.name,
+                "inicio_f": cursor_frame,
+                "fin_f": cursor_frame + dur_f,
+            })
+            cursor_frame += max(1, dur_f - blend_frames)
 
-            if acts_new:
-                act = acts_new[0]
-                act.name = f"Act_{etiqueta}"
-                f_start, f_end = act.frame_range
-                dur_f = max(1, int(round(f_end - f_start)))
-                strip = track.strips.new(name=etiqueta, start=cursor_frame, action=act)
-                strip.blend_in = min(blend_frames, dur_f // 3)
-                strip.blend_out = min(blend_frames, dur_f // 3)
-                strip.extrapolation = "HOLD_FORWARD"
-                strips_info.append({
-                    "clip": etiqueta,
-                    "archivo": ap.name,
-                    "inicio_f": cursor_frame,
-                    "fin_f": cursor_frame + dur_f,
-                })
-                cursor_frame += max(1, dur_f - blend_frames)
-
-            # Eliminar armature temporal importado del clip Without Skin
-            for tmp_o in objs_tmp:
-                bpy.data.objects.remove(tmp_o, do_unlink=True)
+    # Verificar y anclar plantas de los zapatos exactamente en Z=0 durante la animación
+    ajuste_z = _anclar_pies_al_suelo(world_root, mallas, [1, 30, 115, 160])
 
     if wav_lipsync and Path(wav_lipsync).is_file():
-        aplicar_lipsync_audio(piezas, wav_lipsync, fps=fps)
+        aplicar_lipsync_audio(piezas, wav_lipsync, fps=fps, frame_inicio=frame_inicio_lipsync)
 
     return {
+        "world_root": world_root,
         "armature": armature,
         "head_bone": head_bone,
+        "head_info": {
+            "verts_enmascarados": head_info["verts_enmascarados"],
+            "escala_cabeza": round(escala_cab, 3),
+        },
+        "sastreria_piezas": list(sastreria.keys()),
+        "ajuste_suelo_z_m": ajuste_z,
         "piezas_cabeza": piezas,
         "mallas": mallas,
         "strips_nla": strips_info,
