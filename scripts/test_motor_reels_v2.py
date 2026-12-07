@@ -554,7 +554,25 @@ class TestXttsV2HpFirstYFallback(BaseV2):
         self.assertFalse(res["ok"])
         self.assertIn("EL_SOCIO_VOICE_WAV", str(res.get("motivo")))
 
+    def test_voz_s5_enceladus_delega_a_s5_y_cliente_usa_salome(self) -> None:
+        import voz_socio_s5
+        out_wav = self.tmp_dir / "enceladus.wav"
+
+        def fake_s5(texto: str, raw_out: Path, *, timeout_s: int = 30):
+            raw_out.write_bytes(b"RIFF0000WAVEfmt ")
+            return True, "Enceladus", ""
+
+        with mock.patch.object(voz_socio_s5.voz_nativa_s5, "_leer_env_var", side_effect=lambda k, d="": "" if k == "GEMINI_TTS_API_KEY" else d), \
+             mock.patch.object(voz_socio_s5, "_sintetizar_en_s5_ssh", side_effect=fake_s5) as m_s5:
+            res = voz_socio_s5.sintetizar_voz_enceladus("¿Aló?", out_wav, masterizar=False)
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(res["voz"], "Enceladus")
+        self.assertEqual(res["origen"], "gemini_tts_via_s5")
+        self.assertTrue(out_wav.is_file())
+        m_s5.assert_called_once()
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+
 
