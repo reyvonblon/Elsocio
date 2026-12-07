@@ -5,10 +5,12 @@ Solo stdlib de Python (`subprocess`, `urllib`, `json`, `argparse`, `pathlib`, `b
 Todo el trabajo remoto vive aislado en `D:\\ElSocioWorker` sin tocar el disco `C:` ni archivos personales.
 
 Soporta:
-  - `--ping`          : chequeo rápido (<=2s timeout TCP) de GPU GTX 1650, Ollama, Blender, Node, FFmpeg NVENC.
+  - `--ping`          : chequeo rápido (<=2s timeout TCP) de GPU GTX 1650, Ollama, Blender, Node, FFmpeg NVENC y XTTS-v2.
   - `--render-3d`     : render headless de Blender 4.5 LTS.
   - `--render-serie`  : render de composición Remotion (`SerieSocio.tsx`) + ensamblaje MP4 con `h264_nvenc`
                         (fallback `libx264`) + exportación de portada `cover` (Frame 0) y `frame_medio.jpg`.
+  - `--tts-xtts`      : síntesis local de voz barítono XTTS-v2 en CUDA (GTX 1650) + cadena FFmpeg `-14 LUFS`,
+                        con soporte de clonación vía `EL_SOCIO_VOICE_WAV` y fallback automático a Edge-TTS grave.
 """
 
 from __future__ import annotations
@@ -18,6 +20,7 @@ import base64
 import io
 import json
 import os
+import shutil
 import socket
 import subprocess
 import sys
@@ -25,6 +28,7 @@ import tarfile
 import time
 import urllib.request
 import uuid
+import wave
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -36,6 +40,32 @@ BLENDER_JOBS_WIN = r"D:\ElSocioWorker\blender_jobs"
 REMOTION_DIR_WIN = r"D:\ElSocioWorker\remotion\video-logo"
 REMOTION_JOBS_WIN = r"D:\ElSocioWorker\remotion_jobs"
 RENDERS_OUT_WIN = r"D:\ElSocioWorker\renders_out"
+TTS_ENV_WIN = r"D:\ElSocioWorker\tts_env"
+TTS_MODELS_WIN = r"D:\ElSocioWorker\tts_models"
+TTS_JOBS_WIN = r"D:\ElSocioWorker\tts_jobs"
+
+XTTS_MODEL_ID = "tts_models/multilingual/multi-dataset/xtts_v2"
+XTTS_SPEAKER_DEFECTO = "Damien Black"
+XTTS_SPEED_DEFECTO = 0.93
+EDGE_FALLBACK_VOZ = "es-ES-AlvaroNeural"
+EDGE_FALLBACK_RATE = "-5%"
+EDGE_FALLBACK_PITCH = "-5Hz"
+
+# Cadena de masterización "barítono nocturno" compartida entre HP (XTTS-v2) y Mac (Edge-TTS fallback):
+# - Corte de barro <60Hz (highpass)
+# - Calidez barítono en graves 125Hz (+2.8 dB)
+# - Limpieza suave de caja 280Hz (-1.8 dB) + presencia clara 3.2kHz (+1.2 dB) + control sibilancia 6.8kHz (-1.5 dB)
+# - Compresor suave de estudio (2.8:1)
+# - Normalización EBU R128 a -14 LUFS (True Peak <= -1.0 dBTP), SIN acelerar la voz.
+FILTRO_BARITONO_NOCTURNO = (
+    "highpass=f=60:poles=2,"
+    "equalizer=f=125:t=q:w=1.1:g=2.8,"
+    "equalizer=f=280:t=q:w=1.3:g=-1.8,"
+    "equalizer=f=3200:t=q:w=1.4:g=1.2,"
+    "equalizer=f=6800:t=q:w=1.6:g=-1.5,"
+    "acompressor=threshold=-18dB:ratio=2.8:attack=12:release=140,"
+    "loudnorm=I=-14:TP=-1.0:LRA=9"
+)
 
 
 def _puerto_abierto(ip: str, puerto: int, timeout: float = 2.0) -> bool:
@@ -95,6 +125,10 @@ $ffmpeg = Get-ChildItem 'D:\ElSocioWorker\ffmpeg' -Filter ffmpeg.exe -Recurse -E
   Select-Object -First 1 -ExpandProperty FullName
 $browser = @('C:\Program Files\Google\Chrome\Application\chrome.exe','C:\Program Files (x86)\Google\Chrome\Application\chrome.exe','C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe') |
   Where-Object { Test-Path $_ } | Select-Object -First 1
+$xttsPy = ''
+if (Test-Path 'D:\ElSocioWorker\tts_env\Scripts\python.exe') {
+  $xttsPy = 'D:\ElSocioWorker\tts_env\Scripts\python.exe'
+}
 $nvenc = ""
 if ($ffmpeg) {
   $encOut = & $ffmpeg -hide_banner -encoders 2>$null | Select-String 'h264_nvenc'
@@ -106,6 +140,7 @@ if ($ffmpeg) {
   ffmpeg = [string]$ffmpeg
   browser = [string]$browser
   nvenc = [string]$nvenc
+  xtts_python = [string]$xttsPy
 } | ConvertTo-Json -Compress
 """
     ok, out, _ = _ssh_ps(ps, timeout=20)
@@ -117,7 +152,7 @@ if ($ffmpeg) {
                     return json.loads(s)
                 except json.JSONDecodeError:
                     pass
-    return {"blender": "", "node": "", "ffmpeg": "", "browser": "", "nvenc": ""}
+    return {"blender": "", "node": "", "ffmpeg": "", "browser": "", "nvenc": "", "xtts_python": ""}
 
 
 def _detectar_blender_remoto() -> str:
@@ -125,7 +160,7 @@ def _detectar_blender_remoto() -> str:
 
 
 def ping_hp() -> dict[str, object]:
-    """Verifica en <=2s TCP si la HP está prendida, GPU (nvidia-smi), Ollama, Blender, Node y FFmpeg NVENC."""
+    """Verifica en <=2s TCP si la HP está prendida, GPU (nvidia-smi), Ollama, Blender, Node, FFmpeg y XTTS-v2."""
     t0 = time.monotonic()
     if not hp_disponible(timeout=2.0):
         return {
@@ -182,6 +217,8 @@ def ping_hp() -> dict[str, object]:
         "ffmpeg_bin": bins.get("ffmpeg", ""),
         "nvenc_ok": bool(bins.get("nvenc")),
         "browser_bin": bins.get("browser", ""),
+        "xtts_ok": bool(bins.get("xtts_python")),
+        "xtts_python_bin": bins.get("xtts_python", ""),
     }
 
 
@@ -564,14 +601,496 @@ def render_3d_remoto(script_bpy: Path, out_dir: Path, *, timeout_s: int = 300) -
     }
 
 
+def _ffmpeg_local() -> str:
+    """Encuentra el binario ffmpeg en el Mac (PATH o Homebrew/usr/local)."""
+    for cand in (shutil.which("ffmpeg"), "/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg"):
+        if cand and Path(cand).is_file():
+            return str(cand)
+    return "ffmpeg"
+
+
+def _duracion_audio_local(ruta: Path) -> float:
+    """Mide duración en segundos de un WAV (stdlib) o de cualquier audio (ffprobe)."""
+    if ruta.suffix.lower() == ".wav":
+        try:
+            with wave.open(str(ruta), "rb") as wf:
+                rate = wf.getframerate() or 1
+                return round(wf.getnframes() / float(rate), 2)
+        except Exception:
+            pass
+    ffprobe = shutil.which("ffprobe") or "/usr/local/bin/ffprobe"
+    try:
+        proc = subprocess.run(
+            [ffprobe, "-v", "error", "-show_entries", "format=duration", "-of", "default=nk=1:nw=1", str(ruta)],
+            capture_output=True, encoding="utf-8", errors="replace", timeout=10, check=False,
+        )
+        if proc.returncode == 0 and (proc.stdout or "").strip():
+            return round(float(proc.stdout.strip()), 2)
+    except Exception:
+        pass
+    return 0.0
+
+
+def masterizar_baritono_local(entrada: Path, salida: Path) -> tuple[bool, str]:
+    """Aplica la cadena `FILTRO_BARITONO_NOCTURNO` en FFmpeg local (sin acelerar la voz)."""
+    salida.parent.mkdir(parents=True, exist_ok=True)
+    ext = salida.suffix.lower() or ".wav"
+    cmd = [_ffmpeg_local(), "-y", "-v", "error", "-i", str(entrada), "-af", FILTRO_BARITONO_NOCTURNO, "-ar", "48000", "-ac", "1"]
+    if ext == ".wav":
+        cmd += ["-c:a", "pcm_s16le"]
+    elif ext == ".m4a":
+        cmd += ["-c:a", "aac", "-b:a", "192k"]
+    elif ext == ".mp3":
+        cmd += ["-c:a", "libmp3lame", "-b:a", "192k"]
+    cmd.append(str(salida))
+    proc = subprocess.run(cmd, capture_output=True, encoding="utf-8", errors="replace", timeout=90, check=False)
+    if proc.returncode != 0 or not salida.is_file():
+        return False, (proc.stderr or proc.stdout or f"ffmpeg rc={proc.returncode}").strip()[:300]
+    return True, ""
+
+
+def sintetizar_edge_fallback(
+    texto: str,
+    out_path: Path,
+    *,
+    voz: str = EDGE_FALLBACK_VOZ,
+    rate: str = EDGE_FALLBACK_RATE,
+    pitch: str = EDGE_FALLBACK_PITCH,
+) -> dict[str, object]:
+    """Fallback automático en el Mac: Edge-TTS grave (`es-ES-AlvaroNeural`, `-5%`, `-5Hz`) + masterización barítono."""
+    t0 = time.monotonic()
+    out_file = Path(out_path).expanduser().resolve()
+    out_file.parent.mkdir(parents=True, exist_ok=True)
+
+    scripts_dir = str(PROJECT_ROOT / "scripts")
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
+    import voice_engine  # noqa: E402
+
+    cfg = {
+        "VOICE_NAME": voz,
+        "VOICE_RATE": rate,
+        "VOICE_PITCH": pitch,
+    }
+    raw_mp3 = out_file.parent / f".edge_raw_{uuid.uuid4().hex[:8]}.mp3"
+    try:
+        audio_bytes, _marcas = voice_engine.sintetizar_edge_con_marcas(
+            texto, cfg, rate_override=rate, pitch_override=pitch,
+        )
+        raw_mp3.write_bytes(audio_bytes)
+        ok_m, err_m = masterizar_baritono_local(raw_mp3, out_file)
+        if not ok_m:
+            return {"ok": False, "motor": "edge_fallback", "motivo": f"Falló masterización FFmpeg local: {err_m}"}
+        return {
+            "ok": True,
+            "motor": "edge_fallback",
+            "voz": voz,
+            "rate": rate,
+            "pitch": pitch,
+            "archivo": str(out_file),
+            "duracion_audio_s": _duracion_audio_local(out_file),
+            "duracion_gen_s": round(time.monotonic() - t0, 2),
+            "fallback_mac": True,
+        }
+    except Exception as exc:
+        return {"ok": False, "motor": "edge_fallback", "motivo": str(exc), "fallback_mac": True}
+    finally:
+        raw_mp3.unlink(missing_ok=True)
+
+
+def _codigo_runner_xtts() -> str:
+    """Script Python ejecutado dentro de `D:\\ElSocioWorker\\tts_env` en la HP GPU (libera VRAM al salir)."""
+    return r'''import gc
+import json
+import os
+import sys
+import time
+import torch
+from TTS.api import TTS
+
+payload_path = sys.argv[1]
+with open(payload_path, "r", encoding="utf-8") as fh:
+    payload = json.load(fh)
+
+assert torch.cuda.is_available(), "CUDA no disponible en la HP GPU"
+torch.cuda.reset_peak_memory_stats()
+
+t_load0 = time.monotonic()
+model_id = payload.get("model_id", "tts_models/multilingual/multi-dataset/xtts_v2")
+tts = TTS(model_id).to("cuda")
+t_load_s = round(time.monotonic() - t_load0, 2)
+
+speakers_disponibles = list(getattr(tts, "speakers", None) or [])
+resultados = []
+
+for task in payload.get("tasks", []):
+    t0 = time.monotonic()
+    kwargs = {
+        "text": task["text"],
+        "file_path": task["out_raw"],
+        "language": task.get("language", "es"),
+        "split_sentences": True,
+    }
+    speaker_wav = task.get("speaker_wav") or ""
+    speaker_elegido = task.get("speaker") or ""
+    if speaker_wav and os.path.isfile(speaker_wav):
+        kwargs["speaker_wav"] = speaker_wav
+        modo_voz = "clone_wav"
+    else:
+        if speakers_disponibles and speaker_elegido not in speakers_disponibles:
+            speaker_elegido = speakers_disponibles[0]
+        kwargs["speaker"] = speaker_elegido
+        modo_voz = "builtin_speaker"
+
+    speed = float(task.get("speed", 0.93))
+    try:
+        tts.tts_to_file(**kwargs, speed=speed)
+    except TypeError:
+        tts.tts_to_file(**kwargs)
+
+    t_synth_s = round(time.monotonic() - t0, 2)
+    resultados.append({
+        "id": task["id"],
+        "speaker": speaker_elegido if modo_voz == "builtin_speaker" else os.path.basename(speaker_wav),
+        "modo_voz": modo_voz,
+        "speed": speed,
+        "duracion_gen_s": t_synth_s,
+        "out_raw": task["out_raw"],
+    })
+
+vram_peak_mb = round(torch.cuda.max_memory_allocated() / (1024 * 1024), 1)
+vram_reserved_peak_mb = round(torch.cuda.max_memory_reserved() / (1024 * 1024), 1)
+
+# Liberación explícita de VRAM para no chocar con Ollama ni Blender
+del tts
+gc.collect()
+torch.cuda.empty_cache()
+torch.cuda.ipc_collect()
+vram_after_free_mb = round(torch.cuda.memory_allocated() / (1024 * 1024), 1)
+
+meta = {
+    "ok": True,
+    "gpu": torch.cuda.get_device_name(0),
+    "t_load_s": t_load_s,
+    "vram_peak_mb": vram_peak_mb,
+    "vram_reserved_peak_mb": vram_reserved_peak_mb,
+    "vram_after_free_mb": vram_after_free_mb,
+    "speakers_disponibles_count": len(speakers_disponibles),
+    "resultados": resultados,
+}
+print("XTTS_META_JSON:" + json.dumps(meta, ensure_ascii=True))
+'''
+
+
+def _ejecutar_lote_xtts_en_hp(
+    tareas: list[dict[str, object]],
+    out_dir: Path,
+    *,
+    voice_wav_local: Path | None = None,
+    timeout_s: int = 360,
+) -> dict[str, object]:
+    """Ejecuta una o varias síntesis XTTS-v2 en una sola carga del modelo en `D:\\ElSocioWorker`, masteriza y limpia."""
+    t_total0 = time.monotonic()
+    bins = _detectar_herramientas_remotas()
+    xtts_py = bins.get("xtts_python", "")
+    ffmpeg_exe = bins.get("ffmpeg", "")
+    if not xtts_py or not ffmpeg_exe:
+        return {
+            "ok": False,
+            "motivo": f"Faltan binarios XTTS/FFmpeg en D:\\ElSocioWorker (xtts={bool(xtts_py)}, ffmpeg={bool(ffmpeg_exe)})",
+            "fallback_mac": True,
+        }
+
+    out_local = Path(out_dir).expanduser().resolve()
+    out_local.mkdir(parents=True, exist_ok=True)
+
+    job_id = f"xtts_{time.strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:6]}"
+    job_win = f"{TTS_JOBS_WIN}\\{job_id}"
+    job_scp = f"D:/ElSocioWorker/tts_jobs/{job_id}"
+
+    ok_mk, _, err_mk = _ssh_ps(
+        f"New-Item -ItemType Directory -Force -Path '{job_win}' | Out-Null",
+        timeout=15,
+    )
+    if not ok_mk:
+        return {"ok": False, "motivo": f"No se pudo crear job XTTS en D: {err_mk}", "fallback_mac": True}
+
+    ref_wav_win = ""
+    if voice_wav_local and Path(voice_wav_local).is_file():
+        up_ref = subprocess.run(
+            ["scp", "-q", "-o", "BatchMode=yes", str(voice_wav_local), f"{HP_HOST}:{job_scp}/ref.wav"],
+            capture_output=True, encoding="utf-8", errors="replace", timeout=60, check=False,
+        )
+        if up_ref.returncode != 0:
+            _ssh_ps(f"Remove-Item -Force -Recurse -ErrorAction SilentlyContinue '{job_win}'", timeout=15)
+            return {"ok": False, "motivo": f"Error scp subiendo EL_SOCIO_VOICE_WAV: {(up_ref.stderr or up_ref.stdout)[:200]}", "fallback_mac": True}
+        ref_wav_win = f"{job_win}\\ref.wav"
+
+    tasks_payload = []
+    master_pairs = []
+    for idx, t in enumerate(tareas):
+        tid = str(t.get("id") or f"sample_{idx + 1}")
+        out_name = str(t.get("out_name") or f"{tid}.wav")
+        raw_win = f"{job_win}\\raw_{idx:02d}.wav"
+        master_win = f"{job_win}\\{out_name}"
+        tasks_payload.append({
+            "id": tid,
+            "text": str(t["text"]),
+            "language": str(t.get("language") or "es"),
+            "speed": float(t.get("speed") or XTTS_SPEED_DEFECTO),
+            "speaker": str(t.get("speaker") or XTTS_SPEAKER_DEFECTO),
+            "speaker_wav": ref_wav_win,
+            "out_raw": raw_win,
+        })
+        master_pairs.append((raw_win, master_win, out_name))
+
+    payload_obj = {"model_id": XTTS_MODEL_ID, "tasks": tasks_payload}
+
+    # Construir comandos FFmpeg remotos con la cadena exacta FILTRO_BARITONO_NOCTURNO
+    ff_lines = []
+    for raw_win, master_win, out_name in master_pairs:
+        ext = Path(out_name).suffix.lower() or ".wav"
+        if ext == ".m4a":
+            codec_args = '"-c:a", "aac", "-b:a", "192k"'
+        elif ext == ".mp3":
+            codec_args = '"-c:a", "libmp3lame", "-b:a", "192k"'
+        else:
+            codec_args = '"-c:a", "pcm_s16le"'
+        ff_lines.append(
+            f'& "{ffmpeg_exe}" -y -v error -i "{raw_win}" -af "{FILTRO_BARITONO_NOCTURNO}" '
+            f'-ar 48000 -ac 1 {codec_args} "{master_win}"\n'
+            f'if ($LASTEXITCODE -ne 0) {{ Write-Error "FFmpeg master fallo para {out_name}"; exit $LASTEXITCODE }}'
+        )
+    ff_block = "\n".join(ff_lines)
+
+    ps_run = rf"""
+$ErrorActionPreference = "Continue"
+$ProgressPreference = "SilentlyContinue"
+$root = "D:\ElSocioWorker"
+$models = "D:\ElSocioWorker\tts_models"
+$env:TEMP = "$root\tmp"
+$env:TMP = "$root\tmp"
+$env:COQUI_TOS_AGREED = "1"
+$env:TTS_HOME = $models
+$env:HF_HOME = "$models\hf"
+$env:HUGGINGFACE_HUB_CACHE = "$models\hf\hub"
+$env:TORCH_HOME = "$models\torch"
+$env:XDG_CACHE_HOME = "$models\xdg"
+$env:XDG_DATA_HOME = "$models\xdg_data"
+$env:LOCALAPPDATA = "$models\localappdata"
+$env:APPDATA = "$models\appdata"
+$env:PYTHONIOENCODING = "utf-8"
+
+& "{xtts_py}" "{job_win}\run_xtts.py" "{job_win}\payload.json"
+if ($LASTEXITCODE -ne 0) {{ Write-Error "XTTS fallo con codigo $LASTEXITCODE"; exit $LASTEXITCODE }}
+
+# Proceso Python ya termino -> Driver NVIDIA libero 100% de la VRAM
+$vramPost = (& nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits 2>$null | Select-Object -First 1).Trim()
+
+{ff_block}
+
+Write-Output "HP_XTTS_OK|vram_post_mb=$vramPost"
+"""
+
+    tmp_payload = out_local / f".{job_id}_payload.json"
+    tmp_py = out_local / f".{job_id}_run.py"
+    tmp_ps = out_local / f".{job_id}_run.ps1"
+    tmp_payload.write_text(json.dumps(payload_obj, ensure_ascii=False, indent=2), encoding="utf-8")
+    tmp_py.write_text(_codigo_runner_xtts(), encoding="utf-8")
+    tmp_ps.write_text(ps_run, encoding="utf-8")
+
+    try:
+        for src_f, dst_name in ((tmp_payload, "payload.json"), (tmp_py, "run_xtts.py"), (tmp_ps, "run_xtts.ps1")):
+            up = subprocess.run(
+                ["scp", "-q", "-o", "BatchMode=yes", str(src_f), f"{HP_HOST}:{job_scp}/{dst_name}"],
+                capture_output=True, encoding="utf-8", errors="replace", timeout=30, check=False,
+            )
+            if up.returncode != 0:
+                _ssh_ps(f"Remove-Item -Force -Recurse -ErrorAction SilentlyContinue '{job_win}'", timeout=15)
+                return {"ok": False, "motivo": f"Error scp subiendo {dst_name}: {(up.stderr or up.stdout)[:200]}", "fallback_mac": True}
+    finally:
+        tmp_payload.unlink(missing_ok=True)
+        tmp_py.unlink(missing_ok=True)
+        tmp_ps.unlink(missing_ok=True)
+
+    ok_r, out_r, err_r = _ssh(
+        f'powershell -NoProfile -ExecutionPolicy Bypass -File "{job_win}\\run_xtts.ps1"',
+        timeout=timeout_s,
+    )
+    if not ok_r or "HP_XTTS_OK" not in out_r:
+        _ssh_ps(f"Remove-Item -Force -Recurse -ErrorAction SilentlyContinue '{job_win}'", timeout=15)
+        return {
+            "ok": False,
+            "motivo": "Falló síntesis XTTS-v2 o masterización FFmpeg en la HP GPU",
+            "stderr": (err_r or out_r)[-800:],
+            "fallback_mac": True,
+        }
+
+    meta: dict[str, object] = {}
+    vram_post_mb = ""
+    for ln in out_r.splitlines():
+        if ln.startswith("XTTS_META_JSON:"):
+            try:
+                meta = json.loads(ln.split("XTTS_META_JSON:", 1)[1].strip())
+            except json.JSONDecodeError:
+                pass
+        elif ln.startswith("HP_XTTS_OK|"):
+            for p in ln.split("|")[1:]:
+                if p.startswith("vram_post_mb="):
+                    vram_post_mb = p.split("=", 1)[1].strip()
+
+    descargados: dict[str, str] = {}
+    for _, _, out_name in master_pairs:
+        dest_local = out_local / out_name
+        dl = subprocess.run(
+            ["scp", "-q", "-o", "BatchMode=yes", f"{HP_HOST}:{job_scp}/{out_name}", str(dest_local)],
+            capture_output=True, encoding="utf-8", errors="replace", timeout=120, check=False,
+        )
+        if dl.returncode == 0 and dest_local.is_file():
+            descargados[out_name] = str(dest_local)
+
+    _ssh_ps(f"Remove-Item -Force -Recurse -ErrorAction SilentlyContinue '{job_win}'", timeout=15)
+
+    resultados = meta.get("resultados") if isinstance(meta.get("resultados"), list) else []
+    for idx, item in enumerate(resultados):
+        out_name = master_pairs[idx][2]
+        local_p = descargados.get(out_name, "")
+        item["archivo"] = local_p
+        if local_p:
+            item["duracion_audio_s"] = _duracion_audio_local(Path(local_p))
+
+    ok_final = len(descargados) == len(master_pairs)
+    return {
+        "ok": ok_final,
+        "motor": "hp_xtts_v2",
+        "gpu": meta.get("gpu", "NVIDIA GeForce GTX 1650"),
+        "t_load_s": meta.get("t_load_s", 0.0),
+        "duracion_total_s": round(time.monotonic() - t_total0, 2),
+        "vram_peak_mb": meta.get("vram_peak_mb", 0.0),
+        "vram_reserved_peak_mb": meta.get("vram_reserved_peak_mb", 0.0),
+        "vram_after_free_mb": meta.get("vram_after_free_mb", 0.0),
+        "vram_post_proceso_mb": vram_post_mb,
+        "resultados": resultados,
+        "archivos": descargados,
+        "fallback_mac": not ok_final,
+        "motivo": "" if ok_final else "No se descargaron todos los audios desde la HP",
+    }
+
+
+def sintetizar_xtts_hp_first(
+    texto: str,
+    out_path: Path,
+    *,
+    speaker: str = "",
+    speaker_wav: str | Path | None = None,
+    language: str = "es",
+    speed: float | None = None,
+    permitir_fallback_edge: bool = True,
+    timeout_s: int = 240,
+) -> dict[str, object]:
+    """Síntesis HP-first (timeout 2s): XTTS-v2 en CUDA (GTX 1650) + FFmpeg barítono, o fallback automático a Edge-TTS grave."""
+    texto_limpio = (texto or "").strip()
+    if not texto_limpio:
+        return {"ok": False, "motivo": "El texto para locución está vacío."}
+
+    out_file = Path(out_path).expanduser().resolve()
+    out_file.parent.mkdir(parents=True, exist_ok=True)
+
+    wav_env = str(speaker_wav or os.environ.get("EL_SOCIO_VOICE_WAV", "")).strip()
+    voice_wav_path = Path(wav_env).expanduser().resolve() if wav_env else None
+    if voice_wav_path and not voice_wav_path.is_file():
+        return {"ok": False, "motivo": f"EL_SOCIO_VOICE_WAV no existe: {voice_wav_path}"}
+
+    speaker_final = (speaker or os.environ.get("EL_SOCIO_XTTS_SPEAKER", "") or XTTS_SPEAKER_DEFECTO).strip()
+    speed_final = float(speed if speed is not None else (os.environ.get("EL_SOCIO_XTTS_SPEED") or XTTS_SPEED_DEFECTO))
+
+    if not hp_disponible(timeout=2.0):
+        if permitir_fallback_edge:
+            fb = sintetizar_edge_fallback(texto_limpio, out_file)
+            fb["motivo_fallback"] = "hp_apagada_o_timeout_2s"
+            return fb
+        return {"ok": False, "motivo": "HP GPU apagada o inaccesible por SSH (timeout 2s).", "fallback_mac": True}
+
+    res = _ejecutar_lote_xtts_en_hp(
+        [{
+            "id": "voz",
+            "text": texto_limpio,
+            "language": language,
+            "speed": speed_final,
+            "speaker": speaker_final,
+            "out_name": out_file.name,
+        }],
+        out_file.parent,
+        voice_wav_local=voice_wav_path,
+        timeout_s=timeout_s,
+    )
+    if res.get("ok"):
+        item = (res.get("resultados") or [{}])[0]
+        return {
+            "ok": True,
+            "motor": "hp_xtts_v2",
+            "gpu": res.get("gpu", ""),
+            "speaker": item.get("speaker", speaker_final),
+            "modo_voz": item.get("modo_voz", "clone_wav" if voice_wav_path else "builtin_speaker"),
+            "speed": speed_final,
+            "t_load_s": res.get("t_load_s", 0.0),
+            "duracion_gen_s": item.get("duracion_gen_s", 0.0),
+            "duracion_total_s": res.get("duracion_total_s", 0.0),
+            "duracion_audio_s": item.get("duracion_audio_s", 0.0),
+            "vram_peak_mb": res.get("vram_peak_mb", 0.0),
+            "vram_after_free_mb": res.get("vram_after_free_mb", 0.0),
+            "vram_post_proceso_mb": res.get("vram_post_proceso_mb", ""),
+            "archivo": str(out_file),
+            "fallback_mac": False,
+        }
+
+    if permitir_fallback_edge:
+        fb = sintetizar_edge_fallback(texto_limpio, out_file)
+        fb["motivo_fallback"] = str(res.get("motivo") or "error_xtts_hp")
+        return fb
+    return res
+
+
+def casting_xtts_remoto(
+    texto: str,
+    speakers: list[tuple[str, str]],
+    out_dir: Path,
+    *,
+    language: str = "es",
+    speed: float = XTTS_SPEED_DEFECTO,
+    timeout_s: int = 360,
+) -> dict[str, object]:
+    """Genera múltiples voces XTTS-v2 en una sola carga en la HP GPU (ideal para casting)."""
+    if not hp_disponible(timeout=2.0):
+        return {"ok": False, "motivo": "HP GPU apagada o inaccesible por SSH (timeout 2s)."}
+    tareas = [
+        {
+            "id": out_name,
+            "text": texto,
+            "language": language,
+            "speed": speed,
+            "speaker": spk,
+            "out_name": out_name,
+        }
+        for spk, out_name in speakers
+    ]
+    return _ejecutar_lote_xtts_en_hp(tareas, out_dir, timeout_s=timeout_s)
+
+
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Control remoto del nodo HP GPU (Ollama + Blender + Remotion NVENC).")
-    ap.add_argument("--ping", action="store_true", help="Verifica estado, GPU, Ollama, Blender, Node y FFmpeg NVENC.")
+    ap = argparse.ArgumentParser(description="Control remoto del nodo HP GPU (Ollama + Blender + Remotion + XTTS-v2).")
+    ap.add_argument("--ping", action="store_true", help="Verifica estado, GPU, Ollama, Blender, Node, FFmpeg y XTTS-v2.")
     ap.add_argument("--render-3d", default="", help="Ruta local al script Python de Blender (.py).")
     ap.add_argument("--render-serie", default="", help="Ruta local al JSON de props para SerieSocio.")
     ap.add_argument("--audio", default="", help="Ruta local opcional a la pista de audio (.m4a/.wav) para SerieSocio.")
-    ap.add_argument("--out", default="redes/renders_hp", help="Carpeta local destino en el Mac.")
-    ap.add_argument("--timeout", type=int, default=480, help="Timeout máximo en segundos para el render.")
+    ap.add_argument("--tts-xtts", default="", help="Texto (o ruta a .txt) para sintetizar voz barítono HP-first (XTTS-v2 -> Edge fallback).")
+    ap.add_argument("--speaker", default="", help="Speaker integrado de XTTS-v2 (por defecto EL_SOCIO_XTTS_SPEAKER o 'Damien Black').")
+    ap.add_argument("--voice-wav", default="", help="Ruta a WAV de referencia para clonación (sobrescribe EL_SOCIO_VOICE_WAV).")
+    ap.add_argument("--speed", type=float, default=None, help="Velocidad XTTS-v2 (por defecto 0.93).")
+    ap.add_argument("--language", default="es", help="Idioma XTTS-v2 (por defecto 'es').")
+    ap.add_argument("--no-fallback", action="store_true", help="Desactiva el fallback automático a Edge-TTS grave si la HP no responde.")
+    ap.add_argument("--out", default="redes/renders_hp", help="Carpeta o archivo destino local en el Mac.")
+    ap.add_argument("--timeout", type=int, default=480, help="Timeout máximo en segundos.")
     args = ap.parse_args()
 
     if args.ping:
@@ -588,6 +1107,25 @@ def main() -> int:
         props = json.loads(Path(args.render_serie).read_text(encoding="utf-8"))
         audio_p = Path(args.audio) if args.audio else None
         res = render_serie_remoto(props, Path(args.out), audio_path=audio_p, timeout_s=args.timeout)
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0 if res.get("ok") else 1
+
+    if args.tts_xtts:
+        cand = Path(args.tts_xtts)
+        texto = cand.read_text(encoding="utf-8").strip() if (cand.is_file() and cand.suffix.lower() in {".txt", ".md"}) else args.tts_xtts
+        out_p = Path(args.out)
+        if out_p.suffix.lower() not in {".wav", ".m4a", ".mp3"}:
+            out_p = out_p / "voz_xtts.wav"
+        res = sintetizar_xtts_hp_first(
+            texto,
+            out_p,
+            speaker=args.speaker,
+            speaker_wav=args.voice_wav or None,
+            language=args.language,
+            speed=args.speed,
+            permitir_fallback_edge=not args.no_fallback,
+            timeout_s=args.timeout,
+        )
         print(json.dumps(res, ensure_ascii=False, indent=2))
         return 0 if res.get("ok") else 1
 

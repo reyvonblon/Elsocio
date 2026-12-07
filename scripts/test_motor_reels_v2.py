@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import sqlite3
 import struct
 import sys
@@ -467,5 +468,84 @@ class TestVisionGateYRenderOrchestrator(BaseV2):
         )
 
 
+# --------------------------------------------------------- 7. XTTS-v2 HP-First + Edge-TTS Fallback + EL_SOCIO_VOICE_WAV
+
+class TestXttsV2HpFirstYFallback(BaseV2):
+    def test_cadena_baritono_nocturno_cumple_eq_compresor_lufs_sin_acelerar(self) -> None:
+        f = hp_worker.FILTRO_BARITONO_NOCTURNO
+        self.assertIn("highpass=f=60", f)
+        self.assertIn("equalizer=f=125", f)
+        self.assertIn("acompressor=", f)
+        self.assertIn("loudnorm=I=-14", f)
+        self.assertNotIn("atempo", f)
+
+    def test_xtts_hp_first_usa_hp_si_responde_y_soporta_voice_wav(self) -> None:
+        out_wav = self.tmp_dir / "voz_ok.wav"
+        ref_wav = self.tmp_dir / "mi_voz.wav"
+        ref_wav.write_bytes(b"RIFF0000WAVEfmt ")
+
+        capturado: dict[str, object] = {}
+
+        def fake_lote(tareas, out_dir, *, voice_wav_local=None, timeout_s=240):
+            capturado["tareas"] = tareas
+            capturado["voice_wav_local"] = voice_wav_local
+            out_wav.write_bytes(b"RIFF0000WAVEfmt ")
+            return {
+                "ok": True,
+                "motor": "hp_xtts_v2",
+                "gpu": "NVIDIA GeForce GTX 1650",
+                "t_load_s": 6.2,
+                "duracion_total_s": 9.8,
+                "vram_peak_mb": 1820.5,
+                "vram_after_free_mb": 0.0,
+                "vram_post_proceso_mb": "120",
+                "resultados": [{
+                    "id": "voz",
+                    "speaker": "mi_voz.wav",
+                    "modo_voz": "clone_wav",
+                    "duracion_gen_s": 3.1,
+                    "duracion_audio_s": 12.4,
+                }],
+            }
+
+        with mock.patch.dict(os.environ, {"EL_SOCIO_VOICE_WAV": str(ref_wav)}, clear=False), \
+             mock.patch.object(hp_worker, "hp_disponible", return_value=True) as m_ping, \
+             mock.patch.object(hp_worker, "_ejecutar_lote_xtts_en_hp", side_effect=fake_lote), \
+             mock.patch.object(hp_worker, "sintetizar_edge_fallback",
+                               side_effect=AssertionError("no debe caer a Edge si HP responde")):
+            res = hp_worker.sintetizar_xtts_hp_first("Prueba barítono nocturno.", out_wav)
+
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(res["motor"], "hp_xtts_v2")
+        self.assertEqual(res["modo_voz"], "clone_wav")
+        self.assertFalse(res["fallback_mac"])
+        self.assertEqual(capturado["voice_wav_local"], ref_wav.resolve())
+        m_ping.assert_called_once_with(timeout=2.0)
+
+    def test_xtts_hp_apagada_cae_automatico_a_edge_grave(self) -> None:
+        out_wav = self.tmp_dir / "voz_fb.wav"
+        with mock.patch.object(hp_worker, "hp_disponible", return_value=False) as m_ping, \
+             mock.patch.object(hp_worker, "_ejecutar_lote_xtts_en_hp",
+                               side_effect=AssertionError("no debe llamar HP si timeout 2s falla")), \
+             mock.patch.object(
+                 hp_worker, "sintetizar_edge_fallback",
+                 return_value={"ok": True, "motor": "edge_fallback", "voz": "es-ES-AlvaroNeural", "fallback_mac": True},
+             ) as m_fb:
+            res = hp_worker.sintetizar_xtts_hp_first("Prueba fallback.", out_wav)
+
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(res["motor"], "edge_fallback")
+        self.assertEqual(res["motivo_fallback"], "hp_apagada_o_timeout_2s")
+        m_ping.assert_called_once_with(timeout=2.0)
+        m_fb.assert_called_once()
+
+    def test_voice_wav_inexistente_falla_limpio(self) -> None:
+        out_wav = self.tmp_dir / "voz_bad.wav"
+        res = hp_worker.sintetizar_xtts_hp_first("Hola", out_wav, speaker_wav=self.tmp_dir / "no_existe.wav")
+        self.assertFalse(res["ok"])
+        self.assertIn("EL_SOCIO_VOICE_WAV", str(res.get("motivo")))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+
