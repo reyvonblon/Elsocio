@@ -686,70 +686,134 @@ def construir_cuerpo_sastre_placeholder(
 # 3. LIP-SYNC AUTOMÁTICO DEL BIGOTE 3D AL VOLUMEN DEL AUDIO `.WAV`
 # ============================================================================
 
-def aplicar_lipsync_audio(
-    piezas_cabeza: dict[str, bpy.types.Object],
-    wav_path: str | Path,
-    *,
-    fps: int = 24,
-    frame_inicio: int = 1,
-    amplitud_deg: float = 14.0,
-) -> int:
-    """Lee la envolvente RMS por frame de un `.wav` y anima el bigote plateado 3D + leve cabeceo."""
-    p = Path(wav_path)
-    if not p.is_file():
-        return 0
-
-    with wave.open(str(p), "rb") as wf:
+def _extraer_envolvente_rms(wav_path: Path, fps: int = 24) -> list[float]:
+    """Calcula envolvente RMS normalizada (0..1) con suavizado exacto de 2 frames y compuerta limpia en silencios."""
+    with wave.open(str(wav_path), "rb") as wf:
         n_ch = wf.getnchannels()
         sw = wf.getsampwidth()
         sr = wf.getframerate() or 24000
         raw = wf.readframes(wf.getnframes())
 
     if sw != 2 or not raw:
-        return 0
+        return []
 
     total_samples = len(raw) // (2 * n_ch)
     samples = struct.unpack(f"<{len(raw) // 2}h", raw)
     step = max(1, int(sr / float(fps)))
     n_frames = max(1, total_samples // step)
 
-    rms_vals: list[float] = []
+    rms_raw: list[float] = []
     for f_idx in range(n_frames):
         s0 = f_idx * step * n_ch
         s1 = min(len(samples), (f_idx + 1) * step * n_ch)
         chunk = samples[s0:s1:n_ch]
         if not chunk:
-            rms_vals.append(0.0)
+            rms_raw.append(0.0)
             continue
         acc = sum(x * x for x in chunk) / float(len(chunk))
-        rms_vals.append(math.sqrt(acc) / 32768.0)
+        rms_raw.append(math.sqrt(acc) / 32768.0)
 
-    pico = max(rms_vals) or 1.0
+    pico = max(rms_raw) or 1.0
+    norm_vals = [0.0 if (v / pico) * 1.42 < 0.075 else min(1.0, (v / pico) * 1.42) for v in rms_raw]
+
+    # Suavizado exacto de 2 frames (media móvil) con retorno exacto a 0.0 en silencios
+    suavizados: list[float] = []
+    for i, cur in enumerate(norm_vals):
+        prev = norm_vals[i - 1] if i > 0 else 0.0
+        val = (cur + prev) * 0.5
+        if cur == 0.0 and prev == 0.0:
+            val = 0.0
+        suavizados.append(val)
+    return suavizados
+
+
+def _insertar_keyframe_bigote(
+    big_l: bpy.types.Object,
+    big_r: bpy.types.Object,
+    hat: bpy.types.Object,
+    frame: int,
+    suave: float,
+    *,
+    amplitud_deg: float = 22.0,
+    fase_idx: int = 0,
+) -> None:
+    """Aplica pose expresiva (+55% amplitud: tilt en X, aleteo de puntas en Y/Z y escala vertical) o reposo exacto."""
+    if suave <= 0.001:
+        big_l.rotation_euler = (0.0, 0.0, 0.0)
+        big_r.rotation_euler = (0.0, 0.0, 0.0)
+        big_l.scale = (1.0, 1.0, 1.0)
+        big_r.scale = (1.0, 1.0, 1.0)
+        hat.location.z = 0.088
+    else:
+        rot_y = math.radians(suave * amplitud_deg)
+        rot_x = math.radians(suave * 12.5)
+        aleteo = math.radians(suave * 4.2 * math.sin(fase_idx * 1.85))
+        sz = 1.0 + suave * 0.24
+        sx = 1.0 + suave * 0.08
+        big_l.rotation_euler = (rot_x, -rot_y, -aleteo)
+        big_r.rotation_euler = (rot_x, rot_y, aleteo)
+        big_l.scale = (sx, 1.0, sz)
+        big_r.scale = (sx, 1.0, sz)
+        hat.location.z = 0.088 + suave * 0.0055
+
+    for ob in (big_l, big_r):
+        ob.keyframe_insert(data_path="rotation_euler", frame=frame)
+        ob.keyframe_insert(data_path="scale", frame=frame)
+    hat.keyframe_insert(data_path="location", index=2, frame=frame)
+
+
+def aplicar_lipsync_segmentos(
+    piezas_cabeza: dict[str, bpy.types.Object],
+    segmentos: list[tuple[str | Path, int]],
+    *,
+    fps: int = 24,
+    amplitud_deg: float = 22.0,
+) -> int:
+    """Anima el bigote plateado 3D en múltiples intervenciones habladas con reposo exacto en silencios y turnos ajenos."""
     big_l = piezas_cabeza["bigote_izq"]
     big_r = piezas_cabeza["bigote_der"]
     hat = piezas_cabeza["sombrero_pivot"]
 
-    suave_prev = 0.0
-    for f_idx, v in enumerate(rms_vals):
-        norm = min(1.0, (v / pico) * 1.35)
-        norm = 0.0 if norm < 0.08 else norm
-        suave = suave_prev * 0.35 + norm * 0.65
-        suave_prev = suave
+    # Anclar reposo exacto en el frame 1
+    _insertar_keyframe_bigote(big_l, big_r, hat, 1, 0.0, amplitud_deg=amplitud_deg)
 
-        fr = frame_inicio + f_idx
-        rot_y = math.radians(suave * amplitud_deg)
-        rot_x = math.radians(suave * 7.5)
-        big_l.rotation_euler = (rot_x, -rot_y, 0.0)
-        big_r.rotation_euler = (rot_x, rot_y, 0.0)
-        big_l.keyframe_insert(data_path="rotation_euler", frame=fr)
-        big_r.keyframe_insert(data_path="rotation_euler", frame=fr)
+    total_frames = 0
+    for wav_path, frame_inicio in segmentos:
+        p = Path(wav_path)
+        if not p.is_file():
+            continue
+        env = _extraer_envolvente_rms(p, fps=fps)
+        if not env:
+            continue
+        # Reposo exacto 2 frames antes de empezar a hablar
+        if frame_inicio > 2:
+            _insertar_keyframe_bigote(big_l, big_r, hat, frame_inicio - 2, 0.0, amplitud_deg=amplitud_deg)
+        for idx, suave in enumerate(env):
+            fr = frame_inicio + idx
+            _insertar_keyframe_bigote(big_l, big_r, hat, fr, suave, amplitud_deg=amplitud_deg, fase_idx=idx)
+        # Retorno suave y exacto a reposo al terminar el segmento
+        fr_fin = frame_inicio + len(env)
+        _insertar_keyframe_bigote(big_l, big_r, hat, fr_fin + 1, 0.0, amplitud_deg=amplitud_deg)
+        total_frames += len(env)
 
-        # Micro-rebote elegante del sombrero en énfasis vocales fuertes
-        if f_idx % 2 == 0:
-            hat.location.z = 0.084 + suave * 0.004
-            hat.keyframe_insert(data_path="location", index=2, frame=fr)
+    return total_frames
 
-    return n_frames
+
+def aplicar_lipsync_audio(
+    piezas_cabeza: dict[str, bpy.types.Object],
+    wav_path: str | Path,
+    *,
+    fps: int = 24,
+    frame_inicio: int = 1,
+    amplitud_deg: float = 22.0,
+) -> int:
+    """Lee la envolvente RMS por frame de un `.wav` y anima el bigote plateado 3D (+55% expresivo, suavizado 2f)."""
+    return aplicar_lipsync_segmentos(
+        piezas_cabeza,
+        [(wav_path, frame_inicio)],
+        fps=fps,
+        amplitud_deg=amplitud_deg,
+    )
 
 
 # ============================================================================
@@ -919,7 +983,9 @@ def _acoplar_sastreria_limpia_mixamo(
         cy = (max(p.y for p in cand) + min(p.y for p in cand)) * 0.5
         return max(0.052, rx), max(0.052, ry), cy
 
+    y_neck_front = _front_y(-0.055, 0.055, 1.52, 1.60, -0.095)
     y_top = _front_y(-0.045, 0.045, 1.47, 1.54, -0.105)
+    y_top_col = min(y_top, y_neck_front)
     y_upper = _front_y(-0.045, 0.045, 1.41, 1.47, -0.132)
     y_mid = _front_y(-0.045, 0.045, 1.32, 1.41, -0.142)
     y_low = _front_y(-0.040, 0.040, 1.25, 1.32, -0.138)
@@ -945,20 +1011,25 @@ def _acoplar_sastreria_limpia_mixamo(
         y_low - 0.011,
         y_mid - 0.012,
         y_upper - 0.012,
-        y_top - 0.010,
+        y_top_col - 0.012,
     ]
+    # Fila superior extra (+28mm hasta z=1.568) para solapar 12mm dentro del cuello Neck -> CERO franja negra
+    z_rows_sh = z_rows + [1.568]
+    w_rows_sh = w_rows + [0.068]
+    y_rows_sh = y_rows + [y_top_col - 0.013]
+
     rings_front = []
     rings_back = []
-    for zr, wr, yr in zip(z_rows, w_rows, y_rows):
+    for zr, wr, yr in zip(z_rows_sh, w_rows_sh, y_rows_sh):
         rf = [bm_sh.verts.new((-wr, yr + 0.008 * (wr / 0.072), zr)),
               bm_sh.verts.new((0.0, yr - 0.002, zr)),
               bm_sh.verts.new((wr, yr + 0.008 * (wr / 0.072), zr))]
-        rb = [bm_sh.verts.new((-wr, yr + 0.028, zr)),
-              bm_sh.verts.new((0.0, yr + 0.022, zr)),
-              bm_sh.verts.new((wr, yr + 0.028, zr))]
+        rb = [bm_sh.verts.new((-wr, yr + 0.032, zr)),
+              bm_sh.verts.new((0.0, yr + 0.026, zr)),
+              bm_sh.verts.new((wr, yr + 0.032, zr))]
         rings_front.append(rf)
         rings_back.append(rb)
-    for i in range(len(z_rows) - 1):
+    for i in range(len(z_rows_sh) - 1):
         for j in range(2):
             bm_sh.faces.new((rings_front[i][j], rings_front[i][j + 1], rings_front[i + 1][j + 1], rings_front[i + 1][j]))
             bm_sh.faces.new((rings_back[i][j + 1], rings_back[i][j], rings_back[i + 1][j], rings_back[i + 1][j + 1]))
@@ -995,21 +1066,21 @@ def _acoplar_sastreria_limpia_mixamo(
     solapas.parent = pecho_root
     agregar_contorno_tinta(solapas, mats["tinta"], grosor=0.0018)
 
-    # Corbata rojo vino (#9E1B24) esculpida y afilada apoyada limpiamente frente a la camisa (cero poke-through)
+    # Corbata rojo vino (#9E1B24) nacida pegada al cuello blanco sin hueco superior
     bm_tie = bmesh.new()
     bmesh.ops.create_cone(
         bm_tie, cap_ends=True, cap_tris=False, segments=16,
-        radius1=0.015, radius2=0.023, depth=0.036,
-        matrix=Matrix.Translation((0.0, y_top - 0.018, 1.516)) @ Matrix.Diagonal((1.0, 0.58, 1.0, 1.0)),
+        radius1=0.015, radius2=0.024, depth=0.042,
+        matrix=Matrix.Translation((0.0, y_top_col - 0.020, 1.532)) @ Matrix.Diagonal((1.0, 0.58, 1.0, 1.0)),
     )
-    t_z = [1.215, 1.258, 1.360, 1.448, 1.508]
+    t_z = [1.215, 1.258, 1.360, 1.448, 1.522]
     t_w = [0.002, 0.024, 0.020, 0.015, 0.013]
     t_y = [
         y_bot - 0.018,
         y_low - 0.019,
         y_mid - 0.020,
         y_upper - 0.020,
-        y_top - 0.018,
+        y_top_col - 0.020,
     ]
     t_rings = []
     for zt, wt, yt in zip(t_z, t_w, t_y):
@@ -1048,30 +1119,36 @@ def _acoplar_sastreria_limpia_mixamo(
         _vincular_a_hueso(pecho_root, armature, spine2_bone)
     creados["pecho_root"] = pecho_root
 
-    # 2) Cuello de camisa hueso estilizado y entallado abrazando 360° el cuello -> vinculado a Neck
+    # 2) Collarín blanco de camisa sellado 360° con solapamiento 12mm sobre Spine2 (0 huecos negros al girar ±20°)
     if neck_bone:
         pb_neck = armature.pose.bones[neck_bone]
         neck_loc_local = (inv_root @ (armature.matrix_world @ ((pb_neck.head + pb_neck.tail) * 0.5)))
         rx_n, ry_n, cy_n = _neck_radius(neck_loc_local.z)
-        rx_col = min(rx_n, 0.068)
-        ry_col = min(ry_n, 0.066)
+        r_bot = max(0.074, min(0.086, rx_n + 0.008))
+        r_top = max(0.066, min(0.078, rx_n + 0.002))
+        # Asegurar que la cara frontal del collarín quede 10 mm por delante del cuello base para 0 poke-through
+        y_col_front_req = min(y_neck_front, y_top) - 0.011
+        y_col_center = min(cy_n - 0.008, y_col_front_req + max(r_bot, ry_n + 0.010))
+        scale_y_col = max(0.96, (y_col_center - y_col_front_req) / max(0.01, r_bot))
+        z_col_center = min(1.556, neck_loc_local.z - 0.018)
+
         cuello_root = bpy.data.objects.new("Socio_Cuello_Camisa_Root", None)
         bpy.context.collection.objects.link(cuello_root)
         cuello_root.matrix_world = world_root.matrix_world.copy()
 
         bm_col = bmesh.new()
         bmesh.ops.create_cone(
-            bm_col, cap_ends=True, cap_tris=False, segments=32,
-            radius1=rx_col + 0.005, radius2=rx_col - 0.002, depth=0.032,
-            matrix=Matrix.Translation((0.0, cy_n - 0.002, neck_loc_local.z - 0.022))
-            @ Matrix.Diagonal((1.0, max(0.88, (ry_col + 0.004) / max(0.01, rx_col + 0.005)), 1.0, 1.0)),
+            bm_col, cap_ends=True, cap_tris=False, segments=36,
+            radius1=r_bot, radius2=r_top, depth=0.046,
+            matrix=Matrix.Translation((0.0, y_col_center, z_col_center))
+            @ Matrix.Diagonal((1.0, scale_y_col, 1.0, 1.0)),
         )
         cuello_cam = _mesh_desde_bm("Socio_Cuello_Camisa_Limpio", bm_col, mats["camisa"])
         mod_bc = cuello_cam.modifiers.new("Bevel", "BEVEL")
-        mod_bc.width = 0.003
+        mod_bc.width = 0.0035
         mod_bc.segments = 2
         cuello_cam.parent = cuello_root
-        agregar_contorno_tinta(cuello_cam, mats["tinta"], grosor=0.0015)
+        agregar_contorno_tinta(cuello_cam, mats["tinta"], grosor=0.0014)
 
         _vincular_a_hueso(cuello_root, armature, neck_bone)
         creados["cuello_root"] = cuello_root
@@ -1171,6 +1248,7 @@ def ensamblar_socio_mixamo(
     blend_frames: int = 7,
     wav_lipsync: str | Path | None = None,
     frame_inicio_lipsync: int = 100,
+    segmentos_lipsync: list[tuple[str | Path, int]] | None = None,
     fps: int = 24,
 ) -> dict[str, Any]:
     """Importa `socio_base.fbx` preservando su eje nativo FBX (+90° X, escala 0.01) bajo `ElSocio_World_Root`,
@@ -1287,7 +1365,9 @@ def ensamblar_socio_mixamo(
     # Verificar y anclar plantas de los zapatos exactamente en Z=0 durante la animación
     ajuste_z = _anclar_pies_al_suelo(world_root, mallas, [1, 30, 115, 160])
 
-    if wav_lipsync and Path(wav_lipsync).is_file():
+    if segmentos_lipsync:
+        aplicar_lipsync_segmentos(piezas, segmentos_lipsync, fps=fps)
+    elif wav_lipsync and Path(wav_lipsync).is_file():
         aplicar_lipsync_audio(piezas, wav_lipsync, fps=fps, frame_inicio=frame_inicio_lipsync)
 
     return {
