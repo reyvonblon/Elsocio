@@ -291,11 +291,19 @@ def _construir_telefono_rojo_3d(px: float, py: float, pz: float):
     phone_root.location = (px, py, pz)
     phone_root.rotation_euler = (0.0, 0.0, math.radians(-22.0))
 
-    mat_lacado = _nuevo_mat_pbr("Mat_Telefono_Rojo", C_VINO, metallic=0.10, roughness=0.13, coat=0.95)
-    mat_dial = _nuevo_mat_pbr("Mat_Dial_Hueso", C_HUESO, roughness=0.22, coat=0.4)
-    mat_cromo = _nuevo_mat_pbr("Mat_Cromo_Telefono", C_PLATA, metallic=1.0, roughness=0.12)
-    mat_negro = _nuevo_mat_pbr("Mat_Negro_Dial", (0.012, 0.012, 0.015, 1.0), roughness=0.35)
-    mat_anillo_luz = _mat_emision("Mat_Anillo_PulsoRojo", (0.95, 0.03, 0.05, 1.0), 0.35)
+    # Laca retro rojo vino profundo (#9E1B24) con especular controlado (cero plástico brillante)
+    mat_lacado = _nuevo_mat_pbr("Mat_Telefono_Rojo", (0.21, 0.007, 0.012, 1.0), metallic=0.04, roughness=0.25, coat=0.42)
+    bsdf_lac = mat_lacado.node_tree.nodes.get("Principled BSDF")
+    if bsdf_lac:
+        if "Coat Roughness" in bsdf_lac.inputs:
+            bsdf_lac.inputs["Coat Roughness"].default_value = 0.18
+        if "Specular IOR Level" in bsdf_lac.inputs:
+            bsdf_lac.inputs["Specular IOR Level"].default_value = 0.38
+
+    mat_dial = _nuevo_mat_pbr("Mat_Dial_Hueso", C_HUESO, roughness=0.28, coat=0.25)
+    mat_cromo = _nuevo_mat_pbr("Mat_Cromo_Telefono", C_PLATA, metallic=0.95, roughness=0.22)
+    mat_negro = _nuevo_mat_pbr("Mat_Negro_Dial", (0.010, 0.010, 0.013, 1.0), roughness=0.38)
+    mat_anillo_luz = _mat_emision("Mat_Anillo_PulsoRojo", (0.92, 0.025, 0.045, 1.0), 0.30)
 
     bm = bmesh.new()
     bmesh.ops.create_cube(bm, size=1.0)
@@ -312,35 +320,53 @@ def _construir_telefono_rojo_3d(px: float, py: float, pz: float):
                 v.co.z -= 0.022
     cuerpo = _obj_desde_bmesh("Telefono_Cuerpo", bm, mat_lacado, smooth=True)
     mod_b = cuerpo.modifiers.new(name="Bevel", type="BEVEL")
-    mod_b.width = 0.014
-    mod_b.segments = 3
+    mod_b.width = 0.015
+    mod_b.segments = 4
     cuerpo.parent = phone_root
 
-    anillo = _crear_cilindro("Telefono_AnilloLuz", (0.0, 0.0, 0.004), 0.096, 0.006, mat_anillo_luz, verts=32)
+    anillo = _crear_cilindro("Telefono_AnilloLuz", (0.0, 0.0, 0.004), 0.095, 0.006, mat_anillo_luz, verts=32)
     anillo.parent = phone_root
 
+    # Dial giratorio en su propio pivote local: 10 orificios en arco circular perfecto sin apelotonarse
     dial_tilt = math.radians(58.0)
-    dial_base = _crear_cilindro("Telefono_DialBase", (0.0, -0.095, 0.056), 0.048, 0.014, mat_dial, verts=32, rot=(dial_tilt, 0.0, 0.0))
-    dial_base.parent = phone_root
-    dial_cap = _crear_cilindro("Telefono_DialCentro", (0.0, -0.102, 0.060), 0.020, 0.008, mat_cromo, verts=20, rot=(dial_tilt, 0.0, 0.0))
-    dial_cap.parent = phone_root
+    dial_root = bpy.data.objects.new("Telefono_Dial_Root", None)
+    bpy.context.collection.objects.link(dial_root)
+    dial_root.parent = phone_root
+    dial_root.location = (0.0, -0.096, 0.056)
+    dial_root.rotation_euler = (dial_tilt, 0.0, 0.0)
+
+    dial_base = _crear_cilindro("Telefono_DialBase", (0.0, 0.0, 0.0), 0.048, 0.012, mat_dial, verts=40)
+    dial_base.parent = dial_root
+    dial_cap = _crear_cilindro("Telefono_DialCentro", (0.0, 0.0, 0.0065), 0.019, 0.005, mat_cromo, verts=28)
+    dial_cap.parent = dial_root
 
     bm_holes = bmesh.new()
     for k in range(10):
-        ang = math.radians(-30 + k * 27)
-        hx = math.cos(ang) * 0.034
-        hy_local = math.sin(ang) * 0.034
-        _add_cyl_bm(
-            bm_holes,
-            (hx, -0.102 - hy_local * math.cos(dial_tilt) * 0.15, 0.060 + hy_local * math.sin(dial_tilt)),
-            0.0052, 0.008, segments=10, rot_euler=(dial_tilt, 0.0, 0.0),
-        )
+        # Arco auténtico de teléfono rotatorio: 10 orificios uniformes cada 25.5° desde -42° hasta +187.5°
+        ang = math.radians(-42.0 + k * 25.5)
+        hx = math.cos(ang) * 0.0335
+        hy = math.sin(ang) * 0.0335
+        _add_cyl_bm(bm_holes, (hx, hy, 0.0062), 0.0048, 0.0038, segments=14)
     holes_obj = _obj_desde_bmesh("Dial_Holes", bm_holes, mat_negro, smooth=True)
-    holes_obj.parent = phone_root
+    holes_obj.parent = dial_root
 
+    # Tope metálico curvo del dial giratorio (detalle retro real)
+    bm_stop = bmesh.new()
+    _add_cyl_bm(bm_stop, (0.036, -0.025, 0.009), 0.0022, 0.010, segments=10, rot_euler=(0.0, math.radians(72.0), math.radians(-35.0)))
+    stop_obj = _obj_desde_bmesh("Dial_Tope", bm_stop, mat_cromo, smooth=True)
+    stop_obj.parent = dial_root
+
+    # Soportes metálicos suavizados y redondeados (horquillas retro en U, cero cubos duros)
     bm_f = bmesh.new()
     for sx in (-0.052, 0.052):
-        _add_box_bm(bm_f, (sx, 0.012, 0.125), (0.014, 0.032, 0.036))
+        # Base y dos postes suaves redondeados con remate esférico
+        _add_cyl_bm(bm_f, (sx, 0.012, 0.114), 0.0105, 0.016, segments=18)
+        for dy in (-0.012, 0.012):
+            _add_cyl_bm(bm_f, (sx, 0.012 + dy, 0.128), 0.0042, 0.024, segments=14)
+            bmesh.ops.create_uvsphere(
+                bm_f, u_segments=12, v_segments=8, radius=0.0044,
+                matrix=Matrix.Translation((sx, 0.012 + dy, 0.140)),
+            )
     forks = _obj_desde_bmesh("Telefono_Horquillas", bm_f, mat_cromo, smooth=True)
     forks.parent = phone_root
 
@@ -407,87 +433,99 @@ def _construir_telefono_rojo_3d(px: float, py: float, pz: float):
 
 # ============================================================================
 # 3. CIUDAD NOCTURNA ARQUITECTÓNICA (ART-DECO + SILUETAS CONTRA CIELO BRUMOSO
-#    + VENTANAS FINAS DE OFICINA + MIST PASS ULTRARRÁPIDO <0.8 s/FRAME)
+#    + MAYOR DENSIDAD DE VENTANITAS + MIST PASS ULTRARRÁPIDO <0.8 s/FRAME)
 # ============================================================================
 
 def _construir_ciudad_y_atmosfera() -> list[bpy.types.Object]:
-    rng = random.Random(2028)
-    # Fachada carbón-pizarra que recorta en silueta nítida contra el horizonte brumoso
-    mat_edificio = _nuevo_mat_pbr("Mat_Edificio_Noir", (0.009, 0.011, 0.016, 1.0), metallic=0.14, roughness=0.58)
-    mat_win_hueso = _mat_emision("Mat_Ventana_Hueso", (0.99, 0.88, 0.70, 1.0), 2.8)
-    mat_win_plata = _mat_emision("Mat_Ventana_Plata", (0.78, 0.88, 1.0, 1.0), 2.4)
-    mat_win_vino = _mat_emision("Mat_Baliza_Vino", (1.0, 0.08, 0.12, 1.0), 5.2)
+    rng = random.Random(2029)
+    # 2 tonos de fachada por capa de profundidad para separar edificios entre sí
+    mat_edif_cerca = _nuevo_mat_pbr("Mat_Edificio_Cerca", (0.006, 0.008, 0.012, 1.0), metallic=0.12, roughness=0.62)
+    mat_edif_lejos = _nuevo_mat_pbr("Mat_Edificio_Lejos", (0.014, 0.018, 0.026, 1.0), metallic=0.10, roughness=0.68)
+    mat_win_hueso = _mat_emision("Mat_Ventana_Hueso", (0.99, 0.87, 0.66, 1.0), 2.5)
+    mat_win_plata = _mat_emision("Mat_Ventana_Plata", (0.76, 0.88, 1.0, 1.0), 2.1)
+    mat_win_fondo = _mat_emision("Mat_Ventana_Fondo", (0.85, 0.82, 0.76, 1.0), 1.45)
+    mat_win_vino = _mat_emision("Mat_Baliza_Vino", (1.0, 0.08, 0.12, 1.0), 4.8)
 
-    bm_torres = bmesh.new()
+    bm_torres_c = bmesh.new()
+    bm_torres_l = bmesh.new()
     bm_wh = bmesh.new()
     bm_wp = bmesh.new()
+    bm_wf = bmesh.new()
     bm_wv = bmesh.new()
 
-    # Torres heroicas bien compuestas en el fondo de la cámara vertical (izq, centro-fondo, derecha)
+    # Torres heroicas escalonadas en 3 planos de profundidad detrás de la baranda
     hero_specs = [
-        # (x, y, w, d, h) — coronas Art-Deco, agujas y balizas visibles dentro del encuadre 9:16
-        (-5.8, 22.0, 3.2, 2.6, 13.8),
-        (-2.2, 27.5, 3.5, 2.8, 16.2),
-        (1.4, 32.0, 4.0, 3.0, 17.8),
-        (5.4, 23.5, 3.4, 2.6, 14.5),
-        (-4.6, 37.5, 4.4, 3.2, 19.2),
-        (4.0, 40.5, 4.6, 3.2, 20.4),
+        (-5.8, 21.5, 3.1, 2.5, 13.8),
+        (-2.1, 27.5, 3.4, 2.8, 16.5),
+        (1.6, 33.0, 3.9, 3.0, 18.2),
+        (5.4, 23.0, 3.3, 2.6, 14.4),
+        (-4.8, 39.5, 4.5, 3.2, 20.5),
+        (0.2, 46.0, 5.2, 3.4, 23.2),
+        (4.5, 42.0, 4.6, 3.2, 21.4),
+        (-7.8, 44.0, 4.8, 3.4, 22.0),
     ]
 
     torres_list: list[tuple[float, float, float, float, float]] = list(hero_specs)
-    for idx in range(38):
+    for idx in range(48):
         capa = idx % 3
-        y = 19.0 + capa * 11.5 + rng.uniform(-1.5, 2.5)
-        x = rng.uniform(-17.0 - capa * 5.0, 17.0 + capa * 5.0)
-        w = rng.uniform(2.2, 4.2)
+        y = 19.0 + capa * 13.5 + rng.uniform(-1.5, 3.0)
+        x = rng.uniform(-18.0 - capa * 6.0, 18.0 + capa * 6.0)
+        w = rng.uniform(2.2, 4.4)
         d = rng.uniform(2.0, 3.2)
-        h = rng.uniform(9.5, 16.5) + capa * 2.2
+        h = rng.uniform(10.0, 17.5) + capa * 2.8
         torres_list.append((x, y, w, d, h))
 
     z_base = -8.0
     for x, y, w, d, h in torres_list:
-        # Cuerpo principal + doble retranqueo Art-Deco (silueta neoyorquina/noir real)
-        _add_box_bm(bm_torres, (x, y, z_base + h * 0.40), (w, d, h * 0.80))
+        es_lejana = y >= 33.0
+        bm_t = bm_torres_l if es_lejana else bm_torres_c
+
+        _add_box_bm(bm_t, (x, y, z_base + h * 0.40), (w, d, h * 0.80))
         w2, d2, h2 = w * 0.72, d * 0.72, h * 0.18
         z2 = z_base + h * 0.80 + h2 * 0.5
-        _add_box_bm(bm_torres, (x, y, z2), (w2, d2, h2))
+        _add_box_bm(bm_t, (x, y, z2), (w2, d2, h2))
 
         top_z = z_base + h * 0.80 + h2
         if h > 13.5:
             w3, d3, h3 = w2 * 0.52, d2 * 0.52, h * 0.10
-            _add_box_bm(bm_torres, (x, y, top_z + h3 * 0.5), (w3, d3, h3))
+            _add_box_bm(bm_t, (x, y, top_z + h3 * 0.5), (w3, d3, h3))
             spire_top = top_z + h3
-            _add_cyl_bm(bm_torres, (x, y, spire_top + 1.2), 0.045, 2.4, segments=6)
+            _add_cyl_bm(bm_t, (x, y, spire_top + 1.2), 0.045, 2.4, segments=6)
             _add_box_bm(bm_wv, (x, y - 0.05, spire_top + 2.45), (0.14, 0.14, 0.14))
 
-        # Filas densas y finas de ventanas arquitectónicas (nunca bloques grandes flotantes)
-        n_pisos = int((h * 0.72) // 0.78)
-        n_cols = max(4, int(w // 0.42))
+        # Alta densidad de ventanitas pequeñas cálidas/plateadas (especialmente en capas traseras)
+        step_z = 0.62 if es_lejana else 0.68
+        n_pisos = int((h * 0.75) // step_z)
+        n_cols = max(5, int(w // 0.34))
         wy = y - d * 0.5 - 0.03
+        skip_piso = 0.28 if es_lejana else 0.36
         for p_idx in range(n_pisos):
-            fz = z_base + 7.4 + p_idx * 0.74
-            if fz > z_base + h * 0.78:
+            fz = z_base + 7.2 + p_idx * step_z
+            if fz > z_base + h * 0.79:
                 break
-            if rng.random() < 0.55:
+            if rng.random() < skip_piso:
                 continue
-            bm_piso = bm_wp if rng.random() < 0.44 else bm_wh
-            # Ráfaga coherente de ventanas encendidas en la misma oficina
+            if es_lejana and rng.random() < 0.55:
+                bm_piso = bm_wf
+            else:
+                bm_piso = bm_wp if rng.random() < 0.46 else bm_wh
             offset_run = rng.randint(0, max(0, n_cols - 2))
             run_len = rng.randint(1, min(4, n_cols))
             for c_idx in range(n_cols):
-                encendida = (offset_run <= c_idx < offset_run + run_len) or (rng.random() < 0.18)
+                encendida = (offset_run <= c_idx < offset_run + run_len) or (rng.random() < (0.28 if es_lejana else 0.22))
                 if not encendida:
                     continue
-                fx = x - (w * 0.39) + (c_idx / max(1, n_cols - 1)) * (w * 0.78)
-                _add_box_bm(bm_piso, (fx, wy, fz), (0.12, 0.02, 0.18))
+                fx = x - (w * 0.40) + (c_idx / max(1, n_cols - 1)) * (w * 0.80)
+                _add_box_bm(bm_piso, (fx, wy, fz), (0.10, 0.02, 0.14))
 
-        # Franja estrecha del último piso / corona
-        if rng.random() < 0.40:
-            _add_box_bm(bm_wh, (x, y - d2 * 0.5 - 0.03, top_z - 0.38), (w2 * 0.68, 0.02, 0.11))
+        if rng.random() < 0.35:
+            _add_box_bm(bm_wf if es_lejana else bm_wh, (x, y - d2 * 0.5 - 0.03, top_z - 0.38), (w2 * 0.62, 0.02, 0.09))
 
-    _obj_desde_bmesh("Ciudad_Torres", bm_torres, mat_edificio)
+    _obj_desde_bmesh("Ciudad_Torres_Cerca", bm_torres_c, mat_edif_cerca)
+    _obj_desde_bmesh("Ciudad_Torres_Lejos", bm_torres_l, mat_edif_lejos)
     _obj_desde_bmesh("Ventanas_Hueso", bm_wh, mat_win_hueso)
     _obj_desde_bmesh("Ventanas_Plata", bm_wp, mat_win_plata)
+    _obj_desde_bmesh("Ventanas_Fondo", bm_wf, mat_win_fondo)
     _obj_desde_bmesh("Balizas_Vino", bm_wv, mat_win_vino)
 
     # 2 volutas pequeñas y ligeras de humo cerca de la baranda (sin overdraw de pantalla completa)
@@ -504,7 +542,7 @@ def _construir_ciudad_y_atmosfera() -> list[bpy.types.Object]:
         trans = nt.nodes.new("ShaderNodeBsdfTransparent")
         em = nt.nodes.new("ShaderNodeEmission")
         em.inputs["Color"].default_value = (0.72, 0.76, 0.84, 1.0)
-        em.inputs["Strength"].default_value = 0.25
+        em.inputs["Strength"].default_value = 0.24
         mix_s = nt.nodes.new("ShaderNodeMixShader")
 
         tc = nt.nodes.new("ShaderNodeTexCoord")
@@ -548,7 +586,7 @@ def _construir_ciudad_y_atmosfera() -> list[bpy.types.Object]:
 
 
 # ============================================================================
-# 4. ILUMINACIÓN CINE NOIR (CIELO GRADIENTE BRUMOSO + SOMBRAS SELECTIVAS)
+# 4. ILUMINACIÓN CINE NOIR (CHIAROSCURO NEGRO CARBÓN + SEPARACIÓN ATMOSFÉRICA)
 #    + ANCLA 3D PARA PERSONAJE MIXAMO + CÁMARA 24 FPS
 # ============================================================================
 
@@ -559,10 +597,10 @@ def _configurar_iluminacion() -> None:
     nt = world.node_tree
     nt.nodes.clear()
 
-    # Cielo nocturno con resplandor brumoso en el horizonte para que las torres recorten en silueta
+    # Cielo nocturno con resplandor brumoso en el horizonte para recortar edificios en profundidad
     out = nt.nodes.new("ShaderNodeOutputWorld")
     bg = nt.nodes.new("ShaderNodeBackground")
-    bg.inputs["Strength"].default_value = 1.0
+    bg.inputs["Strength"].default_value = 0.95
 
     tc = nt.nodes.new("ShaderNodeTexCoord")
     sep = nt.nodes.new("ShaderNodeSeparateXYZ")
@@ -570,9 +608,9 @@ def _configurar_iluminacion() -> None:
     ramp.color_ramp.interpolation = "EASE"
     elems = ramp.color_ramp.elements
     elems[0].position = 0.0
-    elems[0].color = (0.088, 0.112, 0.148, 1.0)  # Bruma urbana acero-gris luminosa en el horizonte
+    elems[0].color = (0.095, 0.122, 0.162, 1.0)  # Bruma urbana acero-gris luminosa en el horizonte
     elems[1].position = 0.28
-    elems[1].color = (0.026, 0.034, 0.048, 1.0)  # Noche profunda
+    elems[1].color = (0.028, 0.036, 0.052, 1.0)  # Noche profunda
     e_top = ramp.color_ramp.elements.new(0.65)
     e_top.color = (0.008, 0.011, 0.017, 1.0)     # Cenit carbón
 
@@ -581,55 +619,57 @@ def _configurar_iluminacion() -> None:
     nt.links.new(ramp.outputs["Color"], bg.inputs["Color"])
     nt.links.new(bg.outputs["Background"], out.inputs["Surface"])
 
-    # Configurar Mist Pass (profundidad atmosférica instantánea en compositor)
+    # Mist Pass calibrado para separar nítidamente capas de edificios cercanos vs lejanos
     world.mist_settings.use_mist = True
-    world.mist_settings.start = 10.0
-    world.mist_settings.depth = 46.0
+    world.mist_settings.start = 8.5
+    world.mist_settings.depth = 42.0
     world.mist_settings.falloff = "QUADRATIC"
 
     # Solo 2 luces proyectan sombra (Luna Rim + Pulso Teléfono) -> 60% menos costo GPU en EEVEE Next
     l_rim = bpy.data.lights.new("Luz_Luna_Rim", type="SPOT")
     l_rim.color = C_LUNA_LUZ
-    l_rim.energy = 880.0
-    l_rim.spot_size = math.radians(54.0)
+    l_rim.energy = 940.0
+    l_rim.spot_size = math.radians(52.0)
     l_rim.spot_blend = 0.65
     l_rim.shadow_soft_size = 0.35
     l_rim.use_shadow = True
     o_rim = bpy.data.objects.new("Luz_Luna_Rim", l_rim)
     bpy.context.collection.objects.link(o_rim)
-    o_rim.location = (1.85, 3.65, 3.35)
-    o_rim.rotation_euler = (Vector((0.05, 1.05, 1.05)) - o_rim.location).to_track_quat("-Z", "Y").to_euler()
+    o_rim.location = (1.90, 3.65, 3.40)
+    o_rim.rotation_euler = (Vector((0.12, 1.15, 1.10)) - o_rim.location).to_track_quat("-Z", "Y").to_euler()
 
+    # Key frontal reducida y lateralizada para NO lavar el saco a gris (mantener negro carbón profundo!)
     l_key = bpy.data.lights.new("Luz_Terraza_Key", type="AREA")
     l_key.color = C_CALIDA_LUZ
-    l_key.energy = 74.0
-    l_key.size = 1.65
+    l_key.energy = 28.0
+    l_key.size = 1.25
     l_key.use_shadow = False
     o_key = bpy.data.objects.new("Luz_Terraza_Key", l_key)
     bpy.context.collection.objects.link(o_key)
-    o_key.location = (-1.15, -0.85, 2.55)
-    o_key.rotation_euler = (Vector((0.05, 1.05, 1.05)) - o_key.location).to_track_quat("-Z", "Y").to_euler()
+    o_key.location = (-1.45, -0.55, 2.35)
+    o_key.rotation_euler = (Vector((-0.15, 0.85, 0.98)) - o_key.location).to_track_quat("-Z", "Y").to_euler()
 
     l_fill = bpy.data.lights.new("Luz_Fill_Frio", type="AREA")
-    l_fill.color = (0.45, 0.52, 0.66)
-    l_fill.energy = 18.0
-    l_fill.size = 2.4
+    l_fill.color = (0.42, 0.50, 0.64)
+    l_fill.energy = 5.5
+    l_fill.size = 2.0
     l_fill.use_shadow = False
     o_fill = bpy.data.objects.new("Luz_Fill_Frio", l_fill)
     bpy.context.collection.objects.link(o_fill)
-    o_fill.location = (1.65, -1.4, 1.55)
-    o_fill.rotation_euler = (Vector((-0.1, 0.9, 1.0)) - o_fill.location).to_track_quat("-Z", "Y").to_euler()
+    o_fill.location = (1.75, -1.2, 1.55)
+    o_fill.rotation_euler = (Vector((0.15, 1.0, 1.05)) - o_fill.location).to_track_quat("-Z", "Y").to_euler()
 
+    # Rebote rojo vino sutil desde el lado del teléfono hacia el traje de El Socio
     l_vino_rim = bpy.data.lights.new("Luz_Canto_Vino", type="SPOT")
     l_vino_rim.color = C_VINO_LUZ
-    l_vino_rim.energy = 165.0
-    l_vino_rim.spot_size = math.radians(42.0)
-    l_vino_rim.spot_blend = 0.75
+    l_vino_rim.energy = 195.0
+    l_vino_rim.spot_size = math.radians(44.0)
+    l_vino_rim.spot_blend = 0.78
     l_vino_rim.use_shadow = False
     o_vr = bpy.data.objects.new("Luz_Canto_Vino", l_vino_rim)
     bpy.context.collection.objects.link(o_vr)
-    o_vr.location = (-1.35, 2.15, 2.25)
-    o_vr.rotation_euler = (Vector((0.38, 1.42, 1.25)) - o_vr.location).to_track_quat("-Z", "Y").to_euler()
+    o_vr.location = (-0.85, 0.55, 1.38)
+    o_vr.rotation_euler = (Vector((0.38, 1.42, 1.22)) - o_vr.location).to_track_quat("-Z", "Y").to_euler()
 
 
 def _montar_personaje_3d(mixamo_dir: str, wav_lipsync: str) -> None:
@@ -818,9 +858,9 @@ def _configurar_render_rapido_24fps(out_dir: Path, samples: int) -> None:
         scene.view_settings.look = "AgX - Medium High Contrast"
     except Exception:
         scene.view_settings.view_transform = "Filmic"
-    scene.view_settings.exposure = 0.28
+    scene.view_settings.exposure = 0.18
 
-    # Compositor rápido: Mist Pass (profundidad brumosa azul-carbón) + Glare Fog Glow suave
+    # Compositor rápido: Mist Pass (profundidad brumosa azul-carbón separando capas de edificios) + Glare suave
     scene.use_nodes = True
     nt = scene.node_tree
     nt.nodes.clear()
@@ -828,12 +868,12 @@ def _configurar_render_rapido_24fps(out_dir: Path, samples: int) -> None:
 
     mist_mul = nt.nodes.new("CompositorNodeMath")
     mist_mul.operation = "MULTIPLY"
-    mist_mul.inputs[1].default_value = 0.42  # Velo atmosférico elegante sin lavar negros
+    mist_mul.inputs[1].default_value = 0.54
     nt.links.new(rl.outputs["Mist"], mist_mul.inputs[0])
 
     mist_mix = nt.nodes.new("CompositorNodeMixRGB")
     mist_mix.blend_type = "MIX"
-    mist_mix.inputs[2].default_value = (0.042, 0.056, 0.078, 1.0)
+    mist_mix.inputs[2].default_value = (0.048, 0.064, 0.090, 1.0)
     nt.links.new(mist_mul.outputs["Value"], mist_mix.inputs["Fac"])
     nt.links.new(rl.outputs["Image"], mist_mix.inputs[1])
 

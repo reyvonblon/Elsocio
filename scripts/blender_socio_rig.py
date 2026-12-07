@@ -205,29 +205,38 @@ def libreria_materiales_comic_noir() -> dict[str, bpy.types.Material]:
         "gafas_cristal": crear_shader_comic_noir(
             "Comic_Gafas_Cristal",
             (0.004, 0.005, 0.007, 1.0),
-            (0.014, 0.016, 0.022, 1.0),
-            (0.062, 0.072, 0.090, 1.0),
-            fuerza_rim=0.22,
+            (0.013, 0.015, 0.021, 1.0),
+            (0.052, 0.062, 0.078, 1.0),
+            fuerza_rim=0.18,
             fuerza_rim_vino=0.02,
             suave=True,
         ),
+        "gafas_reflejo": crear_shader_comic_noir(
+            "Comic_Gafas_Reflejo_Sutil",
+            (0.32, 0.36, 0.42, 1.0),
+            (0.56, 0.61, 0.68, 1.0),
+            (0.76, 0.80, 0.86, 1.0),
+            fuerza_rim=0.08,
+            fuerza_rim_vino=0.0,
+            suave=False,
+        ),
         "bigote": crear_shader_comic_noir(
             "Comic_Bigote_Plata",
-            (0.24, 0.26, 0.30, 1.0),
-            (0.68, 0.72, 0.77, 1.0),
-            (0.97, 0.98, 1.0, 1.0),
-            fuerza_rim=0.45,
-            fuerza_rim_vino=0.04,
-            ruido_escala=90.0,
-            ruido_bump=0.08,
-            suave=True,
+            (0.22, 0.25, 0.31, 1.0),
+            (0.56, 0.60, 0.66, 1.0),
+            (0.93, 0.95, 0.98, 1.0),
+            fuerza_rim=0.38,
+            fuerza_rim_vino=0.03,
+            ruido_escala=115.0,
+            ruido_bump=0.14,
+            suave=False,
         ),
         "traje": crear_shader_comic_noir(
             "Comic_Traje_Sastre",
-            (0.006, 0.006, 0.009, 1.0),
-            (0.022, 0.024, 0.031, 1.0),
-            (0.085, 0.092, 0.112, 1.0),
-            fuerza_rim=0.55,
+            (0.0025, 0.0028, 0.004, 1.0),
+            (0.0085, 0.0095, 0.013, 1.0),
+            (0.028, 0.031, 0.040, 1.0),
+            fuerza_rim=0.46,
             fuerza_rim_vino=0.18,
             ruido_escala=65.0,
             ruido_bump=0.05,
@@ -432,39 +441,43 @@ def construir_cabeza_socio_3d(
         lente = _mesh_desde_bm(f"Socio_Gafa_Cristal_{tag}", bm_l, mats["gafas_cristal"])
         lente.parent = gafas_pivot
 
-        # Reflejo cel-shaded diagonal sobre la cara frontal del cristal (estética cómic)
+        # 2 franjas diagonales rectas y limpias (paralelas, asimétricas y sutiles; cero zigzag)
         bm_rf = bmesh.new()
+        rot_lens = Matrix.Rotation(side * math.radians(-10.0), 4, "Z")
+        rot_diag = Matrix.Rotation(math.radians(34.0), 4, "Y")
+        # Franja principal limpia + franja secundaria fina paralela desplazada en perpendicular
         bmesh.ops.create_cube(
             bm_rf, size=1.0,
-            matrix=Matrix.Translation((cx - 0.008, cy_lens - 0.0028, 0.005))
-            @ Matrix.Rotation(side * math.radians(-10.0), 4, "Z")
-            @ Matrix.Rotation(math.radians(-36.0), 4, "Y")
-            @ Matrix.Diagonal((0.0075, 0.0008, 0.034, 1.0)),
+            matrix=Matrix.Translation((cx - 0.0065, cy_lens - 0.0026, 0.0035))
+            @ rot_lens @ rot_diag @ Matrix.Diagonal((0.0052, 0.0006, 0.036, 1.0)),
         )
         bmesh.ops.create_cube(
             bm_rf, size=1.0,
-            matrix=Matrix.Translation((cx + 0.005, cy_lens - 0.0028, -0.006))
-            @ Matrix.Rotation(side * math.radians(-10.0), 4, "Z")
-            @ Matrix.Rotation(math.radians(-36.0), 4, "Y")
-            @ Matrix.Diagonal((0.0032, 0.0008, 0.022, 1.0)),
+            matrix=Matrix.Translation((cx + 0.0045, cy_lens - 0.0026, -0.0035))
+            @ rot_lens @ rot_diag @ Matrix.Diagonal((0.0022, 0.0006, 0.024, 1.0)),
         )
-        reflejo = _mesh_desde_bm(f"Socio_Gafa_Reflejo_{tag}", bm_rf, mats["gafas_marco"], smooth=False)
+        mat_rf = mats.get("gafas_reflejo", mats["gafas_marco"])
+        reflejo = _mesh_desde_bm(f"Socio_Gafa_Reflejo_{tag}", bm_rf, mat_rf, smooth=False)
         reflejo.parent = gafas_pivot
 
-        # Patilla lateral abrazando limpiamente el contorno del cráneo
+        # Patilla lateral abrazando suavemente el cráneo sin sobresalir en pico
         c_pat = bpy.data.curves.new(f"Gafa_Patilla_{tag}", type="CURVE")
         c_pat.dimensions = "3D"
-        c_pat.bevel_depth = 0.0028
+        c_pat.bevel_depth = 0.0025
         c_pat.bevel_resolution = 4
-        sp_p = c_pat.splines.new("POLY")
+        sp_p = c_pat.splines.new("BEZIER")
         pts_p = [
-            (side * 0.077, 0.011, 0.004, 1.0),
-            (side * 0.114, 0.064, 0.008, 1.0),
-            (side * 0.116, 0.132, 0.004, 1.0),
+            (side * 0.075, 0.009, 0.003),
+            (side * 0.097, 0.052, 0.006),
+            (side * 0.109, 0.112, 0.004),
+            (side * 0.103, 0.152, -0.003),
         ]
-        sp_p.points.add(len(pts_p) - 1)
+        sp_p.bezier_points.add(len(pts_p) - 1)
         for idx, pco in enumerate(pts_p):
-            sp_p.points[idx].co = pco
+            bp = sp_p.bezier_points[idx]
+            bp.co = pco
+            bp.handle_left_type = "AUTO"
+            bp.handle_right_type = "AUTO"
         pat = bpy.data.objects.new(f"Socio_Gafa_Patilla_{tag}", c_pat)
         bpy.context.collection.objects.link(pat)
         pat.data.materials.append(mats["gafas_marco"])
@@ -941,9 +954,9 @@ def _render_lookdev_cabeza(out_dir: Path) -> None:
         ob.location = loc
         ob.rotation_euler = (Vector(target) - Vector(loc)).to_track_quat("-Z", "Y").to_euler()
 
-    _luz("Key_Hueso", "AREA", (-0.85, -1.45, 1.92), (0.0, 0.0, 1.48), (0.98, 0.94, 0.88), 105.0, 0.9)
-    _luz("Rim_Plata", "SPOT", (-1.15, 0.95, 2.10), (0.0, 0.0, 1.54), (0.76, 0.84, 0.98), 440.0)
-    _luz("Rim_Vino", "SPOT", (1.25, 0.50, 1.65), (0.0, 0.0, 1.44), (0.98, 0.10, 0.15), 290.0)
+    _luz("Key_Hueso", "AREA", (-1.18, -1.10, 2.15), (0.0, 0.0, 1.46), (0.98, 0.94, 0.88), 64.0, 0.75)
+    _luz("Rim_Plata", "SPOT", (-1.15, 0.95, 2.10), (0.0, 0.0, 1.54), (0.76, 0.84, 0.98), 460.0)
+    _luz("Rim_Vino", "SPOT", (1.25, 0.50, 1.65), (0.0, 0.0, 1.44), (0.98, 0.10, 0.15), 320.0)
 
     # Cámara retrato 75 mm cinematográfica (muestra copa entera + gafas + bigote + solapas y corbata vino)
     cam_d = bpy.data.cameras.new("Cam_LookDev")

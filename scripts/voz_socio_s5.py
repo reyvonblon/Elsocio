@@ -46,13 +46,15 @@ S5_ROOT = os.environ.get("S5_PROJECT_ROOT", "/data/data/com.termux/files/home/el
 
 VOZ_OFICIAL_EL_SOCIO = "Enceladus"
 MODELO_ACTORAL_PRIMARIO = "gemini-2.5-flash-preview-tts"
+MODELOS_ACTORALES = ("gemini-2.5-flash-preview-tts", "gemini-3.1-flash-tts-preview")
 MODELOS_RESPALDO_SIN_PROMPT = ("gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts")
 
 DIRECCION_ACTORAL_EL_SOCIO = (
-    "Di únicamente la frase entre comillas en español latinoamericano neutro con cadencia colombiana "
+    "Di únicamente la frase entre comillas en español latino neutro con cadencia colombiana "
     "sutil y natural (prohibido acento mexicano, prohibido acento español de España). "
-    "Voz de barítono masculino tranquilo, elegante, irónico, ligeramente fastidiado y sobrado "
-    "estilo Lucifer, con pausas naturales y fluidez conversacional de cine noir. "
+    "Voz de barítono masculino carismático, ágil, pícaro y vivo estilo Lucifer: habla con sonrisa "
+    "irónica en la voz, inflexiones expresivas, humor ácido y ritmo conversacional fluido "
+    "(cero tono de tráiler lento, cero lectura solemne, cero pausas largas muertas). "
     "No leas estas instrucciones:"
 )
 
@@ -79,9 +81,8 @@ def _llamar_gemini_tts_local(
     if not limpio or not api_key:
         return b"", ""
 
-    intentos: list[tuple[str, str]] = [
-        (MODELO_ACTORAL_PRIMARIO, _construir_prompt_actoral(limpio, direccion)),
-    ]
+    prompt_dir = _construir_prompt_actoral(limpio, direccion)
+    intentos: list[tuple[str, str]] = [(m_act, prompt_dir) for m_act in MODELOS_ACTORALES]
     for m_fb in MODELOS_RESPALDO_SIN_PROMPT:
         intentos.append((m_fb, limpio))
 
@@ -100,7 +101,7 @@ def _llamar_gemini_tts_local(
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
         req = urllib.request.Request(url, data=payload, method="POST", headers={"Content-Type": "application/json"})
         try:
-            with urllib.request.urlopen(req, timeout=20) as r:
+            with urllib.request.urlopen(req, timeout=30) as r:
                 data = json.loads(r.read().decode("utf-8"))
             b64_pcm = data["candidates"][0]["content"]["parts"][0]["inlineData"]["data"]
             wav_bytes = voz_nativa_s5._pcm24k_a_wav_bytes(base64.b64decode(b64_pcm))
@@ -112,9 +113,9 @@ def _llamar_gemini_tts_local(
 
 
 def _sintetizar_en_s5_ssh(
-    texto: str, raw_out: Path, *, direccion: str = "", timeout_s: int = 35,
+    texto: str, raw_out: Path, *, direccion: str = "", timeout_s: int = 95,
 ) -> tuple[bool, str, str, str]:
-    """Ejecuta Gemini 2.5 Flash TTS (`Enceladus` + dirección actoral) desde el Galaxy S5 sin exponer claves."""
+    """Ejecuta Gemini TTS actoral (`Enceladus` + dirección actoral) desde el Galaxy S5 sin exponer claves."""
     if not S5_KEY.is_file():
         return False, "", "", f"Falta llave SSH del S5: {S5_KEY}"
 
@@ -123,7 +124,7 @@ def _sintetizar_en_s5_ssh(
     texto_b64 = base64.b64encode(texto.encode("utf-8")).decode("ascii")
     prompt_b64 = base64.b64encode(_construir_prompt_actoral(texto, direccion).encode("utf-8")).decode("ascii")
 
-    py_script = f"""import base64, json, sys, urllib.request
+    py_script = f"""import base64, json, sys, time, urllib.request
 from pathlib import Path
 sys.path.insert(0, {S5_ROOT!r} + "/scripts")
 import voz_nativa_s5
@@ -134,12 +135,13 @@ voz = voz_nativa_s5._leer_env_var("LUI_GEMINI_VOICE", "Enceladus")
 txt_raw = base64.b64decode({texto_b64!r}).decode("utf-8")
 txt_dir = base64.b64decode({prompt_b64!r}).decode("utf-8")
 intentos = [
-    ({MODELO_ACTORAL_PRIMARIO!r}, txt_dir),
-    ("gemini-3.8-flash-tts", txt_raw),
-    ("gemini-3.8-flash-lite-tts", txt_raw),
+    ({MODELO_ACTORAL_PRIMARIO!r}, txt_dir, 28),
+    ("gemini-3.1-flash-tts-preview", txt_dir, 32),
+    ("gemini-3.8-flash-tts", txt_raw, 20),
+    ("gemini-3.8-flash-lite-tts", txt_raw, 20),
 ]
 wav, modelo_ok = b"", ""
-for m, t_send in intentos:
+for m, t_send, t_out in intentos:
     try:
         pl = json.dumps({{
             "contents": [{{"parts": [{{"text": t_send}}]}}],
@@ -152,7 +154,7 @@ for m, t_send in intentos:
             f"https://generativelanguage.googleapis.com/v1beta/models/{{m}}:generateContent?key={{api_key}}",
             data=pl, method="POST", headers={{"Content-Type": "application/json"}},
         )
-        with urllib.request.urlopen(req, timeout=20) as r:
+        with urllib.request.urlopen(req, timeout=t_out) as r:
             d = json.loads(r.read().decode("utf-8"))
         pcm = base64.b64decode(d["candidates"][0]["content"]["parts"][0]["inlineData"]["data"])
         wav = voz_nativa_s5._pcm24k_a_wav_bytes(pcm)
@@ -160,7 +162,7 @@ for m, t_send in intentos:
             modelo_ok = m
             break
     except Exception as exc:
-        print("TRY_ERR", m, str(exc)[:100])
+        print("TRY_ERR", m, str(exc)[:100], flush=True)
 assert wav and wav[:4] == b"RIFF", "Gemini TTS fallo en S5"
 Path({remote_wav!r}).write_bytes(wav)
 print("S5_TTS_OK|" + voz + "|" + modelo_ok + "|" + str(len(wav)))

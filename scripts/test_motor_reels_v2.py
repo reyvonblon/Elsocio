@@ -581,15 +581,20 @@ class TestXttsV2HpFirstYFallback(BaseV2):
         self.assertIn("mexicano", low)
         self.assertIn("españa", low)
         self.assertIn("lucifer", low)
+        self.assertIn("pícaro", low)
+        self.assertIn("sonrisa irónica", low)
         self.assertIn("Qué ternura... sostén mi vaso.", prompt)
         self.assertEqual(voz_socio_s5.MODELO_ACTORAL_PRIMARIO, "gemini-2.5-flash-preview-tts")
+        self.assertIn("gemini-3.1-flash-tts-preview", voz_socio_s5.MODELOS_ACTORALES)
 
     def test_pipeline_3d_blender_y_mixamo_rig_sintaxis_y_estandares(self) -> None:
         import ast
         rig_src = (PROJECT_ROOT / "scripts" / "blender_socio_rig.py").read_text(encoding="utf-8")
         set_src = (PROJECT_ROOT / "scripts" / "blender_terraza_noir.py").read_text(encoding="utf-8")
-        ast.parse(rig_src)
-        ast.parse(set_src)
+        gen_src = (PROJECT_ROOT / "scripts" / "generar_malla_mixamo.py").read_text(encoding="utf-8")
+        cln_src = (PROJECT_ROOT / "scripts" / "blender_limpiar_para_mixamo.py").read_text(encoding="utf-8")
+        for src in (rig_src, set_src, gen_src, cln_src):
+            ast.parse(src)
         # Rig 3D debe exponer Shader Cómic Noir, cabeza 3D, lip-sync bigote y acoplador Mixamo NLA
         for simbolo in (
             "def crear_shader_comic_noir",
@@ -605,6 +610,11 @@ class TestXttsV2HpFirstYFallback(BaseV2):
         self.assertIn('"con_vaso_mesa": "0"', set_src)
         self.assertNotIn("Socio_Plano_25D", set_src)
         self.assertNotIn("Principled Volume", set_src)
+        # Limpiador Mixamo debe normalizar a 1.82 m, exportar socio_para_mixamo.fbx y generar vistas de control
+        self.assertIn("socio_para_mixamo.fbx", cln_src)
+        self.assertIn("1.82", cln_src)
+        self.assertIn("preview_malla_frente.png", cln_src)
+        self.assertIn("preview_malla_espalda.png", cln_src)
 
 
 if __name__ == "__main__":
