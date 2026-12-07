@@ -1003,10 +1003,19 @@ def publicar_pieza_ig(
                 "video_url": url_publica,
                 "caption": caption_final,
                 "share_to_feed": "true",
-                # El frame 0 cae en plena animación de entrada (opacidad ~0): sin esto IG
-                # usa ese frame negro como portada. 1.2s ya pasó la entrada del primer bloque.
-                "thumb_offset": "1200",
             }
+            # Portada dedicada 9:16 desde Frame 0 (preferida sobre thumb_offset si existe al lado del MP4).
+            candidatos_cover = (
+                ruta_local.with_name(f"{ruta_local.stem}_cover.jpg"),
+                ruta_local.with_name("cover.jpg"),
+            )
+            cover_local = next((c for c in candidatos_cover if c.is_file()), None)
+            if cover_local is not None:
+                params_contenedor["cover_url"] = obtener_url_publica_https(
+                    preparar_archivo_para_meta(cover_local), cfg
+                )
+            else:
+                params_contenedor["thumb_offset"] = "1200"
         elif tipo_pieza == "historia":
             # Meta Graph API oficial: STORIES no admite `caption` ni `share_to_feed`.
             if archivo_meta.suffix.lower() == ".mp4":

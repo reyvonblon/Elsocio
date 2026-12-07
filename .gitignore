@@ -54,3 +54,10 @@ data/uso_cache.json
 # skills externas (se reinstalan, no se versionan)
 # npx skills add nextlevelbuilder/ui-ux-pro-max-skill --skill ui-ux-pro-max --agent claude-code
 .claude/skills/ui-ux-pro-max/
+
+# Lista privada de términos confidenciales (0 tokens, solo local)
+data/CONFIDENCIAL.txt
+
+# Previews locales y cache de descargas del worker HP GPU (MP4/WAV pesados)
+redes/previews/
+redes/renders_hp/

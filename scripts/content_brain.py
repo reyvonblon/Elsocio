@@ -346,7 +346,22 @@ _CLAVES_ENV_CONTENIDO = (
     "CONTENT_DAILY_CAROUSELS",
     "CONTENT_SALES_RESERVE_USD",
     "CONTENT_MAX_DAILY_USD",
+    "CONTENT_SOLO_REELS",
 )
+
+# Mientras validamos la serie animada, reservamos el 100% del presupuesto diario de contenido
+# para Reels (`tipo='video'`), desactivando carruseles, historias y posts automáticos.
+# Configurable por flag `CONTENT_SOLO_REELS=false` en `.env`.
+DEFAULT_SOLO_REELS = True
+
+
+def _es_solo_reels(cfg: dict[str, str]) -> bool:
+    crudo = str(cfg.get("CONTENT_SOLO_REELS") or "").strip().lower()
+    if not crudo:
+        return DEFAULT_SOLO_REELS
+    if crudo in ("0", "false", "no", "off"):
+        return False
+    return crudo in ("1", "true", "yes", "si", "sí", "on")
 
 
 def cargar_config_contenido() -> dict[str, str]:
@@ -369,6 +384,7 @@ def cargar_config_contenido() -> dict[str, str]:
 
 def leer_config_contenido(cfg: dict[str, str]) -> dict[str, object]:
     base = sales_agent.leer_configuracion(cfg)
+    solo_reels = _es_solo_reels(cfg)
     # Fuente única de verdad con el publicador: si un formato tiene tope 0 en IG,
     # tampoco se genera para no gastar saldo creando piezas que nunca saldrán.
     lims_ig = ig_publisher.limites_diarios_ig(cfg)
@@ -381,6 +397,8 @@ def leer_config_contenido(cfg: dict[str, str]) -> dict[str, object]:
     )
 
     def _si_permitido(valor: int, tipo: str) -> int:
+        if solo_reels and tipo != "video":
+            return 0
         return 0 if tipo in tipos_bloqueados_ig else valor
 
     max_videos = _si_permitido(
@@ -398,7 +416,7 @@ def leer_config_contenido(cfg: dict[str, str]) -> dict[str, object]:
     suma_mix = max_videos + max_posts + max_historias + max_carruseles
 
     # Si `CONTENT_MAX_DAILY_PIECES` viene explícito (ej. "1" en pruebas o ajuste manual), manda él;
-    # si no, el tope diario por defecto es la suma del mix orgánico (2 videos + 1 post + 2 historias = 5).
+    # si no, el tope diario por defecto es la suma del mix orgánico (o solo Reels si `solo_reels=True`).
     tiene_max_explicito = bool(str(cfg.get("CONTENT_MAX_DAILY_PIECES") or "").strip())
     max_piezas = (
         sales_agent._entero(cfg, "CONTENT_MAX_DAILY_PIECES", suma_mix)
@@ -417,6 +435,7 @@ def leer_config_contenido(cfg: dict[str, str]) -> dict[str, object]:
     )
 
     base.update({
+        "solo_reels": solo_reels,
         "max_videos": max_videos,
         "max_posts": max_posts,
         "max_historias": max_historias,
@@ -464,10 +483,11 @@ def calcular_faltantes_hoy(conf: dict[str, object]) -> list[str]:
         if database.DB_PATH.exists()
         else {"video": 0, "post": 0, "historia": 0, "carrusel": 0}
     )
+    solo_reels = bool(conf.get("solo_reels", False))
     faltan_v = max(0, int(conf["max_videos"]) - int(por_tipo.get("video", 0)))
-    faltan_p = max(0, int(conf["max_posts"]) - int(por_tipo.get("post", 0)))
-    faltan_h = max(0, int(conf["max_historias"]) - int(por_tipo.get("historia", 0)))
-    faltan_c = max(0, int(conf.get("max_carruseles", 0)) - int(por_tipo.get("carrusel", 0)))
+    faltan_p = 0 if solo_reels else max(0, int(conf["max_posts"]) - int(por_tipo.get("post", 0)))
+    faltan_h = 0 if solo_reels else max(0, int(conf["max_historias"]) - int(por_tipo.get("historia", 0)))
+    faltan_c = 0 if solo_reels else max(0, int(conf.get("max_carruseles", 0)) - int(por_tipo.get("carrusel", 0)))
 
     # Orden intercalado para variedad orgánica inmediata: Reel -> Historia -> Post -> Carrusel -> Reel...
     cola: list[str] = []
@@ -487,7 +507,8 @@ def calcular_faltantes_hoy(conf: dict[str, object]) -> list[str]:
 
     # Si `CONTENT_MAX_DAILY_PIECES` se subió por encima de la suma por tipo, rellena alternando.
     bloqueados_ig = set(conf.get("tipos_bloqueados_ig") or ())
-    ciclo_extra = tuple(t for t in ("video", "historia", "post") if t not in bloqueados_ig)
+    tipos_extra_base = ("video",) if solo_reels else ("video", "historia", "post")
+    ciclo_extra = tuple(t for t in tipos_extra_base if t not in bloqueados_ig)
     idx = 0
     while bool(conf.get("tiene_max_explicito")) and ciclo_extra and len(cola) < cupo_restante:
         cola.append(ciclo_extra[idx % len(ciclo_extra)])
@@ -684,6 +705,19 @@ def asignar_casos(planes: list[dict]) -> list[dict]:
     cualquier otro: nunca se inventa un caso que no pasó.
     """
     previas = casos.leer_log()
+    casos_bloqueados_bd: set[str] = set()
+    if database.DB_PATH.exists():
+        for p in database.ultimas_piezas_globales(limit=database.VENTANAS_ANTIREPETICION["caso_id"]):
+            cid = str(p.get("caso_id") or "").strip().lower()
+            if cid:
+                casos_bloqueados_bd.add(cid)
+    # Inyecta los ángulos de casos ya encolados en los últimos 10 posts de SQLite para no reasignarlos.
+    if casos_bloqueados_bd:
+        banco = casos.cargar()
+        for cid in casos_bloqueados_bd:
+            if cid in banco:
+                for ang in banco[cid].get("angulos", {}):
+                    previas.insert(0, {"caso": cid, "angulo": ang, "n": "0", "fecha": "", "pieza": "-"})
     for plan in planes:
         if plan.get("formato") not in FORMATOS_CON_CASO:
             continue
@@ -1069,6 +1103,9 @@ class CerebroContenido:
             planos=propuesta_valida.get("planos") or None,
             formato=propuesta_valida.get("formato") or "",
             socio=propuesta_valida.get("socio") or None,
+            caso_id=propuesta_valida.get("caso_id") or "",
+            color_fondo=propuesta_valida.get("color_fondo") or "",
+            escenario=propuesta_valida.get("escenario") or "",
         )
         content_id = int(enc["id"])
         if aprobar:
@@ -1114,6 +1151,16 @@ class CerebroContenido:
             tipo_forzado if tipo_forzado in database.CONTENT_TIPOS
             else elegir_formato_sugerido(self.conf)
         )
+        if bool(self.conf.get("solo_reels")) and formato_elegido != "video":
+            return {
+                "ok": False,
+                "creada": False,
+                "motivo": (
+                    f"CONTENT_SOLO_REELS=true activo: presupuesto 100% reservado para Reels ('video'); "
+                    f"se omite '{formato_elegido}'."
+                ),
+                "costo_usd": 0.0,
+            }
         bloqueados_ig = set(self.conf.get("tipos_bloqueados_ig") or ())
         if formato_elegido in bloqueados_ig:
             return {
@@ -1640,6 +1687,37 @@ class CerebroContenido:
             if motivos_caso:
                 return False, "; ".join(motivos_caso[:4])
 
+        # Blindaje confidencial global (0 tokens): veta nombres privados y el nombre interno del agente.
+        import filtro_confidencial  # noqa: PLC0415
+        check_conf = filtro_confidencial.escanear_textos(
+            gancho, guion, cierre, caption, *etiquetas, *quemado,
+            revisar_nombres_propios=False,
+        )
+        if not check_conf["ok"]:
+            return False, "; ".join(check_conf["hallazgos"][:4])
+
+        plan_activo = (socio.get("plan") or {}) if socio else {}
+        caso_id_prop = str(
+            datos.get("caso_id") or (caso_asignado.get("caso") if isinstance(caso_asignado, dict) else "") or ""
+        ).strip()
+        formato_antirep = str(
+            datos.get("formato_editorial") or plan_activo.get("formato") or formato_pieza or tipo
+        ).strip()
+        color_fondo_prop = str(datos.get("color_fondo") or "").strip()
+        escenario_prop = str(datos.get("escenario") or "").strip()
+
+        if database.DB_PATH.exists():
+            motivos_rep = database.verificar_antirepeticion_global(
+                caso_id=caso_id_prop,
+                nicho=nicho,
+                formato=formato_antirep,
+                color_fondo=color_fondo_prop,
+                escenario=escenario_prop,
+                solo_reels_serie=bool(self.conf.get("solo_reels")),
+            )
+            if motivos_rep:
+                return False, "; ".join(motivos_rep[:4])
+
         caption_completo = cierre if tipo == "historia" else (caption or cierre)
         return True, {
             "tipo": tipo,
@@ -1653,6 +1731,9 @@ class CerebroContenido:
             "planos": planos,
             "formato": formato_pieza,
             "socio": socio,
+            "caso_id": caso_id_prop,
+            "color_fondo": color_fondo_prop,
+            "escenario": escenario_prop,
         }
 
 

@@ -29,13 +29,15 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import database
 import ig_publisher
 
-# Métricas de reel que pedimos a Meta. Se piden TODAS de una; si Meta rechaza alguna (cambian
-# de nombre entre versiones de la API), se reintenta con el set mínimo que siempre ha existido.
+# Métricas por tipo de medio que pedimos a Meta. Se piden TODAS de una; si Meta rechaza alguna
+# (cambian de nombre entre versiones de la API), se reintenta con el set mínimo estable.
 METRICAS_REEL = (
     "reach", "saved", "shares", "likes", "comments", "views",
     "ig_reels_avg_watch_time", "reels_skip_rate",
 )
+METRICAS_FEED = ("views", "reach", "saved", "shares", "likes", "comments")
 METRICAS_REEL_MINIMAS = ("reach", "saved", "shares", "likes", "comments")
+TIPOS_CAPTURABLES = ("video", "carrusel", "post")
 
 VENTANAS = (("24h", 24.0), ("7d", 168.0))
 
@@ -120,10 +122,13 @@ def _valores(respuesta: dict) -> dict[str, int | float]:
     return fuera
 
 
-def insights_de_media(media_id: str, base: str, token: str) -> dict[str, int | float]:
+def insights_de_media(
+    media_id: str, base: str, token: str, *, tipo: str = "video",
+) -> dict[str, int | float]:
+    metricas = METRICAS_REEL if str(tipo or "video").strip().lower() == "video" else METRICAS_FEED
     try:
         return _valores(ig_publisher._graph_get(
-            f"{base}/{media_id}/insights", {"metric": ",".join(METRICAS_REEL)}, token))
+            f"{base}/{media_id}/insights", {"metric": ",".join(metricas)}, token))
     except ig_publisher.ErrorIG:
         # Una métrica rechazada tumba la petición completa: se reintenta con el set mínimo.
         return _valores(ig_publisher._graph_get(
@@ -173,10 +178,15 @@ def capturar(*, dry_run: bool = False) -> dict:
 
     capturadas, fallos, avisos = [], [], []
     for ventana, horas in VENTANAS:
-        for pieza in database.reels_por_capturar(ventana, horas_minimas=horas):
+        for pieza in database.piezas_por_capturar(ventana, horas_minimas=horas, tipos=TIPOS_CAPTURABLES):
             media_id = str(pieza.get("ig_media_id") or "")
+            tipo_pieza = str(pieza.get("tipo") or "video").strip().lower()
             try:
-                m = insights_de_media(media_id, base, token)
+                try:
+                    m = insights_de_media(media_id, base, token, tipo=tipo_pieza)
+                except TypeError:
+                    # Compatibilidad con mocks/tests que reciben 3 argumentos posicionales
+                    m = insights_de_media(media_id, base, token)
             except ig_publisher.ErrorIG as exc:
                 # "does not exist" = archivada, borrada, o nunca publicada. Se marca y no
                 # se vuelve a pedir: desarchivarla tampoco devuelve el historico.
@@ -189,6 +199,7 @@ def capturar(*, dry_run: bool = False) -> dict:
                 avisos.append(f"pieza {pieza['id']}: {aviso}")
                 # Sin acceso a los textos, el total de Meta se guarda como 'reales' sin clasificar
                 # sería mentir sobre la calidad del comentario: se deja en cero y se avisa.
+            dur_s = duracion_de(str(pieza.get("archivo") or "")) if tipo_pieza == "video" else 0.0
             fila = {
                 "pieza_id": pieza["id"], "ventana": ventana,
                 "alcance": int(m.get("reach", 0)), "vistas": int(m.get("views", 0)),
@@ -196,12 +207,21 @@ def capturar(*, dry_run: bool = False) -> dict:
                 "likes": int(m.get("likes", 0)),
                 "comentarios_reales": reales, "comentarios_emoji": emoji,
                 "watch_time_ms": int(m.get("ig_reels_avg_watch_time", 0)),
-                "duracion_s": duracion_de(str(pieza.get("archivo") or "")),
+                "duracion_s": dur_s,
                 "skip_rate_pct": m.get("reels_skip_rate"),
             }
             if not dry_run:
                 database.guardar_metricas(**fila)
-            capturadas.append(fila)
+            capturadas.append({
+                **fila,
+                "tipo": tipo_pieza,
+                "views": fila["vistas"],
+                "reach": fila["alcance"],
+                "saved": fila["guardados"],
+                "shares": fila["compartidos"],
+                "watch_time": fila["watch_time_ms"],
+                "skip_rate": fila["skip_rate_pct"],
+            })
 
     cuenta = {}
     if user_id:

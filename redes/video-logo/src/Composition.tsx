@@ -17,11 +17,22 @@ import { ReelVertical, duracionEnFrames, reelVerticalSchema } from "./ReelVertic
 import { ReelMundo, duracionReelMundo, reelMundoSchema } from "./ReelMundo";
 import { ReelAuto } from "./ReelAuto";
 import { ReelSuspenso, duracionSuspenso } from "./ReelSuspenso";
+import { SerieSocio, duracionSerieSocio, EPISODIO_PILOTO_01_PROPS } from "./SerieSocio";
 import { duracionReel, reelSchema } from "./comun";
 
 export const MyComposition = () => {
   return (
     <>
+      <Composition
+        id="SerieSocio"
+        component={SerieSocio}
+        durationInFrames={duracionSerieSocio(EPISODIO_PILOTO_01_PROPS)}
+        fps={30}
+        calculateMetadata={({ props }) => ({ durationInFrames: duracionSerieSocio(props) })}
+        width={1080}
+        height={1920}
+        defaultProps={EPISODIO_PILOTO_01_PROPS}
+      />
       <Composition
         id="LogoFrase"
         component={LogoFrase}

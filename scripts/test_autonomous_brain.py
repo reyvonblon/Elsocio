@@ -1177,7 +1177,7 @@ class TestMixDiarioStoriesYReservaVentas(BaseAutonoma):
         self.assertGreater(wav_out.stat().st_size, 24000 * 6 * 2)
 
     def test_mix_por_defecto_es_2_videos_1_post_2_historias_1_carrusel_intercalados(self) -> None:
-        conf = content_brain.leer_config_contenido({"ANTHROPIC_API_KEY": "k"})
+        conf = content_brain.leer_config_contenido({"ANTHROPIC_API_KEY": "k", "CONTENT_SOLO_REELS": "false"})
         self.assertEqual(conf["max_videos"], 2)
         self.assertEqual(conf["max_posts"], 1)
         self.assertEqual(conf["max_historias"], 2)
@@ -1214,7 +1214,8 @@ class TestMixDiarioStoriesYReservaVentas(BaseAutonoma):
                          "input": {"piezas": [{"tipo": "video", "gancho": "Frase a medio escribir"}]}}],
             "usage": {"input_tokens": 4500, "output_tokens": 2000},
         }
-        cfg = {"ANTHROPIC_API_KEY": "clave-falsa", "SALES_AGENT_MAX_DAILY_USD": "0.50"}
+        cfg = {"ANTHROPIC_API_KEY": "clave-falsa", "SALES_AGENT_MAX_DAILY_USD": "0.50",
+               "CONTENT_SOLO_REELS": "false"}
         with mock.patch.object(sales_agent, "llamar_api", return_value=cortada) as api:
             res = content_brain.CerebroContenido(cfg).planear_y_crear_lote_diario(renderizar=False)
 
@@ -1319,6 +1320,7 @@ class TestMixDiarioStoriesYReservaVentas(BaseAutonoma):
                     "usage": {"input_tokens": 4500, "output_tokens": 600}}
 
         cfg = {"ANTHROPIC_API_KEY": "clave-falsa", "SALES_AGENT_MAX_DAILY_USD": "0.50",
+               "CONTENT_SOLO_REELS": "false",
                "CONTENT_DAILY_VIDEOS": "0", "CONTENT_DAILY_POSTS": "1",
                "CONTENT_DAILY_STORIES": "1", "CONTENT_DAILY_CAROUSELS": "1"}
         # La tanda de 3 se corta; partida en 1 + 2, las dos mitades sí caben.
@@ -1342,6 +1344,7 @@ class TestMixDiarioStoriesYReservaVentas(BaseAutonoma):
                               "input": {"piezas": [{"tipo": "historia", "gancho": ""}]}}],
                  "usage": {"input_tokens": 4500, "output_tokens": 200}}
         cfg = {"ANTHROPIC_API_KEY": "clave-falsa", "SALES_AGENT_MAX_DAILY_USD": "0.50",
+               "CONTENT_SOLO_REELS": "false",
                "CONTENT_DAILY_VIDEOS": "0", "CONTENT_DAILY_POSTS": "1",
                "CONTENT_DAILY_STORIES": "1", "CONTENT_DAILY_CAROUSELS": "0"}
         with mock.patch.object(sales_agent, "llamar_api", return_value=vacia) as api:
@@ -1404,7 +1407,8 @@ class TestMixDiarioStoriesYReservaVentas(BaseAutonoma):
         fueron ~0,73 USD por ese agujero. Lo que se paga se anota; lo demás sigue sin tocarse."""
         respuesta = {"stop_reason": "end_turn", "content": [{"type": "text", "text": "no"}],
                      "usage": {"input_tokens": 1000, "output_tokens": 100}}
-        cfg = {"ANTHROPIC_API_KEY": "clave-falsa", "SALES_AGENT_MAX_DAILY_USD": "0.50"}
+        cfg = {"ANTHROPIC_API_KEY": "clave-falsa", "SALES_AGENT_MAX_DAILY_USD": "0.50",
+               "CONTENT_SOLO_REELS": "false"}
         antes = database.agent_cost_today_usd()
         with mock.patch.object(sales_agent, "llamar_api", return_value=respuesta):
             content_brain.CerebroContenido(cfg, dry_run=True, con_api=True).crear_pieza_del_dia(
@@ -1584,7 +1588,8 @@ class TestMixDiarioStoriesYReservaVentas(BaseAutonoma):
                          "input": {"piezas": lote_5}}],
             "usage": {"input_tokens": 4500, "output_tokens": 900, "cache_creation_input_tokens": 4000},
         }
-        cfg = {"ANTHROPIC_API_KEY": "clave-falsa", "SALES_AGENT_MAX_DAILY_USD": "0.50"}
+        cfg = {"ANTHROPIC_API_KEY": "clave-falsa", "SALES_AGENT_MAX_DAILY_USD": "0.50",
+               "CONTENT_SOLO_REELS": "false"}
         with mock.patch.object(sales_agent, "llamar_api", return_value=respuesta_api) as api:
             res = content_brain.CerebroContenido(cfg).planear_y_crear_lote_diario(max_renders_video=1)
 
@@ -1744,6 +1749,7 @@ class TestMixDiarioStoriesYReservaVentas(BaseAutonoma):
         cfg = {
             "ANTHROPIC_API_KEY": "clave-falsa",
             "IG_DAILY_POSTS": "0",
+            "CONTENT_SOLO_REELS": "false",
         }
         conf = content_brain.leer_config_contenido(cfg)
         self.assertEqual(conf["max_posts"], 0)

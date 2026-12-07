@@ -486,7 +486,7 @@ def encolar(
     *, tipo: str, gancho: str, guion: str = "", caption: str = "",
     nicho: str = "", nota: str = "", escena: str = "", etiquetas: list[str] | None = None,
     planos: list[dict] | None = None, formato: str = "", dry_run: bool = False,
-    socio: dict | None = None,
+    socio: dict | None = None, caso_id: str = "", color_fondo: str = "", escenario: str = "",
 ) -> dict:
     """Mete una pieza en la cola. La guarda corre ANTES de tocar la BD."""
     escena_ok = normalizar_escena(escena)
@@ -501,6 +501,13 @@ def encolar(
     extra = tooltips_de(planos_ok) if formato_ok != "socio" else _textos_socio(guion, planos_ok, socio_ok)
     _exigir_guarda(gancho, guion, caption, etiquetas_ok + extra)
     nota_final = componer_nota(nota, escena_ok, etiquetas_ok, planos_ok, formato_ok, socio_ok)
+
+    plan_socio = (socio_ok or {}).get("plan") if isinstance(socio_ok, dict) else {}
+    caso_db = (caso_id or ((plan_socio or {}).get("caso") or {}).get("caso") or "").strip()
+    formato_db = (formato if formato and formato not in ("socio", "") else (plan_socio or {}).get("formato") or formato_ok or tipo).strip()
+    color_db = (color_fondo or "").strip()
+    escenario_db = (escenario or "").strip()
+
     if dry_run:
         return {
             "encolado": False, "dry_run": True, "tipo": tipo, "gancho": gancho,
@@ -508,9 +515,10 @@ def encolar(
         }
     content_id = database.enqueue_content(
         tipo=tipo, gancho=gancho, guion=guion, caption=caption, nicho=nicho, nota=nota_final,
+        caso_id=caso_db, formato=formato_db, color_fondo=color_db, escenario=escenario_db,
     )
     return {"encolado": True, "id": content_id, "escena": escena_ok, "etiquetas": etiquetas_ok,
-            "formato": formato_ok}
+            "formato": formato_ok, "caso_id": caso_db, "color_fondo": color_db, "escenario": escenario_db}
 
 
 _MAPA_BADGE_NICHO = {

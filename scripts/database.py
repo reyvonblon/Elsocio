@@ -111,6 +111,10 @@ CREATE TABLE IF NOT EXISTS content_queue (
     nota TEXT DEFAULT '',
     ig_media_id TEXT DEFAULT '',
     error_ig TEXT DEFAULT '',
+    caso_id TEXT DEFAULT '',
+    formato TEXT DEFAULT '',
+    color_fondo TEXT DEFAULT '',
+    escenario TEXT DEFAULT '',
     created_at TEXT, updated_at TEXT, published_at TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_content_queue_estado ON content_queue(estado, created_at);
@@ -208,6 +212,10 @@ _MIGRACIONES = {
         ("hashtags_ig", "TEXT DEFAULT ''"),
         ("comentarios_ig", "INTEGER DEFAULT 0"),
         ("likes_ig", "INTEGER DEFAULT 0"),
+        ("caso_id", "TEXT DEFAULT ''"),
+        ("formato", "TEXT DEFAULT ''"),
+        ("color_fondo", "TEXT DEFAULT ''"),
+        ("escenario", "TEXT DEFAULT ''"),
     ],
     "content_metrics": [
         ("skip_rate_pct", "REAL"),
@@ -1232,7 +1240,8 @@ CONTENT_TIPOS = ("post", "video", "historia", "carrusel")
 
 def enqueue_content(
     *, tipo: str, gancho: str, guion: str = "", caption: str = "",
-    nicho: str = "", nota: str = "",
+    nicho: str = "", nota: str = "", caso_id: str = "", formato: str = "",
+    color_fondo: str = "", escenario: str = "",
 ) -> int:
     """Mete una pieza en la cola como `borrador`. No valida la guarda de precios:
     eso lo hace `content_manager`, que es el único que debe encolar."""
@@ -1246,8 +1255,12 @@ def enqueue_content(
     with _conn() as conn:
         cur = conn.execute(
             "INSERT INTO content_queue (tipo, nicho, gancho, guion, caption, estado, "
-            "nota, created_at, updated_at) VALUES (?,?,?,?,?,'borrador',?,?,?)",
-            (tipo, nicho, gancho, guion, caption, nota, now, now),
+            "nota, caso_id, formato, color_fondo, escenario, created_at, updated_at) "
+            "VALUES (?,?,?,?,?,'borrador',?,?,?,?,?,?,?)",
+            (tipo, nicho, gancho, guion, caption, nota,
+             (caso_id or "").strip(), (formato or "").strip(),
+             (color_fondo or "").strip(), (escenario or "").strip(),
+             now, now),
         )
         return int(cur.lastrowid)
 
@@ -1312,6 +1325,143 @@ def update_content(
     return get_content(content_id)
 
 
+# ------------------------------------------------------------------ anti-repetición global
+# Ventanas diferenciadas por eje (sin importar si es Reel o carrusel):
+#   - caso_id     : últimos 10 posts
+#   - nicho       : últimos 5 posts
+#   - color_fondo : último 1 post (impide 2 fondos iguales seguidos: carbón / hueso)
+#   - formato     : último 1 post cuando haya múltiples formatos
+#   - escenario   : último 1 post (especialmente en modo solo Reels / SerieSocio)
+VENTANAS_ANTIREPETICION = {
+    "caso_id": 10,
+    "nicho": 5,
+    "color_fondo": 1,
+    "formato": 1,
+    "escenario": 1,
+}
+
+
+def _extraer_meta_de_nota(nota: str) -> dict[str, str]:
+    """Fallback para filas antiguas de `content_queue` que guardaban metadatos solo en `nota`."""
+    import json as _json
+    meta = {"caso_id": "", "formato": "", "color_fondo": "", "escenario": ""}
+    for linea in str(nota or "").splitlines():
+        s = linea.strip()
+        if s.startswith("[socio]"):
+            try:
+                datos = _json.loads(s.removeprefix("[socio]").strip())
+                plan = (datos or {}).get("plan") or {}
+                caso = plan.get("caso") or {}
+                if isinstance(caso, dict) and caso.get("caso"):
+                    meta["caso_id"] = str(caso["caso"]).strip()
+                if plan.get("formato"):
+                    meta["formato"] = str(plan["formato"]).strip()
+                if plan.get("visual"):
+                    meta["color_fondo"] = str(plan["visual"]).strip()
+            except Exception:
+                pass
+        elif s.startswith("[reel]"):
+            for trozo in s.removeprefix("[reel]").split(";"):
+                if "=" not in trozo:
+                    continue
+                k, v = trozo.split("=", 1)
+                k, v = k.strip().lower(), v.strip()
+                if k == "formato" and v and not meta["formato"]:
+                    meta["formato"] = v
+                elif k == "escena" and v and not meta["escenario"]:
+                    meta["escenario"] = v
+    return meta
+
+
+def ultimas_piezas_globales(limit: int = 10) -> list[dict]:
+    """Últimas `limit` piezas activas (Reels, carruseles, posts, historias) más recientes primero."""
+    with _conn() as conn:
+        rows = conn.execute(
+            "SELECT * FROM content_queue WHERE estado != 'descartado' "
+            "ORDER BY id DESC LIMIT ?",
+            (max(1, int(limit)),),
+        ).fetchall()
+    salida: list[dict] = []
+    for r in rows:
+        item = dict(r)
+        fallback = _extraer_meta_de_nota(str(item.get("nota") or ""))
+        for campo in ("caso_id", "formato", "color_fondo", "escenario"):
+            if not str(item.get(campo) or "").strip() and fallback[campo]:
+                item[campo] = fallback[campo]
+        salida.append(item)
+    return salida
+
+
+def verificar_antirepeticion_global(
+    *,
+    caso_id: str = "",
+    nicho: str = "",
+    formato: str = "",
+    color_fondo: str = "",
+    escenario: str = "",
+    solo_reels_serie: bool = False,
+    recientes: list[dict] | None = None,
+) -> list[str]:
+    """Guarda dura en SQLite con ventanas diferenciadas (todos los tipos de pieza).
+
+    - `caso_id`     : bloquea si apareció en los últimos 10 posts.
+    - `nicho`       : bloquea si apareció en los últimos 5 posts (salvo 'general' o vacío).
+    - `color_fondo` : bloquea si coincide con el último 1 post (alternar carbón/hueso).
+    - `formato`     : bloquea si coincide con el último 1 post cuando hay múltiples formatos;
+                      en modo `solo_reels_serie=True` (SerieSocio) exige variar `escenario` en vez de `formato`.
+    """
+    hist = ultimas_piezas_globales(limit=10) if recientes is None else list(recientes)
+    motivos: list[str] = []
+
+    def _norm(val: object) -> str:
+        return str(val or "").strip().lower()
+
+    cid = _norm(caso_id)
+    if cid:
+        ventana_caso = [_norm(p.get("caso_id")) for p in hist[:VENTANAS_ANTIREPETICION["caso_id"]]]
+        if cid in ventana_caso:
+            motivos.append(
+                f"anti-repetición global: caso_id '{caso_id}' ya se usó en los últimos "
+                f"{VENTANAS_ANTIREPETICION['caso_id']} posts"
+            )
+
+    nic = _norm(nicho)
+    if nic and nic != "general":
+        ventana_nicho = [_norm(p.get("nicho")) for p in hist[:VENTANAS_ANTIREPETICION["nicho"]]]
+        if nic in ventana_nicho:
+            motivos.append(
+                f"anti-repetición global: nicho '{nicho}' ya se usó en los últimos "
+                f"{VENTANAS_ANTIREPETICION['nicho']} posts"
+            )
+
+    col = _norm(color_fondo)
+    if col:
+        ventana_color = [_norm(p.get("color_fondo")) for p in hist[:VENTANAS_ANTIREPETICION["color_fondo"]]]
+        if col in ventana_color:
+            motivos.append(
+                f"anti-repetición global: color_fondo '{color_fondo}' repite el post inmediatamente anterior"
+            )
+
+    fmt = _norm(formato)
+    esc = _norm(escenario)
+    if solo_reels_serie:
+        if esc:
+            ventana_esc = [_norm(p.get("escenario")) for p in hist[:VENTANAS_ANTIREPETICION["escenario"]]]
+            if esc in ventana_esc:
+                motivos.append(
+                    f"anti-repetición global: escenario '{escenario}' repite el episodio inmediatamente anterior"
+                )
+    else:
+        if fmt:
+            ventana_fmt = [_norm(p.get("formato")) for p in hist[:VENTANAS_ANTIREPETICION["formato"]]]
+            if fmt in ventana_fmt:
+                motivos.append(
+                    f"anti-repetición global: formato '{formato}' repite el post inmediatamente anterior"
+                )
+
+    return motivos
+
+
 # ------------------------------------------------------------------ metricas de contenido
 # Tabla aparte de `content_queue` a proposito: las metricas son serie de tiempo (24h y 7d).
 # Sobrescribir `likes_ig` pierde la curva, que es donde esta la informacion.
@@ -1368,27 +1518,37 @@ def metricas_de(pieza_id: int, ventana: str = "") -> dict | list[dict] | None:
         return [dict(r) for r in rows]
 
 
-def reels_por_capturar(ventana: str, *, horas_minimas: float) -> list[dict]:
-    """Reels publicados hace mas de `horas_minimas` que aun no tienen esa ventana capturada.
-
-    Solo `tipo='video'`: la historia muere a las 24 h y en cuenta nueva no tiene muestra, asi que
-    no vota en las decisiones del motor (`contexto/ciclo-insights.md` §2).
-    """
+def piezas_por_capturar(
+    ventana: str,
+    *,
+    horas_minimas: float,
+    tipos: tuple[str, ...] = ("video", "carrusel", "post"),
+) -> list[dict]:
+    """Piezas publicadas (Reels, carruseles y/o posts) listas para capturar en `ventana`."""
     if ventana not in VENTANAS_METRICAS:
         raise ValueError(f"ventana invalida: {ventana!r}")
+    tipos_ok = tuple(t for t in tipos if t in CONTENT_TIPOS)
+    if not tipos_ok:
+        return []
+    placeholders = ",".join("?" for _ in tipos_ok)
     with _conn() as conn:
         rows = conn.execute(
-            "SELECT c.* FROM content_queue c "
-            "LEFT JOIN content_metrics m ON m.pieza_id = c.id AND m.ventana = ? "
-            "WHERE c.tipo = 'video' AND c.estado = 'publicado' "
-            "  AND IFNULL(c.ig_media_id,'') <> '' AND c.published_at IS NOT NULL "
-            "  AND m.id IS NULL "
-            "  AND IFNULL(c.error_ig,'') NOT LIKE '%media_archivada_o_borrada%' "
-            "  AND (julianday(?) - julianday(c.published_at)) * 24.0 >= ? "
-            "ORDER BY c.published_at",
-            (ventana, _now(), float(horas_minimas)),
+            f"SELECT c.* FROM content_queue c "
+            f"LEFT JOIN content_metrics m ON m.pieza_id = c.id AND m.ventana = ? "
+            f"WHERE c.tipo IN ({placeholders}) AND c.estado = 'publicado' "
+            f"  AND IFNULL(c.ig_media_id,'') <> '' AND c.published_at IS NOT NULL "
+            f"  AND m.id IS NULL "
+            f"  AND IFNULL(c.error_ig,'') NOT LIKE '%media_archivada_o_borrada%' "
+            f"  AND (julianday(?) - julianday(c.published_at)) * 24.0 >= ? "
+            f"ORDER BY c.published_at",
+            (ventana, *tipos_ok, _now(), float(horas_minimas)),
         ).fetchall()
         return [dict(r) for r in rows]
+
+
+def reels_por_capturar(ventana: str, *, horas_minimas: float) -> list[dict]:
+    """Reels publicados hace mas de `horas_minimas` que aun no tienen esa ventana capturada."""
+    return piezas_por_capturar(ventana, horas_minimas=horas_minimas, tipos=("video",))
 
 
 def guardar_metricas_cuenta(
