@@ -56,12 +56,22 @@ import sales_agent  # noqa: E402
 
 VOZ_DIR = PROJECT_ROOT / "redes" / "voz"
 
-# Voces neuronales humanas recomendadas (fluidez conversacional 2ª gen, cero robot ni acento gringo).
-# `it-IT-GiuseppeMultilingualNeural` (cálida, ágil) y `fr-FR-RemyMultilingualNeural` (más grave/calmada)
-# superan la entonación plana de 1ª generación; también soporta `es-CO-GonzaloNeural` con pausas esculpidas.
-VOZ_EDGE_DEFECTO = "it-IT-GiuseppeMultilingualNeural"
+# Voces neuronales nativas en español (prohibido `it-IT-GiuseppeMultilingualNeural` porque cambia de idioma).
+VOZ_EDGE_DEFECTO = "es-AR-TomasNeural"
+VOCES_PROHIBIDAS_EL_SOCIO = frozenset({"it-IT-GiuseppeMultilingualNeural"})
 VOZ_OPENAI_DEFECTO = "ash"                   # La voz más cálida y conversacional de OpenAI
 VOZ_ELEVEN_DEFECTO = "pNInz6obpgDQGcFmaJgB"  # Multilingual v2
+
+
+def validar_voz_permitida(voz: str) -> str:
+    """Prohíbe explícitamente voces vetadas como `it-IT-GiuseppeMultilingualNeural`."""
+    limpia = (voz or "").strip()
+    if limpia.lower() in {v.lower() for v in VOCES_PROHIBIDAS_EL_SOCIO} or "giuseppe" in limpia.lower():
+        raise ErrorVoz(
+            f"Voz prohibida para El Socio: '{limpia}'. "
+            "Usa una voz nativa en español (p. ej. es-AR-TomasNeural, es-MX-JorgeNeural, es-CO-GonzaloNeural, es-UY-MateoNeural)."
+        )
+    return limpia
 
 FPS_REEL = 30
 INICIO_LOCUCION_SEG = 0.14
@@ -709,7 +719,9 @@ def _ws_recibir_mensaje(sock: ssl.SSLSocket) -> tuple[int, bytes]:
             return opcode_final, bytes(partes)
 
 
-def _sintetizar_edge_una_vez(texto: str, voz: str, rate: str, pitch: str) -> bytes:
+def _sintetizar_edge_una_vez(
+    texto: str, voz: str, rate: str, pitch: str, *, word_boundary: bool = False,
+) -> tuple[bytes, list[dict[str, object]]]:
     global _CLOCK_SKEW_SEG
     conn_id = uuid.uuid4().hex
     gec = generar_sec_ms_gec()
@@ -746,7 +758,7 @@ def _sintetizar_edge_una_vez(texto: str, voz: str, rate: str, pitch: str) -> byt
     ctx = ssl.create_default_context()
     with socket.create_connection((_EDGE_HOST, 443), timeout=20) as raw_sock:
         with ctx.wrap_socket(raw_sock, server_hostname=_EDGE_HOST) as tls:
-            tls.settimeout(30)
+            tls.settimeout(45)
             tls.sendall(handshake)
             cabecera_http = bytearray()
             while b"\r\n\r\n" not in cabecera_http:
@@ -777,12 +789,13 @@ def _sintetizar_edge_una_vez(texto: str, voz: str, rate: str, pitch: str) -> byt
             ahora_js = time.strftime(
                 "%a %b %d %Y %H:%M:%S GMT+0000 (Coordinated Universal Time)", time.gmtime()
             )
+            wb_flag = "true" if word_boundary else "false"
             msg_cfg = (
                 f"X-Timestamp:{ahora_js}\r\n"
                 "Content-Type:application/json; charset=utf-8\r\n"
                 "Path:speech.config\r\n\r\n"
                 '{"context":{"synthesis":{"audio":{"metadataoptions":{'
-                '"sentenceBoundaryEnabled":"true","wordBoundaryEnabled":"false"},'
+                f'"sentenceBoundaryEnabled":"true","wordBoundaryEnabled":"{wb_flag}"}},'
                 '"outputFormat":"audio-24khz-48kbitrate-mono-mp3"}}}}\r\n'
             )
             _ws_enviar_texto(tls, msg_cfg)
@@ -810,6 +823,7 @@ def _sintetizar_edge_una_vez(texto: str, voz: str, rate: str, pitch: str) -> byt
 
             audio = bytearray()
             marcas_oracion: list[dict[str, object]] = []
+            marcas_palabra: list[dict[str, object]] = []
             while True:
                 opcode, datos = _ws_recibir_mensaje(tls)
                 if opcode == 0x8:
@@ -821,13 +835,17 @@ def _sintetizar_edge_una_vez(texto: str, voz: str, rate: str, pitch: str) -> byt
                             try:
                                 meta_json = json.loads(datos[sep + 4:].decode("utf-8", errors="replace"))
                                 for item in (meta_json.get("Metadata") or []):
-                                    if item.get("Type") == "SentenceBoundary":
-                                        d_it = item.get("Data") or {}
-                                        marcas_oracion.append({
-                                            "offset_seg": float(d_it.get("Offset", 0)) / 10_000_000.0,
-                                            "dur_seg": float(d_it.get("Duration", 0)) / 10_000_000.0,
-                                            "texto": str((d_it.get("text") or {}).get("Text") or ""),
-                                        })
+                                    tipo = item.get("Type")
+                                    d_it = item.get("Data") or {}
+                                    entrada = {
+                                        "offset_seg": float(d_it.get("Offset", 0)) / 10_000_000.0,
+                                        "dur_seg": float(d_it.get("Duration", 0)) / 10_000_000.0,
+                                        "texto": str((d_it.get("text") or {}).get("Text") or ""),
+                                    }
+                                    if tipo == "SentenceBoundary":
+                                        marcas_oracion.append(entrada)
+                                    elif tipo == "WordBoundary":
+                                        marcas_palabra.append(entrada)
                             except Exception:
                                 pass
                     elif b"Path:turn.end" in datos:
@@ -840,13 +858,50 @@ def _sintetizar_edge_una_vez(texto: str, voz: str, rate: str, pitch: str) -> byt
                         audio.extend(cuerpo)
             if not audio:
                 raise ErrorVoz("Edge Neural no devolvió bytes de audio.")
+            if word_boundary:
+                if marcas_palabra:
+                    return bytes(audio), marcas_palabra
+                # Algunas voces Multilingual solo emiten SentenceBoundary: derivar tiempos por palabra.
+                return bytes(audio), _interpolar_palabras_desde_oraciones(marcas_oracion)
             return bytes(audio), marcas_oracion
+
+
+def _interpolar_palabras_desde_oraciones(
+    marcas_oracion: list[dict[str, object]],
+) -> list[dict[str, object]]:
+    """Reparte el tiempo exacto de cada SentenceBoundary entre sus palabras ponderado por fonemas/puntuación."""
+    palabras: list[dict[str, object]] = []
+    for m in marcas_oracion:
+        t0 = float(m.get("offset_seg", 0.0))
+        dur = max(0.08, float(m.get("dur_seg", 0.0)))
+        txt = str(m.get("texto", "")).strip()
+        tokens = [tok for tok in re.split(r"\s+", txt) if tok]
+        if not tokens:
+            continue
+        pesos: list[float] = []
+        for tok in tokens:
+            limpio = re.sub(r"[^\wáéíóúüñÁÉÍÓÚÜÑ0-9]", "", tok)
+            base = max(1.8, float(len(limpio)))
+            if re.search(r"[.,;:!?…]$", tok):
+                base += 2.2
+            pesos.append(base)
+        suma = sum(pesos) or 1.0
+        cur = t0
+        for tok, p in zip(tokens, pesos):
+            d_tok = dur * (p / suma)
+            palabras.append({
+                "offset_seg": round(cur, 4),
+                "dur_seg": round(max(0.06, d_tok), 4),
+                "texto": tok,
+            })
+            cur += d_tok
+    return palabras
 
 
 def sintetizar_edge_con_marcas(
     texto: str, cfg: dict[str, str], *, rate_override: str = "", pitch_override: str = "",
 ) -> tuple[bytes, list[dict[str, object]]]:
-    voz = (cfg.get("VOICE_NAME") or VOZ_EDGE_DEFECTO).strip()
+    voz = validar_voz_permitida(cfg.get("VOICE_NAME") or VOZ_EDGE_DEFECTO)
     # Una voz Multilingual no nativa pierde dicción si se la acelera: va un punto por debajo.
     rate_def = "-5%" if es_voz_multilingual(voz) else "+6%"
     rate = (rate_override or cfg.get("VOICE_RATE") or rate_def).strip()
@@ -859,6 +914,29 @@ def sintetizar_edge_con_marcas(
     for intento in range(4):
         try:
             return _sintetizar_edge_una_vez(texto, voz, rate, pitch)
+        except ErrorVoz as err:
+            ultimo = err
+            if "HTTP_403_RELOJ" not in str(err) and intento == 3:
+                raise
+        except OSError as exc:
+            ultimo = exc
+        if intento < 3:
+            time.sleep(1.5 * (intento + 1))
+    raise ErrorVoz(f"Voz neuronal no disponible tras 4 intentos: {ultimo}") from None
+
+
+def sintetizar_edge_con_palabras(
+    texto: str, cfg: dict[str, str], *, rate_override: str = "", pitch_override: str = "",
+) -> tuple[bytes, list[dict[str, object]]]:
+    """Sintetiza con Edge Neural devolviendo audio MP3 + marcas por palabra (WordBoundary o fallback preciso)."""
+    voz = validar_voz_permitida(cfg.get("VOICE_NAME") or VOZ_EDGE_DEFECTO)
+    rate_def = "-5%" if es_voz_multilingual(voz) else "+6%"
+    rate = (rate_override or cfg.get("VOICE_RATE") or rate_def).strip()
+    pitch = (pitch_override or cfg.get("VOICE_PITCH") or "+0Hz").strip()
+    ultimo: Exception | None = None
+    for intento in range(4):
+        try:
+            return _sintetizar_edge_una_vez(texto, voz, rate, pitch, word_boundary=True)
         except ErrorVoz as err:
             ultimo = err
             if "HTTP_403_RELOJ" not in str(err) and intento == 3:

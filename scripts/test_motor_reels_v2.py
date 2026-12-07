@@ -474,10 +474,19 @@ class TestXttsV2HpFirstYFallback(BaseV2):
     def test_cadena_baritono_nocturno_cumple_eq_compresor_lufs_sin_acelerar(self) -> None:
         f = hp_worker.FILTRO_BARITONO_NOCTURNO
         self.assertIn("highpass=f=60", f)
-        self.assertIn("equalizer=f=125", f)
+        self.assertIn("equalizer=f=120", f)
         self.assertIn("acompressor=", f)
         self.assertIn("loudnorm=I=-14", f)
         self.assertNotIn("atempo", f)
+        self.assertIn("highpass=f=300", hp_worker.FILTRO_TELEFONO_CLIENTE)
+        self.assertIn("lowpass=f=3200", hp_worker.FILTRO_TELEFONO_CLIENTE)
+
+    def test_giuseppe_prohibido_para_el_socio(self) -> None:
+        import voice_engine
+        self.assertNotIn("Giuseppe", voice_engine.VOZ_EDGE_DEFECTO)
+        with self.assertRaises(voice_engine.ErrorVoz):
+            voice_engine.validar_voz_permitida("it-IT-GiuseppeMultilingualNeural")
+        self.assertEqual(voice_engine.validar_voz_permitida("es-AR-TomasNeural"), "es-AR-TomasNeural")
 
     def test_xtts_hp_first_usa_hp_si_responde_y_soporta_voice_wav(self) -> None:
         out_wav = self.tmp_dir / "voz_ok.wav"

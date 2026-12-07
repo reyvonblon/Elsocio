@@ -51,20 +51,28 @@ EDGE_FALLBACK_VOZ = "es-ES-AlvaroNeural"
 EDGE_FALLBACK_RATE = "-5%"
 EDGE_FALLBACK_PITCH = "-5Hz"
 
-# Cadena de masterización "barítono nocturno" compartida entre HP (XTTS-v2) y Mac (Edge-TTS fallback):
+# Cadena de masterización "barítono nocturno" compartida entre HP (XTTS-v2) y Mac (Edge-TTS):
 # - Corte de barro <60Hz (highpass)
-# - Calidez barítono en graves 125Hz (+2.8 dB)
-# - Limpieza suave de caja 280Hz (-1.8 dB) + presencia clara 3.2kHz (+1.2 dB) + control sibilancia 6.8kHz (-1.5 dB)
-# - Compresor suave de estudio (2.8:1)
-# - Normalización EBU R128 a -14 LUFS (True Peak <= -1.0 dBTP), SIN acelerar la voz.
+# - Calidez nocturna en graves 120Hz (+2.5 dB)
+# - Limpieza suave de caja 280Hz (-1.6 dB) + presencia clara 3.2kHz (+1.0 dB) + control sibilancia 6.8kHz (-1.2 dB)
+# - Compresor suave de estudio (2.6:1)
+# - Normalización EBU R128 a -14 LUFS (True Peak <= -1.0 dBTP), SIN ralentizar ni acelerar la voz.
 FILTRO_BARITONO_NOCTURNO = (
     "highpass=f=60:poles=2,"
-    "equalizer=f=125:t=q:w=1.1:g=2.8,"
-    "equalizer=f=280:t=q:w=1.3:g=-1.8,"
-    "equalizer=f=3200:t=q:w=1.4:g=1.2,"
-    "equalizer=f=6800:t=q:w=1.6:g=-1.5,"
-    "acompressor=threshold=-18dB:ratio=2.8:attack=12:release=140,"
+    "equalizer=f=120:t=q:w=1.1:g=2.5,"
+    "equalizer=f=280:t=q:w=1.3:g=-1.6,"
+    "equalizer=f=3200:t=q:w=1.4:g=1.0,"
+    "equalizer=f=6800:t=q:w=1.6:g=-1.2,"
+    "acompressor=threshold=-18dB:ratio=2.6:attack=12:release=140,"
     "loudnorm=I=-14:TP=-1.0:LRA=9"
+)
+
+# Filtro realista de llamada telefónica (300–3200 Hz) para la voz de la cliente en pánico.
+FILTRO_TELEFONO_CLIENTE = (
+    "highpass=f=300:poles=2,"
+    "lowpass=f=3200:poles=2,"
+    "acompressor=threshold=-20dB:ratio=3.5:attack=8:release=100,"
+    "loudnorm=I=-14:TP=-1.0:LRA=8"
 )
 
 
@@ -631,11 +639,11 @@ def _duracion_audio_local(ruta: Path) -> float:
     return 0.0
 
 
-def masterizar_baritono_local(entrada: Path, salida: Path) -> tuple[bool, str]:
-    """Aplica la cadena `FILTRO_BARITONO_NOCTURNO` en FFmpeg local (sin acelerar la voz)."""
+def masterizar_baritono_local(entrada: Path, salida: Path, *, filtro: str = FILTRO_BARITONO_NOCTURNO) -> tuple[bool, str]:
+    """Aplica la cadena de masterización FFmpeg local (por defecto `FILTRO_BARITONO_NOCTURNO`, sin acelerar la voz)."""
     salida.parent.mkdir(parents=True, exist_ok=True)
     ext = salida.suffix.lower() or ".wav"
-    cmd = [_ffmpeg_local(), "-y", "-v", "error", "-i", str(entrada), "-af", FILTRO_BARITONO_NOCTURNO, "-ar", "48000", "-ac", "1"]
+    cmd = [_ffmpeg_local(), "-y", "-v", "error", "-i", str(entrada), "-af", filtro, "-ar", "48000", "-ac", "1"]
     if ext == ".wav":
         cmd += ["-c:a", "pcm_s16le"]
     elif ext == ".m4a":
@@ -656,8 +664,9 @@ def sintetizar_edge_fallback(
     voz: str = EDGE_FALLBACK_VOZ,
     rate: str = EDGE_FALLBACK_RATE,
     pitch: str = EDGE_FALLBACK_PITCH,
+    filtro: str = FILTRO_BARITONO_NOCTURNO,
 ) -> dict[str, object]:
-    """Fallback automático en el Mac: Edge-TTS grave (`es-ES-AlvaroNeural`, `-5%`, `-5Hz`) + masterización barítono."""
+    """Síntesis Edge-TTS nativa en el Mac + masterización FFmpeg (`FILTRO_BARITONO_NOCTURNO` o `FILTRO_TELEFONO_CLIENTE`)."""
     t0 = time.monotonic()
     out_file = Path(out_path).expanduser().resolve()
     out_file.parent.mkdir(parents=True, exist_ok=True)
@@ -667,6 +676,7 @@ def sintetizar_edge_fallback(
         sys.path.insert(0, scripts_dir)
     import voice_engine  # noqa: E402
 
+    voice_engine.validar_voz_permitida(voz)
     cfg = {
         "VOICE_NAME": voz,
         "VOICE_RATE": rate,
@@ -678,7 +688,7 @@ def sintetizar_edge_fallback(
             texto, cfg, rate_override=rate, pitch_override=pitch,
         )
         raw_mp3.write_bytes(audio_bytes)
-        ok_m, err_m = masterizar_baritono_local(raw_mp3, out_file)
+        ok_m, err_m = masterizar_baritono_local(raw_mp3, out_file, filtro=filtro)
         if not ok_m:
             return {"ok": False, "motor": "edge_fallback", "motivo": f"Falló masterización FFmpeg local: {err_m}"}
         return {
