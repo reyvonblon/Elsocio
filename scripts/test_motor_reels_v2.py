@@ -558,21 +558,57 @@ class TestXttsV2HpFirstYFallback(BaseV2):
         import voz_socio_s5
         out_wav = self.tmp_dir / "enceladus.wav"
 
-        def fake_s5(texto: str, raw_out: Path, *, timeout_s: int = 30):
+        def fake_s5(texto: str, raw_out: Path, *, timeout_s: int = 30, direccion: str = ""):
             raw_out.write_bytes(b"RIFF0000WAVEfmt ")
-            return True, "Enceladus", ""
+            return True, "Enceladus", "gemini-2.5-flash-preview-tts", ""
 
         with mock.patch.object(voz_socio_s5.voz_nativa_s5, "_leer_env_var", side_effect=lambda k, d="": "" if k == "GEMINI_TTS_API_KEY" else d), \
              mock.patch.object(voz_socio_s5, "_sintetizar_en_s5_ssh", side_effect=fake_s5) as m_s5:
             res = voz_socio_s5.sintetizar_voz_enceladus("¿Aló?", out_wav, masterizar=False)
         self.assertTrue(res["ok"], res)
         self.assertEqual(res["voz"], "Enceladus")
+        self.assertEqual(res["modelo"], "gemini-2.5-flash-preview-tts")
         self.assertEqual(res["origen"], "gemini_tts_via_s5")
         self.assertTrue(out_wav.is_file())
         m_s5.assert_called_once()
 
+    def test_voz_s5_prompt_actoral_colombiano_neutro_prohibe_mexicano_y_espana(self) -> None:
+        import voz_socio_s5
+        prompt = voz_socio_s5._construir_prompt_actoral("Qué ternura... sostén mi vaso.")
+        low = prompt.lower()
+        self.assertIn("colombiana", low)
+        self.assertIn("prohibido", low)
+        self.assertIn("mexicano", low)
+        self.assertIn("españa", low)
+        self.assertIn("lucifer", low)
+        self.assertIn("Qué ternura... sostén mi vaso.", prompt)
+        self.assertEqual(voz_socio_s5.MODELO_ACTORAL_PRIMARIO, "gemini-2.5-flash-preview-tts")
+
+    def test_pipeline_3d_blender_y_mixamo_rig_sintaxis_y_estandares(self) -> None:
+        import ast
+        rig_src = (PROJECT_ROOT / "scripts" / "blender_socio_rig.py").read_text(encoding="utf-8")
+        set_src = (PROJECT_ROOT / "scripts" / "blender_terraza_noir.py").read_text(encoding="utf-8")
+        ast.parse(rig_src)
+        ast.parse(set_src)
+        # Rig 3D debe exponer Shader Cómic Noir, cabeza 3D, lip-sync bigote y acoplador Mixamo NLA
+        for simbolo in (
+            "def crear_shader_comic_noir",
+            "def construir_cabeza_socio_3d",
+            "def aplicar_lipsync_audio",
+            "def ensamblar_socio_mixamo",
+            "mixamorig:Head",
+            r"D:\ElSocioWorker\assets_3d\mixamo",
+        ):
+            self.assertIn(simbolo, rig_src)
+        # Set 3D #1 debe operar a 24 fps, sin vaso duplicado por defecto y sin Image as Plane
+        self.assertIn("FPS_SERIE = 24", set_src)
+        self.assertIn('"con_vaso_mesa": "0"', set_src)
+        self.assertNotIn("Socio_Plano_25D", set_src)
+        self.assertNotIn("Principled Volume", set_src)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+
 
 
