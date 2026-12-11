@@ -960,7 +960,8 @@ class CerebroContenido:
         meta_r = resp.get("_router") or {}
         costo = float(meta_r.get("costo_usd") or 0.0)
         self.costo_corrida += costo
-        self._log("reels:metadatos", resultado=str(meta_r.get("modelo") or ""), uso=uso, costo_usd=costo)
+        self._log("reels:metadatos", resultado=str(meta_r.get("modelo") or ""), uso=uso, costo_usd=costo,
+                  nivel_router=str(meta_r.get("nivel") or ""))
         return resp
 
     def _gasto_hoy_usd(self) -> float:
@@ -983,7 +984,8 @@ class CerebroContenido:
         return round(max(0.0, max_usd - reserva), 6)
 
     def _log(self, herramienta: str, *, argumentos: str = "", resultado: str = "",
-             uso: dict | None = None, costo_usd: float = 0.0, bloqueado: str = "") -> None:
+             uso: dict | None = None, costo_usd: float = 0.0, bloqueado: str = "",
+             nivel_router: str = "") -> None:
         # `--dry-run --con-api` SÍ llama a la API y SÍ cuesta. No anotarlo dejaba un gasto
         # REAL invisible para el tope diario y para el panel: el 2026-12-01 se fueron ~0,73 USD
         # por este agujero probando el prompt podado, sin que nada lo registrara. En seco se
@@ -1007,6 +1009,7 @@ class CerebroContenido:
             tokens_cache_lectura=int(u.get("cache_read_input_tokens", 0)),
             costo_usd=costo_usd,
             bloqueado_por_guarda=bloqueado,
+            nivel_router=nivel_router,
         )
 
     def guardas_previas(self) -> str:
@@ -1184,7 +1187,7 @@ class CerebroContenido:
             costo = float(meta_r.get("costo_usd") or sales_agent.calcular_costo_usd(self.modelo, uso))
             self.costo_corrida += costo
             self._log("reels:content_brain_api", resultado=f"stop={respuesta.get('stop_reason')}",
-                      uso=uso, costo_usd=costo)
+                      uso=uso, costo_usd=costo, nivel_router=str(meta_r.get("nivel") or ""))
 
             contenido = respuesta.get("content", []) or []
             mensajes.append({"role": "assistant", "content": contenido})
@@ -1381,7 +1384,7 @@ class CerebroContenido:
                 corte = str(respuesta.get("stop_reason") or "")
                 self.costo_corrida += costo
                 self._log("reels:content_brain_plan_api", resultado=f"stop={corte}",
-                          uso=uso, costo_usd=costo)
+                          uso=uso, costo_usd=costo, nivel_router=str(meta_r.get("nivel") or ""))
 
                 contenido = respuesta.get("content", []) or []
                 tools = [b for b in contenido if b.get("type") == "tool_use" and b.get("name") == "proponer_plan_diario"]

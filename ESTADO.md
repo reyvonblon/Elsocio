@@ -42,6 +42,10 @@
   se niega por debajo del 3%.
 - **CI en GitHub Actions** (`.github/workflows/ci.yml`): recién creado, sin correr aún
   en remoto. Valida tests + secretos + lint de `redes/video-logo`.
+- **`opt-costos-ig-v1` (desde `main`, 11-dic).** `llm_router.py` a 4 niveles (Python
+  puro / Ollama HP+OpenRouter / Haiku / Sonnet) + semáforo VRAM (`vram_lock.py`,
+  nunca Ollama junto al render). `agent_log.nivel_router` nuevo. Detalle en
+  `GUIA_MAESTRA_EL_SOCIO.md`. Tests 10/10. Falta validar en vivo con la HP.
 
 ## Descartado
 - `mv`/`os.replace` para restaurar la BD — con WAL deja `-wal` huérfanos: corrupción.

@@ -34,8 +34,19 @@ ANTHROPIC_VERSION = "2023-06-01"
 OPENROUTER_API_URL = "https://openrouter.ai/api/v1/chat/completions"
 
 NIVEL_BARATO = "barato"
+NIVEL_HAIKU = "haiku"
 NIVEL_ESTANDAR = "estandar"
 NIVEL_OPUS = "opus"
+
+# Tareas de diagnóstico/operación (puente Mac-S5, chats cortos de estado) que piden
+# explícitamente NIVEL_HAIKU: no son mecánicas (así que no bajan a NIVEL_BARATO) pero
+# tampoco necesitan la calidad de Sonnet.
+TAREAS_HAIKU_PERMITIDAS = frozenset({
+    "diagnostico_puente",
+    "chat_operacion",
+    "followup_rutina",
+    "calificacion_intermedia",
+})
 
 MOTIVOS_OPUS_PERMITIDOS = frozenset({
     "cliente_alto_valor",
@@ -92,6 +103,16 @@ class ErrorRouterLLM(Exception):
 
 class ErrorTopeUSD(ErrorRouterLLM):
     """Se alcanzó el tope diario de USD en SQLite."""
+
+
+def vram_disponible() -> bool:
+    """False si Blender está renderizando en la HP (ver `vram_lock`). Nunca rompe el router."""
+    try:
+        import vram_lock  # noqa: PLC0415
+
+        return not vram_lock.activo()
+    except Exception:
+        return True
 
 
 def _leer_var(cfg: dict[str, str], clave: str, defecto: str = "") -> str:
@@ -383,9 +404,21 @@ class RouterLLM:
                 "motivo_fallback": "",
             }
 
+        # NIVEL_HAIKU: diagnóstico/operación (puente, follow-ups de rutina, calificación
+        # intermedia). No es mecánico (no baja a NIVEL_BARATO) pero no necesita Sonnet.
+        if nivel_norm == NIVEL_HAIKU:
+            return {
+                "nivel_efectivo": NIVEL_HAIKU,
+                "proveedor": "anthropic",
+                "modelo": modelo_haiku,
+                "fallback": False,
+                "motivo_fallback": "",
+            }
+
         # NIVEL_BARATO (solo tareas mecánicas permitidas): GPU local -> OpenRouter -> Claude Haiku
         if nivel_norm == NIVEL_BARATO:
-            if local_url:
+            hp_ocupada = local_url and not vram_disponible()
+            if local_url and not hp_ocupada:
                 return {
                     "nivel_efectivo": NIVEL_BARATO,
                     "proveedor": "local_gpu",
@@ -399,15 +432,15 @@ class RouterLLM:
                     "nivel_efectivo": NIVEL_BARATO,
                     "proveedor": "openrouter",
                     "modelo": modelo_barato,
-                    "fallback": False,
-                    "motivo_fallback": "",
+                    "fallback": hp_ocupada,
+                    "motivo_fallback": "hp_vram_ocupada_por_blender" if hp_ocupada else "",
                 }
             return {
                 "nivel_efectivo": NIVEL_BARATO,
                 "proveedor": "anthropic",
                 "modelo": modelo_haiku,
                 "fallback": True,
-                "motivo_fallback": "sin_openrouter_fallback_haiku",
+                "motivo_fallback": "hp_vram_ocupada_por_blender" if hp_ocupada else "sin_openrouter_fallback_haiku",
             }
 
         return {
@@ -494,6 +527,7 @@ class RouterLLM:
                     argumentos=tipo_tarea[:200],
                     resultado=motivo[:300],
                     costo_usd=0.0,
+                    nivel_router=NIVEL_ESTANDAR,
                 )
         except Exception:
             pass

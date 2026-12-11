@@ -437,12 +437,14 @@ def construir_estado_motor(aviso: str = "") -> dict[str, object]:
 
     correos_hoy = database.agent_emails_queued_today() if database.DB_PATH.exists() else 0
     gasto_hoy = database.agent_cost_today_usd() if database.DB_PATH.exists() else 0.0
+    gasto_desglose = database.agent_cost_today_breakdown() if database.DB_PATH.exists() else []
     actividad = database.recent_agent_log(limit=15) if database.DB_PATH.exists() else []
     ajustes = database.get_settings() if database.DB_PATH.exists() else {}
     return {
         "auto_publish": est_ig["auto_publish"],
         "correos_hoy": f"{correos_hoy}/{conf_ventas['max_emails']}",
         "gasto_usd": f"${gasto_hoy:.3f} / ${conf_ventas['max_usd']:.2f}",
+        "gasto_desglose": gasto_desglose,
         "posts_ig_hoy": f"{est_ig['publicados_hoy']}/{est_ig['max_daily_posts']}",
         "gmail_ok": bool(cfg.get("SMTP_USER") and cfg.get("SMTP_PASS")),
         "anthropic_ok": bool(conf_ventas["tiene_api_key"]),

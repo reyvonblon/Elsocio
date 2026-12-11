@@ -22,6 +22,8 @@ import urllib.request
 import uuid
 from pathlib import Path
 
+import vram_lock
+
 HP_HOST = os.environ.get("HP_GPU_SSH_HOST", "hp-gpu")
 HP_IP = os.environ.get("HP_GPU_IP", "192.168.1.40")
 OLLAMA_PORT = int(os.environ.get("HP_OLLAMA_PORT", "11434"))
@@ -125,7 +127,19 @@ def ping_hp() -> dict[str, object]:
 
 
 def render_3d_remoto(script_bpy: Path, out_dir: Path, *, timeout_s: int = 300) -> dict[str, object]:
-    """Envía script Python de Blender por scp a D:\\ElSocioWorker, renderiza headless y trae resultados."""
+    """Envía script Python de Blender por scp a D:\\ElSocioWorker, renderiza headless y trae resultados.
+
+    Mantiene el semáforo de VRAM (`vram_lock`) activo durante TODO el render, así
+    `llm_router` sabe que no debe llamar a Ollama en la HP mientras dura.
+    """
+    job_id = f"job_{time.strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:6]}"
+    with vram_lock.adquirir(job_id):
+        return _render_3d_remoto_interno(script_bpy, out_dir, job_id, timeout_s=timeout_s)
+
+
+def _render_3d_remoto_interno(
+    script_bpy: Path, out_dir: Path, job_id: str, *, timeout_s: int = 300
+) -> dict[str, object]:
     script_path = Path(script_bpy).expanduser().resolve()
     if not script_path.is_file():
         return {"ok": False, "motivo": f"No existe el script: {script_path}"}
@@ -140,7 +154,6 @@ def render_3d_remoto(script_bpy: Path, out_dir: Path, *, timeout_s: int = 300) -
     out_local = Path(out_dir).expanduser().resolve()
     out_local.mkdir(parents=True, exist_ok=True)
 
-    job_id = f"job_{time.strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:6]}"
     remote_script_win = f"{BLENDER_JOBS_WIN}\\{job_id}.py"
     remote_script_scp = f"D:/ElSocioWorker/blender_jobs/{job_id}.py"
     remote_out_win = f"{RENDERS_OUT_WIN}\\{job_id}"

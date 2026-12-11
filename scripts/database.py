@@ -201,6 +201,7 @@ _MIGRACIONES = {
         ("tokens_cache_creacion", "INTEGER DEFAULT 0"),
         ("tokens_cache_lectura", "INTEGER DEFAULT 0"),
         ("costo_usd", "REAL DEFAULT 0.0"),
+        ("nivel_router", "TEXT DEFAULT ''"),
     ],
     "content_queue": [
         ("ig_media_id", "TEXT DEFAULT ''"),
@@ -1027,18 +1028,18 @@ def log_agent_action(
     *, lead_id: int | None, turno: int, modelo: str, herramienta: str,
     argumentos: str = "", resultado: str = "", tokens_entrada: int = 0,
     tokens_salida: int = 0, tokens_cache_creacion: int = 0, tokens_cache_lectura: int = 0,
-    costo_usd: float = 0.0, bloqueado_por_guarda: str = "",
+    costo_usd: float = 0.0, bloqueado_por_guarda: str = "", nivel_router: str = "",
 ) -> int:
     """Una fila por cada cosa que hace el agente. Nunca guardar secretos aquí."""
     with _conn() as conn:
         cur = conn.execute(
             "INSERT INTO agent_log (fecha, lead_id, turno, modelo, herramienta, argumentos, "
             "resultado, tokens_entrada, tokens_salida, tokens_cache_creacion, "
-            "tokens_cache_lectura, costo_usd, bloqueado_por_guarda) "
-            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "tokens_cache_lectura, costo_usd, bloqueado_por_guarda, nivel_router) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (_now(), lead_id, turno, modelo, herramienta, argumentos[:2000], resultado[:2000],
              tokens_entrada, tokens_salida, tokens_cache_creacion, tokens_cache_lectura,
-             float(costo_usd), bloqueado_por_guarda),
+             float(costo_usd), bloqueado_por_guarda, nivel_router),
         )
         fila_id = int(cur.lastrowid)
     if (bloqueado_por_guarda or herramienta in HERRAMIENTAS_FALLO) and DB_PATH == PROJECT_ROOT / "data" / "el_socio.db":
@@ -1062,6 +1063,26 @@ def agent_cost_today_usd() -> float:
             (f"{today}%",),
         ).fetchone()
         return float(row["usd"])
+
+
+def agent_cost_today_breakdown() -> list[dict[str, object]]:
+    """Desglose del gasto de hoy por modelo + nivel del router. Para observabilidad real."""
+    today = datetime.now().strftime("%Y-%m-%d")
+    with _conn() as conn:
+        rows = conn.execute(
+            "SELECT modelo, nivel_router, COUNT(*) AS llamadas, COALESCE(SUM(costo_usd),0) AS usd "
+            "FROM agent_log WHERE fecha LIKE ? GROUP BY modelo, nivel_router ORDER BY usd DESC",
+            (f"{today}%",),
+        ).fetchall()
+        return [
+            {
+                "modelo": r["modelo"] or "",
+                "nivel_router": r["nivel_router"] or "",
+                "llamadas": int(r["llamadas"]),
+                "usd": float(r["usd"]),
+            }
+            for r in rows
+        ]
 
 
 def agent_log_count_today(herramienta: str) -> int:
