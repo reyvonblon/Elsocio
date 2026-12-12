@@ -49,6 +49,7 @@ import ig_publisher  # noqa: E402
 import sales_agent  # noqa: E402
 
 GUIA_VIDEO_FILE = PROJECT_ROOT / "contexto" / "guia-estilo-video.md"
+VIRAL_PLAYBOOK_FILE = PROJECT_ROOT / "contexto" / "viral_playbook.md"
 FRASES_FILE = PROJECT_ROOT / "redes" / "FRASES.md"
 RESULTADOS_FILE = PROJECT_ROOT / "contexto" / "RESULTADOS_MERCADO.md"
 
@@ -557,7 +558,7 @@ def _guia_podada(texto: str) -> str:
 def construir_system_prompt_contenido() -> str:
     """Prompt estable cacheado (`ephemeral`) para pensar contenido con criterio de socio."""
     partes = [sales_agent.construir_system_prompt()]
-    for ruta in (GUIA_VIDEO_FILE, FRASES_FILE):
+    for ruta in (GUIA_VIDEO_FILE, VIRAL_PLAYBOOK_FILE, FRASES_FILE):
         if ruta.exists():
             crudo = ruta.read_text(encoding="utf-8").strip()
             partes.append(_guia_podada(crudo) if ruta == GUIA_VIDEO_FILE else crudo)

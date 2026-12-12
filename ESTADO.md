@@ -35,6 +35,8 @@
 - **La adopción de base ya no borra el trabajo de la Mac** (2026-12-05). La
   telemetría del S5 (`salud_s5_json`) salió de la comparación de "quién es más
   reciente" y se trae aparte con `sync_s5.traer_salud_s5()`.
+- **Motor de Reels activo: `motor-reels-v2`** (rama). Rig 3D Mixamo, Enceladus v3 y
+  render en EEVEE siguen siendo el camino en producción (2026-12-12).
 
 ## En prueba
 - **Cupo de Antigravity al 3,2% semanal** (reinicia 2026-12-08). Los modelos Claude
@@ -53,6 +55,8 @@
   15 min para siempre, así que siempre se veía "más nuevo" y la Mac adoptaba su base
   entera encima de su propio trabajo. Medido: una fila de `agente_uso` escrita a las
   10:39 desapareció a las 11:00.
+- **`motor-reels-cinema-v1`** (rama y worktree borrados, 2026-12-12) — el fallback
+  Ken Burns daba mala calidad visual; `motor-reels-v2` sigue siendo el motor activo.
 
 ## Pendiente antes del viaje
 1. Llevar estos cambios al S5 (`git pull` allá, ver `docs/pre_viaje_s5.md`).
