@@ -78,6 +78,17 @@ class BaseAutonoma(unittest.TestCase):
         self.mock_render = self.p_run_cm.start()
         database.init_db()
 
+        # Estas pruebas apuntan al `tool_use` pagado (reintentos, guardas, `api.call_count`).
+        # La cascada $0 va primero en `crear_pieza_del_dia`, así que hay que cortarla en seco
+        # aquí para no pegarle de verdad a `claude -p` en cada corrida: su propia cobertura
+        # vive en `test_llm_router.py` / `test_casos.py`.
+        self.parche_cascada_gratis = mock.patch.object(
+            content_brain.llm_router, "generar",
+            side_effect=content_brain.llm_router.ErrorMotorCascada("cascada deshabilitada en test"),
+        )
+        self.parche_cascada_gratis.start()
+        self.addCleanup(self.parche_cascada_gratis.stop)
+
         # `reels_log.md` es un archivo REAL del proyecto, igual que la BD: si una prueba lo
         # escribe, bloquea combinaciones de verdad y el render siguiente se cae con
         # "ya salió 2 veces en los últimos 12". Pasó el 2026-11-28 y tumbó dos muestras.
