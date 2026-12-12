@@ -57,6 +57,7 @@ if str(RAIZ / "scripts") not in sys.path:
 
 import casos  # noqa: E402
 import content_manager  # noqa: E402
+import llm_router  # noqa: E402
 import reel_plan  # noqa: E402
 import reel_visual  # noqa: E402
 import sales_agent  # noqa: E402
@@ -422,17 +423,76 @@ _INSTRUCCIONES = (
 )
 
 
+# Instrucciones de formato para la cascada gratis (claude -p / agy -p / Qwen HP): esos motores
+# no tienen `tool_use` forzado, así que hay que pedirles el JSON por prompt y validarlo a mano
+# con las MISMAS guardas (`revisar_borrador`) que el camino de la API paga.
+_FORMATO_JSON_CASCADA = (
+    "\n\nRESPONDE ÚNICAMENTE con un objeto JSON válido (sin \\`\\`\\`, sin texto antes ni "
+    "después) con EXACTAMENTE estas claves:\n"
+    '{"como_se_dice": "...", "que_cambio": "...", "nicho": "...", '
+    '"ve": ["..."], "prohibido": ["..."], '
+    '"angulos": [{"clave": "...", "tension": "..."}, ...], '
+    '"que_pedia": "...", "que_se_hizo": "..."}\n'
+    f"`ve` SOLO puede contener palabras de esta lista: {', '.join(sorted(VOCABULARIO_VE))}.\n"
+    "`angulos` debe tener de 3 a 5 objetos con tensiones distintas entre sí."
+)
+
+MAX_INTENTOS_CASCADA_GRATIS = 2
+
+
+def _parsear_json_caso(texto: str) -> dict | None:
+    """Extrae y valida el JSON de la cascada gratis. None si no es un dict parseable."""
+    limpio = re.sub(r"^```(?:json)?\s*|\s*```\s*$", "", (texto or "").strip(), flags=re.IGNORECASE)
+    try:
+        dato = json.loads(limpio)
+    except Exception:
+        return None
+    return dato if isinstance(dato, dict) else None
+
+
+def _redactar_con_cascada_gratis(mensaje: str) -> dict | None:
+    """Intenta la ficha del caso con la cascada $0 (perfil creativo). None si se agotan los intentos.
+
+    Usa la MISMA `revisar_borrador` que el camino de API paga: ninguna guarda se relaja por
+    venir de un motor gratis.
+    """
+    prompt = mensaje + _FORMATO_JSON_CASCADA
+    error = ""
+    for intento in range(MAX_INTENTOS_CASCADA_GRATIS):
+        try:
+            texto = llm_router.generar(prompt, system=_INSTRUCCIONES, perfil=llm_router.PERFIL_CREATIVO,
+                                        max_tokens=MAX_TOKENS)
+        except llm_router.ErrorMotorCascada as exc:
+            error = f"cascada_gratis_sin_motor: {exc}"
+            break
+        campos = _parsear_json_caso(texto)
+        if campos is None:
+            error = "json_invalido_de_cascada_gratis"
+        else:
+            fallos = revisar_borrador(campos)
+            if not fallos:
+                return {"ok": True, "campos": campos, "costo_usd": 0.0, "intentos": intento + 1,
+                        "motor": "cascada_gratis"}
+            error = "; ".join(fallos[:4])
+        if intento + 1 < MAX_INTENTOS_CASCADA_GRATIS:
+            prompt = (
+                mensaje + _FORMATO_JSON_CASCADA + "\n\n"
+                f"Tu borrador anterior NO pasó la revisión: {error}\n"
+                "Corrígelo EXACTAMENTE en eso y responde de nuevo SOLO con el JSON."
+            )
+    llm_router._alertar_api_paga("creativo", f"casos_scout.redactar agotó cascada gratis: {error}")
+    return None
+
+
 def redactar(candidato: dict, cfg: dict | None = None) -> dict:
-    """Le pide al modelo la ficha del caso, con un reintento llevándole el motivo del rechazo.
+    """Le pide al modelo la ficha del caso: primero la cascada $0, y solo si falla el `tool_use`
+    de la API paga (con el mismo reintento llevándole el motivo del rechazo).
 
     El reintento no es un lujo: la guarda de precios bloquea palabras que en algunos proyectos
     son el tema (un cotizador habla de precios por definición), y la primera redacción cae ahí.
     Devuelve {'ok':bool, 'campos'|'error', 'costo_usd'}.
     """
     cfg = cfg or {}
-    api_key = (cfg.get("ANTHROPIC_API_KEY") or "").strip()
-    if not api_key:
-        return {"ok": False, "error": "sin_api_key"}
     pruebas = "\n".join(f"  - {e}" for e in candidato["entregables"])
     # Lo más fácil de mentir sin querer: contar como encargo de cliente algo que Raymond
     # construyó para sí mismo. La prueba no es el texto del README, es si hay una venta.
@@ -452,6 +512,14 @@ def redactar(candidato: dict, cfg: dict | None = None) -> dict:
         f"ARCHIVOS ENTREGADOS (muestra):\n{pruebas}\n\n"
         f"DOCUMENTOS DEL PROYECTO:\n{candidato['docs']}"
     )
+
+    resultado_gratis = _redactar_con_cascada_gratis(mensaje)
+    if resultado_gratis is not None:
+        return resultado_gratis
+
+    api_key = (cfg.get("ANTHROPIC_API_KEY") or "").strip()
+    if not api_key:
+        return {"ok": False, "error": "cascada_gratis_fallo_y_sin_api_key"}
     cuerpo = {
         "model": (cfg.get("SALES_AGENT_MODEL") or MODELO_DEFECTO).strip(),
         "max_tokens": MAX_TOKENS,

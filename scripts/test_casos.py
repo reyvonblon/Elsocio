@@ -201,11 +201,14 @@ class TestPruebaDeEntregable(unittest.TestCase):
         self.assertEqual(v["veredicto"], "privado")
         self.assertEqual(v["docs"], "", "ni siquiera se leyeron sus documentos")
 
-    def test_sin_api_key_no_escribe_nada(self) -> None:
+    def test_sin_motores_ni_api_key_no_escribe_nada(self) -> None:
+        """Sin cascada gratis disponible y sin ANTHROPIC_API_KEY, no hay a qué caer."""
         self._proyecto("Hecho De Verdad", entregables=4)
-        res = casos_scout.incorporar(cfg={})
+        with mock.patch.object(casos_scout.llm_router, "generar",
+                                side_effect=casos_scout.llm_router.ErrorMotorCascada("sin motores")):
+            res = casos_scout.incorporar(cfg={})
         self.assertFalse(res["ok"])
-        self.assertEqual(res["error"], "sin_api_key")
+        self.assertEqual(res["error"], "cascada_gratis_fallo_y_sin_api_key")
         self.assertEqual(list(self.banco.glob("*.md")), [])
 
     def test_un_proyecto_que_falla_dos_veces_queda_en_cuarentena(self) -> None:
