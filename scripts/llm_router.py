@@ -20,6 +20,8 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
+import subprocess
 import time
 import urllib.error
 import urllib.request
@@ -716,3 +718,185 @@ class RouterLLM:
             messages=[{"role": "user", "content": (texto or "")[:2000]}],
             max_tokens=160,
         )
+
+
+# ===========================================================================
+# Cascada de costo $0: generar() — SOLO para texto plano, SIN tool_use.
+#
+# Independiente de RouterLLM (que ya gestiona el piso de calidad y el tool_use
+# de correos/casos/Reels). `generar()` es para llamadas de texto suelto que
+# hoy pegan directo a la API paga de Anthropic sin pasar por el router.
+#
+# Orden por perfil (de barato/rápido a pagado, timeouts cortos para no
+# colgar el ciclo si un motor está apagado):
+#   PERFIL_RAPIDO   : Qwen en la HP -> `claude -p` (suscripción) -> `agy -p` -> API paga.
+#   PERFIL_CREATIVO : `claude -p` (suscripción) -> `agy -p` -> Qwen en la HP -> API paga.
+#
+# `claude -p` SIEMPRE se invoca con ANTHROPIC_API_KEY borrada del entorno del
+# subproceso: así usa la sesión de suscripción logueada y nunca cobra saldo
+# de API por accidente.
+# ===========================================================================
+
+PERFIL_RAPIDO = "rapido"
+PERFIL_CREATIVO = "creativo"
+
+HP_QWEN_URL_DEFECTO = "http://100.89.31.92:11434"
+HP_QWEN_MODELO_DEFECTO = "qwen2.5:3b"
+HP_QWEN_TIMEOUT_SEG = 20
+CLI_TIMEOUT_SEG = 90
+
+LOG_CASCADA_PATH = PROJECT_ROOT / "data" / "llm_router_cascada.log"
+
+
+class ErrorMotorCascada(Exception):
+    """Un motor de la cascada de `generar()` falló: el llamador pasa al siguiente."""
+
+
+def _log_cascada(linea: str) -> None:
+    """Nunca lanza: un log roto no puede tumbar la cascada."""
+    try:
+        LOG_CASCADA_PATH.parent.mkdir(parents=True, exist_ok=True)
+        with LOG_CASCADA_PATH.open("a", encoding="utf-8") as fh:
+            fh.write(f"{datetime.now().isoformat(timespec='seconds')} {linea}\n")
+    except Exception:
+        pass
+
+
+def _alertar_api_paga(perfil: str, motivo: str) -> None:
+    """Deja constancia fuerte de que se tuvo que pagar, y lo reporta al puente si está arriba."""
+    linea = f"[ALERTA_API_PAGA] perfil={perfil} motivo={motivo}"
+    _log_cascada(linea)
+    try:
+        import mcp_puente_client  # noqa: PLC0415
+
+        mcp_puente_client.llamar(
+            "guardar_relevo",
+            resumen=f"{linea} — llm_router.generar() agotó todos los motores gratis.",
+            archivos=[],
+        )
+    except Exception:
+        pass
+
+
+def _motor_qwen_hp(prompt: str, system: str, max_tokens: int, *,
+                    base_url: str = HP_QWEN_URL_DEFECTO, modelo: str = HP_QWEN_MODELO_DEFECTO,
+                    timeout: int = HP_QWEN_TIMEOUT_SEG) -> str:
+    mensajes = ([{"role": "system", "content": system}] if system else []) + [
+        {"role": "user", "content": prompt}
+    ]
+    payload = {"model": modelo, "messages": mensajes, "stream": False, "options": {"num_predict": max_tokens}}
+    datos = json.dumps(payload).encode("utf-8")
+    url = f"{base_url.rstrip('/')}/api/chat"
+    req = urllib.request.Request(url, data=datos, method="POST", headers={"content-type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            raw = json.loads(resp.read().decode("utf-8"))
+    except Exception as err:
+        raise ErrorMotorCascada(f"qwen_hp_inaccesible: {err}") from None
+    texto = str((raw.get("message") or {}).get("content") or "").strip()
+    if not texto:
+        raise ErrorMotorCascada("qwen_hp_respuesta_vacia")
+    return texto
+
+
+def _motor_cli(binario: str, prompt: str, system: str, *, timeout: int = CLI_TIMEOUT_SEG) -> str:
+    """Invoca `claude -p` o `agy -p` como subproceso, usando la sesión logueada (no la API key)."""
+    if not shutil.which(binario):
+        raise ErrorMotorCascada(f"{binario}_no_instalado")
+
+    env = os.environ.copy()
+    env.pop("ANTHROPIC_API_KEY", None)  # regla crítica: nunca cobrar saldo de API aquí
+
+    if binario == "claude":
+        cmd = ["claude", "-p"]
+        if system:
+            cmd += ["--append-system-prompt", system]
+        cmd.append(prompt)
+    else:  # agy: sin flag de system prompt separado, se antepone al texto
+        cmd = ["agy", "-p", f"{system}\n\n{prompt}" if system else prompt]
+
+    try:
+        resultado = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        raise ErrorMotorCascada(f"{binario}_timeout_{timeout}s") from None
+    except Exception as err:
+        raise ErrorMotorCascada(f"{binario}_error_subproceso: {err}") from None
+
+    if resultado.returncode != 0:
+        raise ErrorMotorCascada(f"{binario}_salida_{resultado.returncode}: {(resultado.stderr or '').strip()[:200]}")
+    texto = (resultado.stdout or "").strip()
+    if not texto:
+        raise ErrorMotorCascada(f"{binario}_respuesta_vacia")
+    return texto
+
+
+def _motor_api_paga(prompt: str, system: str, max_tokens: int) -> str:
+    """Último recurso: Anthropic de pago. Si no hay API key, falla limpio (no hay más a qué caer)."""
+    try:
+        import autopilot_dispatcher  # noqa: PLC0415
+
+        cfg = autopilot_dispatcher.load_env_file()
+    except Exception:
+        cfg = {}
+    api_key = (os.environ.get("ANTHROPIC_API_KEY") or cfg.get("ANTHROPIC_API_KEY") or "").strip()
+    if not api_key:
+        raise ErrorMotorCascada("api_paga_sin_ANTHROPIC_API_KEY")
+
+    cuerpo: dict[str, object] = {
+        "model": MODELO_ESTANDAR_DEFECTO,
+        "max_tokens": max_tokens,
+        "messages": [{"role": "user", "content": prompt}],
+    }
+    if system:
+        cuerpo["system"] = system
+    resp = _post_json(
+        ANTHROPIC_API_URL,
+        headers={"content-type": "application/json", "x-api-key": api_key, "anthropic-version": ANTHROPIC_VERSION},
+        payload=cuerpo,
+    )
+    texto = _extraer_texto_respuesta(resp)
+    if not texto:
+        raise ErrorMotorCascada("api_paga_respuesta_vacia")
+    return texto
+
+
+def _cascada_por_perfil(perfil: str) -> list[str]:
+    if perfil == PERFIL_CREATIVO:
+        return ["claude", "agy", "qwen_hp", "api_paga"]
+    return ["qwen_hp", "claude", "agy", "api_paga"]  # PERFIL_RAPIDO y cualquier otro valor
+
+
+def generar(prompt: str, system: str = "", perfil: str = PERFIL_RAPIDO, max_tokens: int = 1024) -> str:
+    """Genera texto encadenando motores gratis antes de la API paga de Anthropic.
+
+    `perfil="rapido"` (prospección, filtros, clasificación, resúmenes): Qwen HP -> claude -p
+    -> agy -p -> API paga.
+    `perfil="creativo"` (correos de venta, guiones de Reels en texto plano, sin tool_use):
+    claude -p -> agy -p -> Qwen HP -> API paga.
+
+    Nunca lanza mientras quede un motor por probar; solo lanza `ErrorMotorCascada` si los
+    cuatro fallaron. Registra en `data/llm_router_cascada.log` qué motor respondió, y si cayó
+    en la API paga deja `[ALERTA_API_PAGA]` ahí y en el relevo de MCP Puente (si está arriba).
+    """
+    orden = _cascada_por_perfil(perfil)
+    errores: list[str] = []
+
+    for motor in orden:
+        try:
+            if motor == "qwen_hp":
+                texto = _motor_qwen_hp(prompt, system, max_tokens)
+            elif motor in ("claude", "agy"):
+                texto = _motor_cli(motor, prompt, system)
+            else:  # api_paga
+                texto = _motor_api_paga(prompt, system, max_tokens)
+        except ErrorMotorCascada as err:
+            errores.append(str(err))
+            _log_cascada(f"perfil={perfil} motor={motor} FALLO motivo={err}")
+            continue
+
+        _log_cascada(f"perfil={perfil} motor={motor} OK")
+        if motor == "api_paga":
+            _alertar_api_paga(perfil, " | ".join(errores) or "cascada_agotada")
+        return texto
+
+    raise ErrorMotorCascada(f"todos_los_motores_fallaron: {' | '.join(errores)}")

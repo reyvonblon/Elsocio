@@ -17,6 +17,7 @@ import autopilot_dispatcher
 import content_manager
 import database
 import ig_publisher
+import llm_router
 import sales_agent
 
 MODELO_CHAT = "claude-sonnet-5"
@@ -86,10 +87,6 @@ def responder(pregunta: str) -> str:
     if gastado >= tope_total:
         return f"Tope diario de gasto de IA alcanzado ({gastado:.4f}/{tope_total:.2f} USD). Mañana sigue disponible."
 
-    api_key = (cfg.get("ANTHROPIC_API_KEY") or "").strip()
-    if not api_key:
-        return "Falta ANTHROPIC_API_KEY en .env — no puedo razonar la respuesta, pero puedes ver los datos crudos en el panel."
-
     snapshot = _snapshot_real()
     system = (
         "Eres el reporte de estado de 'El Socio', el sistema de Raymond. Te paso un snapshot "
@@ -98,28 +95,18 @@ def responder(pregunta: str) -> str:
         "Si algo no está en el JSON, di explícitamente que no tienes ese dato en vez de adivinar. "
         "Si detectas que algo está bloqueado o fallando, dilo crudo y di por qué, no lo suavices."
     )
-    cuerpo = {
-        "model": MODELO_CHAT,
-        "max_tokens": 400,
-        "system": system,
-        "messages": [{
-            "role": "user",
-            "content": f"SNAPSHOT:\n{json.dumps(snapshot, ensure_ascii=False, default=str)}\n\nPREGUNTA: {pregunta}",
-        }],
-    }
+    prompt = f"SNAPSHOT:\n{json.dumps(snapshot, ensure_ascii=False, default=str)}\n\nPREGUNTA: {pregunta}"
     try:
-        datos = sales_agent.llamar_api(api_key, cuerpo)
-    except sales_agent.ErrorAPI as exc:
+        texto = llm_router.generar(prompt, system=system, perfil=llm_router.PERFIL_RAPIDO, max_tokens=400).strip()
+    except llm_router.ErrorMotorCascada as exc:
         return f"Fallo al llamar a la IA: {exc}"
 
-    uso = datos.get("usage") or {}
-    costo = sales_agent.calcular_costo_usd(MODELO_CHAT, uso)
-    texto = "".join(b.get("text", "") for b in (datos.get("content") or []) if b.get("type") == "text").strip()
+    # La cascada gratis no reporta tokens; solo el motor de API paga (ya alertado aparte) cuesta.
     database.log_agent_action(
         lead_id=None, turno=0, modelo=MODELO_CHAT, herramienta=HERRAMIENTA_LOG,
         argumentos=pregunta[:300], resultado=texto[:300],
-        tokens_entrada=int(uso.get("input_tokens", 0)), tokens_salida=int(uso.get("output_tokens", 0)),
-        costo_usd=costo,
+        tokens_entrada=0, tokens_salida=0,
+        costo_usd=0.0,
     )
     return texto or "La IA no devolvió texto."
 
