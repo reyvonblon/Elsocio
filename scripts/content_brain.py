@@ -42,6 +42,7 @@ if str(PROJECT_ROOT / "scripts") not in sys.path:
 import autopilot_dispatcher  # noqa: E402
 import casos  # noqa: E402
 import content_manager
+import llm_router  # noqa: E402
 import reel_plan
 import reel_visual  # noqa: E402
 import database  # noqa: E402
@@ -293,6 +294,41 @@ _CAMPOS_REQUERIDOS_PIEZA = [
     "tipo", "nicho", "gancho", "bloques", "cierre", "caption", "escena", "etiquetas", "planos"
 ]
 
+# ------------------------------------------------------------------ cascada $0 (sin tool_use)
+#
+# `claude -p` / `agy -p` / Qwen HP no tienen tool_use forzado como la API de Anthropic, así que
+# para pedirles la misma pieza hay que describir el esquema en el propio prompt y validar el
+# JSON a mano en Python. La validación es la MISMA `_validar_propuesta` que usa el camino
+# pagado: ninguna guarda (precios, cifras, ganchos repetidos, escenas repetidas, storyboard) se
+# relaja por venir de un motor gratis.
+
+def _formato_json_desde_esquema(propiedades: dict, requeridos: list[str]) -> str:
+    """Convierte un `input_schema` de tool_use en instrucciones de JSON plano para prompt."""
+    partes = ["Responde ÚNICAMENTE con un objeto JSON válido (sin ```, sin texto antes ni después) "
+              "con EXACTAMENTE estas claves:"]
+    for clave in requeridos:
+        spec = propiedades.get(clave) or {}
+        if spec.get("type") == "array":
+            tipo_txt = f"array de {(spec.get('items') or {}).get('type', 'string')}"
+        else:
+            tipo_txt = str(spec.get("type") or "string")
+        enum = spec.get("enum")
+        enum_txt = f" (valores permitidos: {', '.join(str(e) for e in enum)})" if enum else ""
+        desc = str(spec.get("description") or "")
+        partes.append(f'- "{clave}" ({tipo_txt}){enum_txt}: {desc}')
+    return "\n".join(partes)
+
+
+def _parsear_json_pieza(texto: str) -> dict | None:
+    """Extrae y valida el JSON de la cascada gratis. None si no es un dict parseable."""
+    limpio = re.sub(r"^```(?:json)?\s*|\s*```\s*$", "", (texto or "").strip(), flags=re.IGNORECASE)
+    try:
+        dato = json.loads(limpio)
+    except Exception:
+        return None
+    return dato if isinstance(dato, dict) else None
+
+
 HERRAMIENTA_PIEZA = [
     {
         "name": "proponer_pieza",
@@ -310,6 +346,8 @@ HERRAMIENTA_PIEZA = [
         "strict": True,
     }
 ]
+
+_FORMATO_JSON_PIEZA = _formato_json_desde_esquema(_PROPIEDADES_PIEZA, _CAMPOS_REQUERIDOS_PIEZA)
 
 HERRAMIENTA_PLAN_DIARIO = [
     {
@@ -995,7 +1033,8 @@ class CerebroContenido:
         meta_r = resp.get("_router") or {}
         costo = float(meta_r.get("costo_usd") or 0.0)
         self.costo_corrida += costo
-        self._log("reels:metadatos", resultado=str(meta_r.get("modelo") or ""), uso=uso, costo_usd=costo)
+        self._log("reels:metadatos", resultado=str(meta_r.get("modelo") or ""), uso=uso, costo_usd=costo,
+                  nivel_router=str(meta_r.get("nivel") or ""))
         return resp
 
     def _gasto_hoy_usd(self) -> float:
@@ -1018,7 +1057,8 @@ class CerebroContenido:
         return round(max(0.0, max_usd - reserva), 6)
 
     def _log(self, herramienta: str, *, argumentos: str = "", resultado: str = "",
-             uso: dict | None = None, costo_usd: float = 0.0, bloqueado: str = "") -> None:
+             uso: dict | None = None, costo_usd: float = 0.0, bloqueado: str = "",
+             nivel_router: str = "") -> None:
         # `--dry-run --con-api` SÍ llama a la API y SÍ cuesta. No anotarlo dejaba un gasto
         # REAL invisible para el tope diario y para el panel: el 2026-12-01 se fueron ~0,73 USD
         # por este agujero probando el prompt podado, sin que nada lo registrara. En seco se
@@ -1042,14 +1082,16 @@ class CerebroContenido:
             tokens_cache_lectura=int(u.get("cache_read_input_tokens", 0)),
             costo_usd=costo_usd,
             bloqueado_por_guarda=bloqueado,
+            nivel_router=nivel_router,
         )
 
     def guardas_previas(self) -> str:
         """Verifica llaves, cuota diaria de contenido y prioridad de ventas sobre los 0.50 USD."""
         if self.simulado:
             return ""
-        if not self.conf["tiene_api_key"]:
-            return "Falta ANTHROPIC_API_KEY en .env — el cerebro de contenido no llama a la API."
+        # Ya NO bloquea sin ANTHROPIC_API_KEY: la cascada $0 (claude -p / agy -p / Qwen HP)
+        # intenta primero y no la necesita. Si se agota y de verdad hace falta la API paga,
+        # el error sale más abajo, en el momento en que realmente se necesita.
         creadas = database.content_created_today()
         if creadas >= int(self.conf["max_piezas"]):
             return f"Cuota diaria de contenido ya cumplida ({creadas}/{self.conf['max_piezas']})."
@@ -1141,6 +1183,53 @@ class CerebroContenido:
             })
         return resultados
 
+    def _intentar_pieza_cascada_gratis(
+        self, contexto: str, system_prompt: str, contexto_estable: str, ganchos_previos: set[str], *,
+        nichos_video_bloqueados: set[str] | None = None,
+        escenas_usadas_hoy: set[str] | None = None,
+        plan_reel: dict | None = None,
+    ) -> dict | None:
+        """Pide la pieza por prompt plano (claude -p / agy -p / Qwen HP) antes del tool_use pagado.
+
+        Valida con la MISMA `_validar_propuesta` del camino pagado. Hasta `MAX_TURNOS_CONTENIDO`
+        intentos; si se agotan, dispara `[ALERTA_API_PAGA]` y devuelve None para que el llamador
+        siga con el `tool_use` original.
+        """
+        system_texto = f"{system_prompt}\n\n{contexto_estable}" if contexto_estable else system_prompt
+        prompt = f"{contexto}\n\n{_FORMATO_JSON_PIEZA}"
+        error = "sin_intentos"
+        for intento in range(MAX_TURNOS_CONTENIDO):
+            try:
+                texto = llm_router.generar(prompt, system=system_texto, perfil=llm_router.PERFIL_CREATIVO,
+                                            max_tokens=MAX_TOKENS_CONTENIDO)
+            except llm_router.ErrorMotorCascada as exc:
+                error = f"cascada_gratis_sin_motor: {exc}"
+                break
+            datos = _parsear_json_pieza(texto)
+            if datos is None:
+                error = "json_invalido_de_cascada_gratis"
+            else:
+                ok_pieza, detalle_o_motivo = self._validar_propuesta(
+                    datos, ganchos_previos, nichos_video_bloqueados=nichos_video_bloqueados,
+                    escenas_usadas_hoy=escenas_usadas_hoy, plan_reel=plan_reel,
+                )
+                if ok_pieza and isinstance(detalle_o_motivo, dict):
+                    self._log("reels:content_brain_cascada_gratis",
+                              resultado=f"ok en intento {intento + 1}", costo_usd=0.0)
+                    return detalle_o_motivo
+                error = str(detalle_o_motivo)
+            if intento + 1 < MAX_TURNOS_CONTENIDO:
+                prompt = (
+                    f"{contexto}\n\n{_FORMATO_JSON_PIEZA}\n\n"
+                    f"RECHAZADO por guarda en código: {error}. Propón otra pieza arreglando "
+                    "EXACTAMENTE eso, completamente libre de números, precios, porcentajes, "
+                    "monedas, links y sin repetir ganchos previos."
+                )
+        self._log("reels:content_brain_cascada_gratis_fallo", resultado="agotada", bloqueado=error[:300])
+        llm_router._alertar_api_paga(
+            "creativo", f"content_brain.crear_pieza_del_dia agotó cascada gratis: {error}")
+        return None
+
     def crear_pieza_del_dia(
         self, *, tipo_forzado: str = "", renderizar: bool = True, aprobar: bool = True,
     ) -> dict[str, object]:
@@ -1195,12 +1284,41 @@ class CerebroContenido:
                 "costo_usd": 0.0,
             }
 
-        api_key = (self.cfg.get("ANTHROPIC_API_KEY") or "").strip()
-        mensajes: list[dict] = [{"role": "user", "content": contexto}]
         ganchos_previos = {g.lower().strip() for g in _ganchos_a_evitar()}
         nichos_video_bloqueados = _nichos_de_reel_a_evitar()
         escenas_usadas_hoy = content_manager.escenas_usadas_hoy()
-        propuesta_valida: dict | None = None
+
+        propuesta_valida = self._intentar_pieza_cascada_gratis(
+            contexto, system_prompt, contexto_estable, ganchos_previos,
+            nichos_video_bloqueados=nichos_video_bloqueados,
+            escenas_usadas_hoy=escenas_usadas_hoy,
+            plan_reel=planes[0] if planes else None,
+        )
+        if propuesta_valida is not None:
+            if self.dry_run:
+                return {
+                    "ok": True, "creada": False, "dry_run": True,
+                    "propuesta": propuesta_valida,
+                    "motor": "cascada_gratis",
+                    "costo_usd": round(self.costo_corrida, 6),
+                }
+            content_id = self._encolar_propuesta(propuesta_valida, aprobar=aprobar)
+            salida: dict[str, object] = {
+                "ok": True, "creada": True, "id": content_id,
+                "tipo": propuesta_valida["tipo"], "gancho": propuesta_valida["gancho"],
+                "motor": "cascada_gratis",
+                "costo_usd": round(self.costo_corrida, 6),
+            }
+            if renderizar:
+                gen = content_manager.generar(content_id)
+                salida["generado"] = bool(gen.get("generado"))
+                salida["archivo"] = gen.get("archivo", "")
+                if not gen.get("generado"):
+                    salida["error_render"] = gen.get("error", "")
+            return salida
+
+        api_key = (self.cfg.get("ANTHROPIC_API_KEY") or "").strip()
+        mensajes: list[dict] = [{"role": "user", "content": contexto}]
         ultimo_error = "sin_propuesta"
 
         while self.turno < MAX_TURNOS_CONTENIDO:
@@ -1232,7 +1350,7 @@ class CerebroContenido:
             costo = float(meta_r.get("costo_usd") or sales_agent.calcular_costo_usd(self.modelo, uso))
             self.costo_corrida += costo
             self._log("reels:content_brain_api", resultado=f"stop={respuesta.get('stop_reason')}",
-                      uso=uso, costo_usd=costo)
+                      uso=uso, costo_usd=costo, nivel_router=str(meta_r.get("nivel") or ""))
 
             contenido = respuesta.get("content", []) or []
             mensajes.append({"role": "assistant", "content": contenido})
@@ -1429,7 +1547,7 @@ class CerebroContenido:
                 corte = str(respuesta.get("stop_reason") or "")
                 self.costo_corrida += costo
                 self._log("reels:content_brain_plan_api", resultado=f"stop={corte}",
-                          uso=uso, costo_usd=costo)
+                          uso=uso, costo_usd=costo, nivel_router=str(meta_r.get("nivel") or ""))
 
                 contenido = respuesta.get("content", []) or []
                 tools = [b for b in contenido if b.get("type") == "tool_use" and b.get("name") == "proponer_plan_diario"]

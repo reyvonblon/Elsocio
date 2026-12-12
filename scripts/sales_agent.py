@@ -2003,7 +2003,7 @@ class CerebroAutonomoLui:
 
     def _log(self, herramienta: str, *, argumentos: str = "", resultado: str = "",
              uso: dict | None = None, costo_usd: float = 0.0, bloqueado: str = "",
-             modelo: str = "") -> None:
+             modelo: str = "", nivel_router: str = "") -> None:
         if self.dry_run and not costo_usd:
             return
         if not database.DB_PATH.exists():
@@ -2023,6 +2023,7 @@ class CerebroAutonomoLui:
                 tokens_cache_lectura=int(u.get("cache_read_input_tokens", 0)),
                 costo_usd=costo_usd,
                 bloqueado_por_guarda=bloqueado,
+                nivel_router=nivel_router,
             )
         except Exception:
             pass
@@ -2170,6 +2171,7 @@ class CerebroAutonomoLui:
             uso=uso,
             costo_usd=costo,
             modelo=str(meta_r.get("modelo") or ""),
+            nivel_router=str(meta_r.get("nivel") or ""),
         )
         self.acciones.append(f"revisar_borrador -> {'APROBADO' if aprobado else 'RECHAZADO'}")
         if self.dry_run:
@@ -2771,6 +2773,7 @@ class CerebroAutonomoLui:
                 uso=uso,
                 costo_usd=costo,
                 modelo=modelo_efectivo,
+                nivel_router=str(meta_r.get("nivel") or ""),
             )
 
             contenido = respuesta.get("content", []) or []

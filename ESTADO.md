@@ -37,6 +37,18 @@
   reciente" y se trae aparte con `sync_s5.traer_salud_s5()`.
 - **Motor de Reels activo: `motor-reels-v2`** (rama). Rig 3D Mixamo, Enceladus v3 y
   render en EEVEE siguen siendo el camino en producción (2026-12-12).
+- **`opt-costos-ig-v1` mergeado en `motor-reels-v2` (12-dic).** `llm_router.py` a 4
+  niveles (Python puro / Ollama HP+OpenRouter / Haiku / Sonnet) + semáforo VRAM
+  (`vram_lock.py`, nunca Ollama junto al render) + cascada $0 (`claude -p`/`agy -p`/
+  Qwen HP antes del `tool_use` pagado) en `content_brain.crear_pieza_del_dia` y
+  `casos_scout.redactar`. `agent_log.nivel_router` nuevo. Detalle en
+  `GUIA_MAESTRA_EL_SOCIO.md`. Conflicto real único: 2 imports en `hp_worker.py`
+  (`PROJECT_ROOT` + `vram_lock`), resueltos conservando ambos. 111/111 tests OK
+  tras el merge. `planear_y_crear_lote_diario()` queda fuera, sin cascada $0 todavía.
+- **Lui → MCP Puente (12-dic).** `scripts/mcp_puente_client.py` (solo stdlib, timeout
+  4s, nunca lanza excepción) reporta un relevo al final de cada ciclo de
+  `autopilot_dispatcher.py` vía `guardar_relevo`. Confirmado en `/api/dashboard/stats`
+  bajo el cliente `Lui`. Si el puente está apagado, el ciclo sigue normal.
 
 ## En prueba
 - **Cupo de Antigravity al 3,2% semanal** (reinicia 2026-12-08). Los modelos Claude
@@ -44,6 +56,9 @@
   se niega por debajo del 3%.
 - **CI en GitHub Actions** (`.github/workflows/ci.yml`): recién creado, sin correr aún
   en remoto. Valida tests + secretos + lint de `redes/video-logo`.
+- **Ollama en la HP validado en vivo (12-dic).** 0.40.21 como tarea programada,
+  firewall abierto, qwen2.5:3b (cabe en GTX 1650 4GB), responde desde la Mac por
+  Tailscale. Falta validar el semáforo VRAM con un render real corriendo a la vez.
 
 ## Descartado
 - `mv`/`os.replace` para restaurar la BD — con WAL deja `-wal` huérfanos: corrupción.

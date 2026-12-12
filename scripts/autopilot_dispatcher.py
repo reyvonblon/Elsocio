@@ -31,6 +31,7 @@ if str(PROJECT_ROOT / "scripts") not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT / "scripts"))
 
 import database  # noqa: E402
+import mcp_puente_client  # noqa: E402
 import panel_mensajes  # noqa: E402
 
 
@@ -1598,6 +1599,19 @@ def main() -> None:
         dispatch_res["resultados_mercado"] = registrar_silencios_vencidos()
     except Exception as exc:
         dispatch_res["resultados_mercado"] = {"registradas": 0, "error": str(exc)[:200]}
+    # Reporte best-effort a MCP Puente: nunca debe tumbar el ciclo si está apagado.
+    try:
+        mcp_puente_client.llamar(
+            "guardar_relevo",
+            proyecto="El Socio",
+            origen="lui",
+            destino="puente",
+            resumen=f"Ciclo autopilot: {json.dumps(dispatch_res, ensure_ascii=False)[:450]}",
+            archivos=[],
+            siguiente_paso="Ninguno, es solo reporte de estado del ciclo de 15 min.",
+        )
+    except Exception:
+        pass
     print(json.dumps(dispatch_res, ensure_ascii=False, indent=2))
 
 
