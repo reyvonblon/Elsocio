@@ -45,7 +45,13 @@
 - **`opt-costos-ig-v1` (desde `main`, 11-dic).** `llm_router.py` a 4 niveles (Python
   puro / Ollama HP+OpenRouter / Haiku / Sonnet) + semáforo VRAM (`vram_lock.py`,
   nunca Ollama junto al render). `agent_log.nivel_router` nuevo. Detalle en
-  `GUIA_MAESTRA_EL_SOCIO.md`. Tests 10/10. Falta validar en vivo con la HP.
+  `GUIA_MAESTRA_EL_SOCIO.md`. Tests 10/10. **Validado en vivo con la HP (12-dic):**
+  Ollama 0.40.21 corriendo como tarea programada, firewall abierto, qwen2.5:3b
+  (cabe en GTX 1650 4GB), responde desde la Mac por Tailscale.
+- **Lui → MCP Puente (12-dic).** `scripts/mcp_puente_client.py` (solo stdlib, timeout
+  4s, nunca lanza excepción) reporta un relevo al final de cada ciclo de
+  `autopilot_dispatcher.py` vía `guardar_relevo`. Confirmado en `/api/dashboard/stats`
+  bajo el cliente `Lui`. Si el puente está apagado, el ciclo sigue normal.
 
 ## Descartado
 - `mv`/`os.replace` para restaurar la BD — con WAL deja `-wal` huérfanos: corrupción.
