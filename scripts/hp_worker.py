@@ -626,8 +626,13 @@ def _render_3d_remoto_interno(
 
 
 def _ffmpeg_local() -> str:
-    """Encuentra el binario ffmpeg en el Mac (PATH o Homebrew/usr/local)."""
-    for cand in (shutil.which("ffmpeg"), "/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg"):
+    """Encuentra el binario ffmpeg en el Mac (PATH, ~/.local/bin o Homebrew/usr/local)."""
+    for cand in (
+        shutil.which("ffmpeg"),
+        str(Path.home() / ".local" / "bin" / "ffmpeg"),
+        "/opt/homebrew/bin/ffmpeg",
+        "/usr/local/bin/ffmpeg",
+    ):
         if cand and Path(cand).is_file():
             return str(cand)
     return "ffmpeg"

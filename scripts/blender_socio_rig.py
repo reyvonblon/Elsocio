@@ -1212,6 +1212,38 @@ def _cargar_accion_fbx(anim_path: Path, nombre_accion: str) -> bpy.types.Action 
     return act_sel
 
 
+def _normalizar_accion_in_place(act: bpy.types.Action) -> None:
+    """Neutraliza la deriva lineal horizontal en `mixamorig:Hips` para convertir clips Mixamo de caminata a In-Place
+    sin perder el rebote vertical natural ni el vaivén lateral de la cadera."""
+    f_start, f_end = float(act.frame_range[0]), float(act.frame_range[1])
+    span = max(1.0, f_end - f_start)
+    hips_loc_fcs = [
+        fc for fc in act.fcurves
+        if fc.data_path.endswith(".location") and "hips" in fc.data_path.lower()
+    ]
+    if not hips_loc_fcs:
+        return
+    # En FBX Mixamo, `mixamorig:Hips` suele desplazar adelante en Z (index=2) y lateral en X (index=0),
+    # mientras Y (index=1) es la altura vertical. Eliminamos deriva lineal en cualquier eje con avance neto > 0.12.
+    for fc in hips_loc_fcs:
+        if len(fc.keyframe_points) < 2:
+            continue
+        v0 = float(fc.evaluate(f_start))
+        v1 = float(fc.evaluate(f_end))
+        drift = v1 - v0
+        if abs(drift) < 0.12 and fc.array_index == 1:
+            continue
+        if abs(drift) < 0.08:
+            continue
+        for kp in fc.keyframe_points:
+            t = max(0.0, min(1.0, (float(kp.co.x) - f_start) / span))
+            delta = drift * t
+            kp.co.y -= delta
+            kp.handle_left.y -= delta
+            kp.handle_right.y -= delta
+        fc.update()
+
+
 def _anclar_pies_al_suelo(world_root: bpy.types.Object, mallas: list[bpy.types.Object], frames_muestra: list[int]) -> float:
     """Mide el vértice más bajo de los zapatos en frames animados y ajusta world_root.location.z para pies exactos en Z=0."""
     scene = bpy.context.scene
@@ -1310,6 +1342,8 @@ def ensamblar_socio_mixamo(
             act = _cargar_accion_fbx(ap, f"Act_{idx_s}_{etiqueta}")
             if not act:
                 continue
+            if item.get("in_place"):
+                _normalizar_accion_in_place(act)
             tr_idx = int(item.get("track", 0))
             if tr_idx not in tracks:
                 tr = armature.animation_data.nla_tracks.new()
@@ -1319,11 +1353,16 @@ def ensamblar_socio_mixamo(
             dur_act = max(1, int(round(f_end - f_start)))
             inicio = int(item.get("inicio", 1))
             fin_req = int(item.get("fin", inicio + dur_act))
+            strip_scale = max(0.5, float(item.get("scale", 1.0)))
+            dur_efectiva = max(1.0, dur_act * strip_scale)
             strip = tracks[tr_idx].strips.new(name=etiqueta, start=inicio, action=act)
             strip.action_frame_start = f_start
-            strip.action_frame_end = min(f_end, f_start + max(1, fin_req - inicio))
-            if (fin_req - inicio) > dur_act:
-                strip.repeat = max(1.0, (fin_req - inicio) / float(dur_act))
+            strip.scale = strip_scale
+            if (fin_req - inicio) > dur_efectiva:
+                strip.action_frame_end = f_end
+                strip.repeat = max(1.0, (fin_req - inicio) / dur_efectiva)
+            else:
+                strip.action_frame_end = min(f_end, f_start + max(1.0, (fin_req - inicio) / strip_scale))
             strip.blend_type = "REPLACE"
             strip.blend_in = float(item.get("blend_in", blend_frames))
             strip.blend_out = float(item.get("blend_out", blend_frames))
@@ -1336,6 +1375,7 @@ def ensamblar_socio_mixamo(
                 "fin_f": int(round(strip.frame_end)),
                 "blend_in": strip.blend_in,
                 "blend_out": strip.blend_out,
+                "in_place": bool(item.get("in_place", False)),
             })
     elif animaciones_fbx:
         track = armature.animation_data.nla_tracks.new()
@@ -1383,6 +1423,329 @@ def ensamblar_socio_mixamo(
         "piezas_cabeza": piezas,
         "mallas": mallas,
         "strips_nla": strips_info,
+    }
+
+
+# ============================================================================
+# 4.5 VASO LOWBALL DE WHISKY ÁMBAR TRANSLÚCIDO (VIDRIO ESPECULAR + OFFSET ANTI-CLIPPING)
+# ============================================================================
+
+VASO_OFFSET_ADELANTE_M = 0.025  # 2.5 cm hacia adelante (-Y frente del personaje)
+VASO_OFFSET_ABAJO_M = 0.025     # 2.5 cm hacia abajo (-Z respecto al hueso de la mano)
+
+
+def crear_material_cristal_lowball(nombre: str = "Mat_Vaso_Lowball_Cristal") -> bpy.types.Material:
+    """Vidrio especular limpio (BLENDED EEVEE Next) con borde Fresnel nítido contra el saco negro."""
+    mat = bpy.data.materials.new(nombre)
+    mat.use_nodes = True
+    nt = mat.node_tree
+    nt.nodes.clear()
+    out = nt.nodes.new("ShaderNodeOutputMaterial")
+
+    bsdf = nt.nodes.new("ShaderNodeBsdfPrincipled")
+    bsdf.inputs["Base Color"].default_value = (0.96, 0.98, 1.0, 1.0)
+    bsdf.inputs["Roughness"].default_value = 0.015
+    bsdf.inputs["Alpha"].default_value = 0.10
+    if "IOR" in bsdf.inputs:
+        bsdf.inputs["IOR"].default_value = 1.52
+    if "Specular IOR Level" in bsdf.inputs:
+        bsdf.inputs["Specular IOR Level"].default_value = 0.95
+    if "Coat Weight" in bsdf.inputs:
+        bsdf.inputs["Coat Weight"].default_value = 1.0
+    if "Coat Roughness" in bsdf.inputs:
+        bsdf.inputs["Coat Roughness"].default_value = 0.01
+
+    # Perfil Fresnel limpio: centro transparente para lucir el whisky ámbar, filo brillante legible sobre #0B0B0D
+    lw = nt.nodes.new("ShaderNodeLayerWeight")
+    lw.inputs["Blend"].default_value = 0.24
+    ramp = nt.nodes.new("ShaderNodeValToRGB")
+    ramp.color_ramp.interpolation = "EASE"
+    ramp.color_ramp.elements[0].position = 0.42
+    ramp.color_ramp.elements[0].color = (0.0, 0.0, 0.0, 1.0)
+    ramp.color_ramp.elements[1].position = 0.86
+    ramp.color_ramp.elements[1].color = (1.0, 1.0, 1.0, 1.0)
+    nt.links.new(lw.outputs["Fresnel"], ramp.inputs["Fac"])
+
+    em = nt.nodes.new("ShaderNodeEmission")
+    em.inputs["Color"].default_value = (0.90, 0.94, 1.0, 1.0)
+    em.inputs["Strength"].default_value = 1.15
+
+    add_sh = nt.nodes.new("ShaderNodeAddShader")
+    mix_sh = nt.nodes.new("ShaderNodeMixShader")
+    nt.links.new(ramp.outputs["Color"], mix_sh.inputs["Fac"])
+    nt.links.new(bsdf.outputs["BSDF"], mix_sh.inputs[1])
+    nt.links.new(bsdf.outputs["BSDF"], add_sh.inputs[0])
+    nt.links.new(em.outputs["Emission"], add_sh.inputs[1])
+    nt.links.new(add_sh.outputs["Shader"], mix_sh.inputs[2])
+    nt.links.new(mix_sh.outputs["Shader"], out.inputs["Surface"])
+    if hasattr(mat, "surface_render_method"):
+        mat.surface_render_method = "BLENDED"
+    return mat
+
+
+def crear_material_whisky_ambar(nombre: str = "Mat_Vaso_Lowball_Whisky") -> bpy.types.Material:
+    """Whisky ámbar oscuro translúcido (BLENDED, caoba en los bordes y corazón ámbar cálido; cero naranja salmón opaco)."""
+    mat = bpy.data.materials.new(nombre)
+    mat.use_nodes = True
+    nt = mat.node_tree
+    nt.nodes.clear()
+    out = nt.nodes.new("ShaderNodeOutputMaterial")
+
+    # Gradiente Fresnel: núcleo ámbar bourbon profundo -> borde caoba oscuro (profundidad líquida real bajo AgX)
+    lw = nt.nodes.new("ShaderNodeLayerWeight")
+    lw.inputs["Blend"].default_value = 0.42
+    mix_col = nt.nodes.new("ShaderNodeMix")
+    mix_col.data_type = "RGBA"
+    mix_col.inputs[6].default_value = (0.20, 0.036, 0.0015, 1.0)   # centro ámbar oscuro
+    mix_col.inputs[7].default_value = (0.045, 0.007, 0.0004, 1.0)  # borde caoba profundo
+    nt.links.new(lw.outputs["Facing"], mix_col.inputs[0])
+
+    bsdf = nt.nodes.new("ShaderNodeBsdfPrincipled")
+    nt.links.new(mix_col.outputs[2], bsdf.inputs["Base Color"])
+    bsdf.inputs["Roughness"].default_value = 0.025
+    bsdf.inputs["Alpha"].default_value = 0.66
+    if "IOR" in bsdf.inputs:
+        bsdf.inputs["IOR"].default_value = 1.36
+    if "Specular IOR Level" in bsdf.inputs:
+        bsdf.inputs["Specular IOR Level"].default_value = 0.78
+    if "Coat Weight" in bsdf.inputs:
+        bsdf.inputs["Coat Weight"].default_value = 1.0
+    if "Coat Roughness" in bsdf.inputs:
+        bsdf.inputs["Coat Roughness"].default_value = 0.015
+    if "Emission Color" in bsdf.inputs:
+        bsdf.inputs["Emission Color"].default_value = (0.26, 0.048, 0.0018, 1.0)
+    if "Emission Strength" in bsdf.inputs:
+        bsdf.inputs["Emission Strength"].default_value = 0.065
+
+    nt.links.new(bsdf.outputs["BSDF"], out.inputs["Surface"])
+    if hasattr(mat, "surface_render_method"):
+        mat.surface_render_method = "BLENDED"
+    return mat
+
+
+def crear_material_hielo(nombre: str = "Mat_Vaso_Lowball_Hielo") -> bpy.types.Material:
+    """Cubo de hielo translúcido especular con destello frío sutil."""
+    mat = bpy.data.materials.new(nombre)
+    mat.use_nodes = True
+    bsdf = mat.node_tree.nodes["Principled BSDF"]
+    bsdf.inputs["Base Color"].default_value = (0.90, 0.96, 1.0, 1.0)
+    bsdf.inputs["Roughness"].default_value = 0.045
+    bsdf.inputs["Alpha"].default_value = 0.72
+    if "IOR" in bsdf.inputs:
+        bsdf.inputs["IOR"].default_value = 1.31
+    if "Coat Weight" in bsdf.inputs:
+        bsdf.inputs["Coat Weight"].default_value = 1.0
+    if "Emission Color" in bsdf.inputs:
+        bsdf.inputs["Emission Color"].default_value = (0.82, 0.92, 1.0, 1.0)
+    if "Emission Strength" in bsdf.inputs:
+        bsdf.inputs["Emission Strength"].default_value = 0.16
+    if hasattr(mat, "surface_render_method"):
+        mat.surface_render_method = "BLENDED"
+    return mat
+
+
+def crear_material_cristal_borde(nombre: str = "Mat_Vaso_Lowball_Borde") -> bpy.types.Material:
+    """Cristal tallado especular para el labio superior y base pesada del vaso lowball (legible contra saco negro)."""
+    mat = bpy.data.materials.new(nombre)
+    mat.use_nodes = True
+    bsdf = mat.node_tree.nodes["Principled BSDF"]
+    bsdf.inputs["Base Color"].default_value = (0.92, 0.96, 1.0, 1.0)
+    bsdf.inputs["Roughness"].default_value = 0.025
+    bsdf.inputs["Alpha"].default_value = 0.44
+    if "IOR" in bsdf.inputs:
+        bsdf.inputs["IOR"].default_value = 1.52
+    if "Coat Weight" in bsdf.inputs:
+        bsdf.inputs["Coat Weight"].default_value = 1.0
+    if "Emission Color" in bsdf.inputs:
+        bsdf.inputs["Emission Color"].default_value = (0.88, 0.93, 1.0, 1.0)
+    if "Emission Strength" in bsdf.inputs:
+        bsdf.inputs["Emission Strength"].default_value = 0.34
+    if hasattr(mat, "surface_render_method"):
+        mat.surface_render_method = "BLENDED"
+    return mat
+
+
+def construir_vaso_lowball_en_mano(
+    armature: bpy.types.Object,
+    timeline: dict[str, Any],
+    *,
+    world_root: bpy.types.Object | None = None,
+    offset_adelante_m: float = VASO_OFFSET_ADELANTE_M,
+    offset_abajo_m: float = VASO_OFFSET_ABAJO_M,
+) -> dict[str, Any]:
+    """Construye vaso lowball (vidrio especular limpio + whisky ámbar oscuro translúcido + hielo)
+    emparentado al hueso de la mano de `Drinking.fbx` con offset `-2.5 cm` adelante (`-Y`) y abajo (`-Z`)
+    para evitar cualquier roce o clipping contra el bigote en el pico del sorbo."""
+    vaso_cfg = timeline.get("vaso_brindis") or {}
+    if not vaso_cfg.get("activo", True):
+        return {"activo": False}
+
+    scene = bpy.context.scene
+    total_frames = int(timeline.get("total_frames", 800))
+    f_ini = int(vaso_cfg.get("frame_inicio", 1))
+    f_ref = min(total_frames, int(vaso_cfg.get("frame_ref", f_ini + 24)))
+
+    lh_bone = _buscar_hueso(armature, "mixamorig:LeftHand", "LeftHand")
+    rh_bone = _buscar_hueso(armature, "mixamorig:RightHand", "RightHand")
+    scene.frame_set(f_ref)
+    bpy.context.view_layer.update()
+    bone_mano = lh_bone
+    if lh_bone and rh_bone:
+        z_l = (armature.matrix_world @ armature.pose.bones[lh_bone].head).z
+        z_r = (armature.matrix_world @ armature.pose.bones[rh_bone].head).z
+        bone_mano = lh_bone if z_l >= z_r else rh_bone
+    if not bone_mano:
+        return {"activo": False, "motivo": "sin_hueso_mano"}
+
+    pb = armature.pose.bones[bone_mano]
+    ml = armature.matrix_world @ pb.matrix
+    e_x = (ml.to_3x3() @ Vector((1.0, 0.0, 0.0))).normalized()
+    e_y = (ml.to_3x3() @ Vector((0.0, 1.0, 0.0))).normalized()
+    e_z = (ml.to_3x3() @ Vector((0.0, 0.0, 1.0))).normalized()
+
+    g_up = (-e_x) if (-e_x).z >= e_x.z else e_x
+    g_fwd = e_z
+    g_right = g_fwd.cross(g_up).normalized()
+    g_fwd = g_up.cross(g_right).normalized()
+    rot_world = Matrix((g_right, g_fwd, g_up)).transposed().to_4x4()
+
+    # Dirección frontal del personaje (-Y local de world_root -> hacia cámara, alejándose del bigote)
+    root_ref = world_root or armature.parent
+    if root_ref is not None:
+        char_fwd = (root_ref.matrix_world.to_3x3() @ Vector((0.0, -1.0, 0.0))).normalized()
+    else:
+        char_fwd = Vector((0.0, -1.0, 0.0))
+
+    p_wrist = armature.matrix_world @ pb.head
+    # Desplazado ~2.5 cm hacia adelante (-Y personaje) y ~2.5 cm hacia abajo (-Z) para 0% clipping en el sorbo
+    p_centro = (
+        p_wrist
+        + e_y * 0.052
+        + e_z * 0.022
+        + g_up * (0.040 - float(offset_abajo_m))
+        + char_fwd * float(offset_adelante_m)
+    )
+
+    vaso_root = bpy.data.objects.new("ElSocio_Vaso_Lowball_Root", None)
+    bpy.context.collection.objects.link(vaso_root)
+    vaso_root.matrix_world = Matrix.Translation(p_centro) @ rot_world
+
+    mat_vidrio = crear_material_cristal_lowball()
+    mat_whisky = crear_material_whisky_ambar()
+    mat_hielo = crear_material_hielo()
+    mat_borde = crear_material_cristal_borde()
+
+    piezas_vaso: list[bpy.types.Object] = []
+
+    # 1) Cuerpo del vaso lowball (paredes cónicas de cristal especular, h=11.4cm)
+    bm_g = bmesh.new()
+    bmesh.ops.create_cone(
+        bm_g, cap_ends=True, cap_tris=False, segments=36,
+        radius1=0.037, radius2=0.043, depth=0.114,
+    )
+    vaso_cristal = _mesh_desde_bm("Vaso_Lowball_Cristal", bm_g, mat_vidrio)
+    mod_bv = vaso_cristal.modifiers.new("Bevel", "BEVEL")
+    mod_bv.width = 0.0020
+    mod_bv.segments = 2
+    vaso_cristal.parent = vaso_root
+    piezas_vaso.append(vaso_cristal)
+
+    # 2) Base gruesa de cristal tallado (brillo inferior limpio)
+    bm_base = bmesh.new()
+    bmesh.ops.create_cone(
+        bm_base, cap_ends=True, cap_tris=False, segments=36,
+        radius1=0.0365, radius2=0.0375, depth=0.017,
+        matrix=Matrix.Translation((0.0, 0.0, -0.048)),
+    )
+    vaso_base = _mesh_desde_bm("Vaso_Lowball_Base", bm_base, mat_borde)
+    vaso_base.parent = vaso_root
+    piezas_vaso.append(vaso_base)
+
+    # 3) Labio superior de cristal fino (lectura nítida contra el saco negro)
+    c_rim = bpy.data.curves.new("Vaso_Lowball_Borde_Curve", type="CURVE")
+    c_rim.dimensions = "3D"
+    c_rim.bevel_depth = 0.0016
+    c_rim.bevel_resolution = 4
+    sp = c_rim.splines.new("POLY")
+    n_rim = 36
+    sp.points.add(n_rim - 1)
+    for k in range(n_rim):
+        ang = 2.0 * math.pi * k / n_rim
+        sp.points[k].co = (math.cos(ang) * 0.0428, math.sin(ang) * 0.0428, 0.056, 1.0)
+    sp.use_cyclic_u = True
+    vaso_rim = bpy.data.objects.new("Vaso_Lowball_Borde", c_rim)
+    bpy.context.collection.objects.link(vaso_rim)
+    vaso_rim.data.materials.append(mat_borde)
+    vaso_rim.parent = vaso_root
+    piezas_vaso.append(vaso_rim)
+
+    # 4) Líquido whisky ámbar oscuro translúcido (sin clipping contra pared interior)
+    bm_w = bmesh.new()
+    bmesh.ops.create_cone(
+        bm_w, cap_ends=True, cap_tris=False, segments=32,
+        radius1=0.0345, radius2=0.0392, depth=0.064,
+        matrix=Matrix.Translation((0.0, 0.0, 0.002)),
+    )
+    whisky = _mesh_desde_bm("Vaso_Lowball_Whisky", bm_w, mat_whisky)
+    whisky.parent = vaso_root
+    piezas_vaso.append(whisky)
+
+    # 5) 2 cubos de hielo translúcidos flotando en la superficie del whisky
+    ice_specs = [
+        ("Vaso_Lowball_Hielo_1", (-0.010, 0.006, 0.039), (0.30, -0.24, 0.45), 0.022),
+        ("Vaso_Lowball_Hielo_2", (0.011, -0.006, 0.042), (-0.24, 0.36, -0.35), 0.019),
+    ]
+    for nm_ice, loc_i, rot_i, sz_i in ice_specs:
+        bm_i = bmesh.new()
+        bmesh.ops.create_cube(bm_i, size=sz_i)
+        ob_i = _mesh_desde_bm(nm_ice, bm_i, mat_hielo, smooth=False)
+        mod_bi = ob_i.modifiers.new("Bevel", "BEVEL")
+        mod_bi.width = 0.0026
+        mod_bi.segments = 2
+        ob_i.location = loc_i
+        ob_i.rotation_euler = rot_i
+        ob_i.parent = vaso_root
+        piezas_vaso.append(ob_i)
+
+    _vincular_a_hueso(vaso_root, armature, bone_mano)
+
+    # Visibilidad limpia: oculto antes del plano final de brindis, visible exacto en f_ini
+    for ob in piezas_vaso:
+        if f_ini > 1:
+            ob.hide_render = True
+            ob.hide_viewport = True
+            ob.keyframe_insert(data_path="hide_render", frame=1)
+            ob.keyframe_insert(data_path="hide_viewport", frame=1)
+            ob.keyframe_insert(data_path="hide_render", frame=f_ini - 1)
+            ob.keyframe_insert(data_path="hide_viewport", frame=f_ini - 1)
+        ob.hide_render = False
+        ob.hide_viewport = False
+        ob.keyframe_insert(data_path="hide_render", frame=f_ini)
+        ob.keyframe_insert(data_path="hide_viewport", frame=f_ini)
+
+    # Detectar frame exacto del pico del sorbo (mano más alta en Drinking.fbx) para control visual anti-clipping
+    f_pico = f_ref
+    z_max_mano = -999.0
+    f_scan_end = min(total_frames, f_ini + 210)
+    for fr in range(f_ini, f_scan_end + 1, 2):
+        scene.frame_set(fr)
+        bpy.context.view_layer.update()
+        z_cur = (armature.matrix_world @ armature.pose.bones[bone_mano].head).z
+        if z_cur > z_max_mano:
+            z_max_mano = z_cur
+            f_pico = fr
+    scene.frame_set(1)
+    bpy.context.view_layer.update()
+
+    return {
+        "activo": True,
+        "hueso": bone_mano,
+        "frame_inicio": f_ini,
+        "frame_ref": f_ref,
+        "frame_pico_sorbo": f_pico,
+        "offset_adelante_m": float(offset_adelante_m),
+        "offset_abajo_m": float(offset_abajo_m),
+        "piezas": [o.name for o in piezas_vaso],
     }
 
 

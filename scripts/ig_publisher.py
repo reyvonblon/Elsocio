@@ -1494,6 +1494,34 @@ def sincronizar_resultados_ig(
     return {"registradas": registradas, "dry_run": dry_run}
 
 
+def archivar_piezas_atascadas(ids: list[int], *, dry_run: bool = False) -> dict[str, object]:
+    """Archiva (`estado='descartado'`) piezas viejas o atascadas por ID sin tocar el resto de `content_queue`."""
+    ids_limpios = sorted({int(x) for x in ids if int(x) > 0})
+    if not ids_limpios:
+        return {"ok": False, "archivadas": [], "motivo": "sin_ids_validos", "dry_run": dry_run}
+    if not dry_run:
+        database.init_db()
+    archivadas: list[dict[str, object]] = []
+    no_encontradas: list[int] = []
+    for cid in ids_limpios:
+        fila = database.get_content(cid) if database.DB_PATH.exists() else None
+        if not fila:
+            no_encontradas.append(cid)
+            continue
+        estado_prev = str(fila.get("estado") or "")
+        if not dry_run:
+            nota_prev = str(fila.get("nota") or "").strip()
+            nota_nueva = f"{nota_prev}\n[archivada_manual] limpiada de cola atascada".strip()
+            database.update_content(cid, estado="descartado", nota=nota_nueva)
+        archivadas.append({"id": cid, "estado_anterior": estado_prev, "estado_nuevo": "descartado"})
+    return {
+        "ok": True,
+        "dry_run": dry_run,
+        "archivadas": archivadas,
+        "no_encontradas": no_encontradas,
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Publicador oficial Instagram Graph API de El Socio.")
     parser.add_argument("--status", action="store_true", help="Muestra estado seguro sin secretos.")
@@ -1501,8 +1529,16 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--ciclo", action="store_true", help="Corre ciclo autónomo de publicación.")
     parser.add_argument("--modo", choices=["", "autonomo", "preview"], default="",
                         help="Cambia el interruptor global de publicación.")
+    parser.add_argument("--archivar-atascadas", default="",
+                        help="IDs separados por coma para archivar como 'descartado' (ej. 38,40,47).")
     parser.add_argument("--dry-run", action="store_true", help="Valida sin llamar a Meta ni tocar BD.")
     args = parser.parse_args(argv)
+
+    if args.archivar_atascadas:
+        ids_req = [int(x.strip()) for x in args.archivar_atascadas.split(",") if x.strip().isdigit()]
+        res = archivar_piezas_atascadas(ids_req, dry_run=args.dry_run)
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0 if res.get("ok") else 1
 
     if args.modo:
         if args.dry_run:

@@ -386,6 +386,8 @@ _CLAVES_ENV_CONTENIDO = (
     "CONTENT_SALES_RESERVE_USD",
     "CONTENT_MAX_DAILY_USD",
     "CONTENT_SOLO_REELS",
+    "CONTENT_MODO_CERO_USD",
+    "REELS_REQUIERE_APROBACION",
 )
 
 # Mientras validamos la serie animada, reservamos el 100% del presupuesto diario de contenido
@@ -401,6 +403,22 @@ def _es_solo_reels(cfg: dict[str, str]) -> bool:
     if crudo in ("0", "false", "no", "off"):
         return False
     return crudo in ("1", "true", "yes", "si", "sí", "on")
+
+
+def _es_modo_cero_usd(cfg: dict[str, str]) -> bool:
+    crudo = str(cfg.get("CONTENT_MODO_CERO_USD") or "").strip().lower()
+    return crudo in ("1", "true", "yes", "si", "sí", "on")
+
+
+def requiere_aprobacion_reels(cfg: dict[str, str] | None = None) -> bool:
+    """Devuelve True si `REELS_REQUIERE_APROBACION=true` (candado por defecto en motor-reels-v2)."""
+    conf_env = cargar_config_contenido() if cfg is None else cfg
+    crudo = str(conf_env.get("REELS_REQUIERE_APROBACION") or "").strip().lower()
+    if crudo in ("0", "false", "no", "off"):
+        return False
+    if crudo in ("1", "true", "yes", "si", "sí", "on"):
+        return True
+    return not ig_publisher.modo_autonomo_activo(conf_env)
 
 
 def cargar_config_contenido() -> dict[str, str]:
@@ -424,6 +442,7 @@ def cargar_config_contenido() -> dict[str, str]:
 def leer_config_contenido(cfg: dict[str, str]) -> dict[str, object]:
     base = sales_agent.leer_configuracion(cfg)
     solo_reels = _es_solo_reels(cfg)
+    modo_cero_usd = _es_modo_cero_usd(cfg)
     # Fuente única de verdad con el publicador: si un formato tiene tope 0 en IG,
     # tampoco se genera para no gastar saldo creando piezas que nunca saldrán.
     lims_ig = ig_publisher.limites_diarios_ig(cfg)
@@ -475,6 +494,7 @@ def leer_config_contenido(cfg: dict[str, str]) -> dict[str, object]:
 
     base.update({
         "solo_reels": solo_reels,
+        "modo_cero_usd": modo_cero_usd,
         "max_videos": max_videos,
         "max_posts": max_posts,
         "max_historias": max_historias,
@@ -505,6 +525,20 @@ def creacion_pausada_hasta() -> str:
     return hasta if hasta >= date.today().isoformat() else ""
 
 
+def _piezas_principales_creadas_hoy() -> int:
+    """Piezas creadas hoy excluyendo Stories derivadas de un Reel 3D (acompañan al Reel sin comerse su cupo)."""
+    if not database.DB_PATH.exists():
+        return 0
+    hoy = date.today().isoformat()
+    with database._conn() as conn:
+        row = conn.execute(
+            "SELECT COUNT(*) FROM content_queue WHERE date(created_at)=? "
+            "AND COALESCE(nota, '') NOT LIKE 'story derivada de reel #%'",
+            (hoy,),
+        ).fetchone()
+    return int(row[0]) if row else 0
+
+
 def calcular_faltantes_hoy(conf: dict[str, object]) -> list[str]:
     """Calcula la secuencia intercalada de formatos que faltan crear hoy por variedad."""
     if creacion_pausada_hasta():
@@ -512,17 +546,16 @@ def calcular_faltantes_hoy(conf: dict[str, object]) -> list[str]:
     max_total = int(conf["max_piezas"])
     if max_total <= 0:
         return []
-    creadas_total = database.content_created_today() if database.DB_PATH.exists() else 0
-    cupo_restante = max(0, max_total - creadas_total)
-    if cupo_restante <= 0:
-        return []
-
     por_tipo = (
         database.content_created_today_by_tipo()
         if database.DB_PATH.exists()
         else {"video": 0, "post": 0, "historia": 0, "carrusel": 0}
     )
     solo_reels = bool(conf.get("solo_reels", False))
+    creadas_total = _piezas_principales_creadas_hoy()
+    cupo_restante = max(0, max_total - creadas_total)
+    if cupo_restante <= 0:
+        return []
     faltan_v = max(0, int(conf["max_videos"]) - int(por_tipo.get("video", 0)))
     faltan_p = 0 if solo_reels else max(0, int(conf["max_posts"]) - int(por_tipo.get("post", 0)))
     faltan_h = 0 if solo_reels else max(0, int(conf["max_historias"]) - int(por_tipo.get("historia", 0)))
@@ -1230,13 +1263,62 @@ class CerebroContenido:
             "creativo", f"content_brain.crear_pieza_del_dia agotó cascada gratis: {error}")
         return None
 
+    def _ejecutar_fallback_cero_usd(
+        self, *, renderizar: bool, motivo: str, max_reels: int = 1,
+    ) -> dict[str, object]:
+        """Fallback autónomo a $0 usando el banco local humanizado de 10 guiones 3D + 2 Stories sin repetir `guion_id`."""
+        creadas_info: list[dict[str, object]] = []
+        ultimo_res: dict[str, object] = {}
+        n_objetivo = max(1, int(max_reels))
+        for _ in range(n_objetivo):
+            res_3d = self.producir_reel_3d_y_stories(
+                renderizar_3d=bool(renderizar),
+                encolar_en_bd=True,
+            )
+            ultimo_res = res_3d
+            if not res_3d.get("ok"):
+                break
+            cola = dict(res_3d.get("content_queue") or {})
+            reel_info = dict(cola.get("reel") or {})
+            creadas_info.append({
+                "id": reel_info.get("id"),
+                "tipo": "video",
+                "formato": res_3d.get("formato"),
+                "guion_id": res_3d.get("guion_id"),
+                "gancho": reel_info.get("gancho", ""),
+                "estado": reel_info.get("estado", ""),
+                "stories": cola.get("stories") or [],
+            })
+        if not creadas_info:
+            return {
+                "ok": False,
+                "creada": False,
+                "creadas": 0,
+                "origen": "banco_local_cero_usd",
+                "motivo": str(ultimo_res.get("motivo") or f"Fallback $0 sin piezas ({motivo})"),
+                "costo_usd": 0.0,
+            }
+        primera = creadas_info[0]
+        return {
+            "ok": True,
+            "creada": True,
+            "creadas": len(creadas_info),
+            "id": primera.get("id"),
+            "tipo": "video",
+            "formato": primera.get("formato"),
+            "guion_id": primera.get("guion_id"),
+            "estado": primera.get("estado"),
+            "piezas": creadas_info,
+            "origen": "banco_local_cero_usd",
+            "motivo_fallback": motivo,
+            "publicado": False,
+            "costo_usd": 0.0,
+            "render": ultimo_res.get("render") or {},
+        }
+
     def crear_pieza_del_dia(
         self, *, tipo_forzado: str = "", renderizar: bool = True, aprobar: bool = True,
     ) -> dict[str, object]:
-        bloqueo = self.guardas_previas()
-        if bloqueo:
-            return {"ok": False, "creada": False, "motivo": bloqueo, "costo_usd": 0.0}
-
         formato_elegido = (
             tipo_forzado if tipo_forzado in database.CONTENT_TIPOS
             else elegir_formato_sugerido(self.conf)
@@ -1262,6 +1344,21 @@ class CerebroContenido:
                 ),
                 "costo_usd": 0.0,
             }
+
+        # Modo autónomo explícito a $0: usa directo el banco local rotativo 3D sin tocar Anthropic
+        if bool(self.conf.get("modo_cero_usd")) and not self.simulado and formato_elegido == "video":
+            creadas_v = database.content_created_today_by_tipo().get("video", 0) if database.DB_PATH.exists() else 0
+            if creadas_v >= int(self.conf["max_videos"]):
+                return {
+                    "ok": False, "creada": False, "costo_usd": 0.0,
+                    "motivo": f"Cuota diaria de Reels ya cumplida ({creadas_v}/{self.conf['max_videos']}).",
+                }
+            return self._ejecutar_fallback_cero_usd(renderizar=renderizar, motivo="CONTENT_MODO_CERO_USD=true")
+
+        bloqueo = self.guardas_previas()
+        if bloqueo:
+            return {"ok": False, "creada": False, "motivo": bloqueo, "costo_usd": 0.0}
+
         system_prompt = construir_system_prompt_contenido()
         contexto_estable = construir_contexto_estable()
         # Un plan por reel, elegido por el código contra `reels_log.md`. Si la pieza de hoy no
@@ -1342,6 +1439,11 @@ class CerebroContenido:
                 )
             except (sales_agent.ErrorAPI, llm_router.ErrorRouterLLM) as err:
                 self._log("reels:content_brain_error", resultado=str(err)[:400])
+                if formato_elegido == "video":
+                    return self._ejecutar_fallback_cero_usd(
+                        renderizar=renderizar,
+                        motivo=f"fallback_api_error: {str(err)[:160]}",
+                    )
                 return {"ok": False, "creada": False, "motivo": f"API: {err}",
                         "costo_usd": round(self.costo_corrida, 6)}
 
@@ -1448,6 +1550,16 @@ class CerebroContenido:
                 "renderizadas_pendientes": renders_pend,
                 "costo_usd": 0.0,
             }
+
+        # Modo autónomo explícito a $0: genera Reels 3D + 2 Stories directo desde el banco local sin tocar Anthropic
+        if bool(self.conf.get("modo_cero_usd")) and "video" in faltantes:
+            videos_faltan = sum(1 for t in faltantes if t == "video")
+            cupo_latido = min(videos_faltan, max(1, int(max_renders_video)))
+            return self._ejecutar_fallback_cero_usd(
+                renderizar=renderizar,
+                motivo="CONTENT_MODO_CERO_USD=true",
+                max_reels=cupo_latido,
+            )
 
         bloqueo = self.guardas_previas()
         if bloqueo:
@@ -1667,6 +1779,14 @@ class CerebroContenido:
                         {"tipos": t, "breve": bool(tipos_cortados & set(t))} for t in nuevas)
 
         if not aceptadas:
+            if ultimo_error.startswith("API:") and "video" in faltantes:
+                videos_faltan = sum(1 for t in faltantes if t == "video")
+                cupo_latido = min(videos_faltan, max(1, int(max_renders_video))) if renderizar else videos_faltan
+                return self._ejecutar_fallback_cero_usd(
+                    renderizar=renderizar,
+                    motivo=f"fallback_api_lote: {ultimo_error[:160]}",
+                    max_reels=cupo_latido,
+                )
             return {"ok": False, "creadas": 0, "motivo": ultimo_error,
                     "costo_usd": round(self.costo_corrida, 6)}
 
@@ -1855,6 +1975,997 @@ class CerebroContenido:
             "escenario": escenario_prop,
         }
 
+    def producir_reel_3d_y_stories(
+        self,
+        *,
+        guion_estructurado: dict | None = None,
+        formato: str = "",
+        out_dir: Path | None = None,
+        samples: int = 6,
+        renderizar_3d: bool = True,
+        regenerar_voces: bool = False,
+        encolar_en_bd: bool | None = None,
+    ) -> dict[str, object]:
+        """Pipeline oficial `motor-reels-v2` en modo seguro ($0):
+        1. Rota automáticamente entre los 4 formatos 3D (`monologo_directo`, `caminata_noir`,
+           `llamada_altavoz`, `brindis_ironico`) sin repetir formato en 2 episodios seguidos ni
+           repetir `guion_id` ni muletillas (máx. 1 cada 5 episodios).
+        2. Envía al motor 3D local en HP GPU (`D:\\ElSocioWorker`), renderiza `.mp4` + `.ass` + `-14 LUFS`
+           y deriva las 2 Stories diarias (`story_01.jpg` encuesta + `story_02.jpg` CTA al perfil) a $0.
+        3. Guarda Reel + 2 Stories en `content_queue` con estado `pendiente_aprobacion` (o `generado`
+           cuando `REELS_REQUIERE_APROBACION=false`). En `dry_run=True` valida en SQLite temporal aislada
+           sin tocar `data/el_socio.db`.
+        """
+        import render_reel_3d_socio  # noqa: PLC0415
+
+        hist = leer_historial_reels_3d(limite=20)
+        hist_formatos = list(hist["formatos"])
+        hist_guiones = list(hist["guion_ids"])
+        hist_textos = list(hist["textos"])
+
+        if guion_estructurado is not None:
+            guion = dict(guion_estructurado)
+            if not str(guion.get("formato") or "").strip():
+                guion["formato"] = elegir_formato_reel_3d(hist_formatos, formato_preferido=formato)
+        else:
+            guion = elegir_guion_local_3d(
+                formato=formato,
+                historial_formatos=hist_formatos,
+                historial_guion_ids=hist_guiones,
+                historial_textos=hist_textos,
+            )
+
+        # En dry_run o formato forzado no bloquear por el historial real si el usuario pidió un formato explícito
+        fmt_hist_val = [] if (formato or self.dry_run) else hist_formatos
+        txt_hist_val = [] if self.dry_run else hist_textos
+        ok_g, errs_g = render_reel_3d_socio.validar_guion_estructurado(
+            guion, historial_formatos=fmt_hist_val, historial_textos=txt_hist_val,
+        )
+        if not ok_g:
+            return {"ok": False, "motivo": "Guion rechazado: " + "; ".join(errs_g), "publicado": False}
+
+        ep_id = str(guion.get("episodio_id") or guion.get("guion_id") or "episodio_socio_3d")
+        guion_id = str(guion.get("guion_id") or ep_id)
+        formato_3d = str(guion.get("formato") or "monologo_directo").strip().lower()
+        dest_dir = Path(out_dir) if out_dir else (PROJECT_ROOT / "redes" / "previews" / ep_id)
+
+        render_res: dict[str, object] = {}
+        if renderizar_3d:
+            render_res = render_reel_3d_socio.producir_episodio_3d(
+                guion,
+                dest_dir,
+                samples=samples,
+                regenerar_voces=regenerar_voces,
+                historial_formatos=fmt_hist_val,
+                historial_textos=txt_hist_val,
+            )
+            if not render_res.get("ok"):
+                return {
+                    "ok": False,
+                    "motivo": str(render_res.get("motivo") or "Falló render 3D"),
+                    "render": render_res,
+                    "publicado": False,
+                }
+
+        requiere_aprob = requiere_aprobacion_reels(self.cfg)
+        estado_destino = "pendiente_aprobacion" if requiere_aprob else "generado"
+        debe_encolar = True if encolar_en_bd is None else bool(encolar_en_bd)
+
+        def _guardar_en_cola_activa() -> dict[str, object]:
+            nicho = str(guion.get("nicho") or "automatizacion-agencias-estudios")
+            gancho_txt = str((guion.get("gancho") or {}).get("texto") or "")
+            mono_txt = "\n".join(
+                str(m.get("texto") if isinstance(m, dict) else m)
+                for m in (guion.get("monologo") or [])
+            )
+            cta_txt = str((guion.get("remate_cta") or {}).get("texto") or "")
+            guion_completo = "\n".join(x for x in (mono_txt, cta_txt) if x.strip())
+            caption_reel = str(guion.get("caption") or f"{gancho_txt}\n\n{cta_txt}").strip()
+            mp4_path = str(render_res.get("mp4") or "")
+            meta_bloques = {
+                "episodio_id": ep_id,
+                "guion_id": guion_id,
+                "formato": formato_3d,
+                "stories": 2,
+            }
+
+            enc_reel = content_manager.encolar(
+                tipo="video",
+                gancho=gancho_txt,
+                guion=guion_completo,
+                caption=caption_reel,
+                nicho=nicho,
+                nota=f"motor-reels-v2 3D ({ep_id}) · guion_bloques={json.dumps(meta_bloques, ensure_ascii=False)}",
+                escena="contraste",
+                etiquetas=["El Socio", "Sistema activo"],
+                formato="socio",
+                caso_id=str(guion.get("caso_id") or ""),
+                color_fondo="carbon",
+                escenario=f"terraza-{formato_3d}",
+            )
+            reel_id = int(enc_reel["id"])
+            fila_reel = database.update_content(reel_id, estado=estado_destino, archivo=mp4_path)
+
+            stories_meta = dict(render_res.get("stories") or {})
+            stories_cfg = dict(guion.get("stories") or {})
+            filas_stories: list[dict[str, object]] = []
+            for skey, s_def_kicker in (("story_01", "Problema y encuesta"), ("story_02", "CTA al perfil")):
+                scfg = dict(stories_cfg.get(skey) or {})
+                sren = dict(stories_meta.get(skey) or {})
+                st_gancho = str(scfg.get("titular") or gancho_txt)
+                st_guion = str(scfg.get("pregunta_encuesta") or scfg.get("cta_principal") or s_def_kicker)
+                st_caption = str(scfg.get("cta_sub") or scfg.get("cuerpo") or "Responde esta historia con tu caso")
+                enc_st = content_manager.encolar(
+                    tipo="historia",
+                    gancho=st_gancho,
+                    guion=st_guion,
+                    caption=st_caption,
+                    nicho=nicho,
+                    nota=f"story derivada de reel #{reel_id} ({ep_id}/{skey}) · guion_id={guion_id}",
+                    escena="contraste",
+                    etiquetas=["El Socio"],
+                    caso_id=str(guion.get("caso_id") or ""),
+                    color_fondo="carbon",
+                    escenario=f"terraza-{formato_3d}",
+                )
+                st_id = int(enc_st["id"])
+                fila_st = database.update_content(
+                    st_id, estado=estado_destino, archivo=str(sren.get("archivo") or ""),
+                )
+                filas_stories.append({
+                    "id": st_id,
+                    "clave": skey,
+                    "estado": (fila_st or {}).get("estado", estado_destino),
+                    "archivo": (fila_st or {}).get("archivo", ""),
+                    "gancho": st_gancho,
+                })
+
+            return {
+                "reel": {
+                    "id": reel_id,
+                    "tipo": "video",
+                    "formato": formato_3d,
+                    "guion_id": guion_id,
+                    "estado": (fila_reel or {}).get("estado", estado_destino),
+                    "archivo": (fila_reel or {}).get("archivo", ""),
+                    "gancho": gancho_txt,
+                },
+                "stories": filas_stories,
+            }
+
+        cola_info: dict[str, object] = {}
+        if debe_encolar:
+            if self.dry_run:
+                import tempfile  # noqa: PLC0415
+                orig_db = database.DB_PATH
+                with tempfile.TemporaryDirectory(prefix="cb_3d_dryrun_") as tmp_db_dir:
+                    try:
+                        database.DB_PATH = Path(tmp_db_dir) / "dryrun_queue.db"
+                        database.init_db()
+                        cola_info = _guardar_en_cola_activa()
+                        cola_info["bd_aislada_dry_run"] = True
+                    finally:
+                        database.DB_PATH = orig_db
+            else:
+                database.init_db()
+                cola_info = _guardar_en_cola_activa()
+                cola_info["bd_aislada_dry_run"] = False
+
+        return {
+            "ok": True,
+            "dry_run": self.dry_run,
+            "requiere_aprobacion": requiere_aprob,
+            "estado_cola": estado_destino,
+            "publicado": False,
+            "costo_usd": 0.0,
+            "episodio_id": ep_id,
+            "guion_id": guion_id,
+            "formato": formato_3d,
+            "guion_estructurado": guion,
+            "render": render_res,
+            "content_queue": cola_info,
+        }
+
+
+# ------------------------------------------------------------------ Banco local $0 (10 guiones, 4 formatos, 20–30 s)
+
+_PIE_STORY_01 = "Responde A o B en esta historia · Episodio completo en mi perfil"
+
+BANCO_GUIONES_3D: tuple[dict[str, object], ...] = (
+    # 1) monologo_directo (~57 palabras -> ~22.5 s)
+    {
+        "guion_id": "g01_bandeja_madrugada",
+        "episodio_id": "ep_g01_bandeja_madrugada",
+        "formato": "monologo_directo",
+        "vaso_brindis": False,
+        "titulo": "La bandeja llena en la madrugada",
+        "nicho": "automatizacion-agencias-estudios",
+        "caso_id": "identidad-logos-flujos",
+        "gancho": {
+            "texto": "Te escriben clientes de noche y contestas cuando ya cerraron en otro lado.",
+            "palabra_clave": "cerraron",
+        },
+        "llamada_cliente": {"activo": False, "texto": "", "palabra_clave": ""},
+        "monologo": [
+            {
+                "texto": "Básicamente haces todo el trabajo difícil para atraer gente interesada y luego los dejas enfriar en visto.",
+                "palabra_clave": "enfriar",
+            },
+            {
+                "texto": "Mientras descansas, mi sistema responde al instante, filtra al interesado real y te deja la cita lista.",
+                "palabra_clave": "agendada",
+            },
+        ],
+        "remate_cta": {
+            "texto": "Deja de operar como call center personal. El enlace está en mi perfil para recuperar tus noches.",
+            "palabra_clave": "noches",
+            "cta_kicker": "EL SOCIO · SISTEMA ACTIVO",
+            "cta_titular": "EL ENLACE ESTÁ",
+            "cta_titular_acento": "EN MI PERFIL",
+            "cta_subtitulo": "Responde · Filtra · Agenda citas mientras descansas",
+        },
+        "caption": (
+            "Te desgastas atrayendo gente interesada y luego se enfrían esperando respuesta.\n"
+            "Mientras descansas, el sistema responde, filtra y agenda sin rogarte atención."
+        ),
+        "stories": {
+            "story_01": {
+                "kicker": "EL SOCIO · DIAGNÓSTICO NOCTURNO",
+                "titular": "¿Dejas clientes en visto hasta el otro día?",
+                "palabra_clave": "visto",
+                "pregunta_encuesta": "Cuando te escriben de noche, ¿qué pasa en tu negocio?",
+                "opciones": ["Contesto tarde y ya se enfriaron", "Ya tengo sistema que agenda solo"],
+                "cuerpo": _PIE_STORY_01,
+            },
+            "story_02": {
+                "kicker": "EL SOCIO · SISTEMA ACTIVO",
+                "titular": "Deja de ser el call center de tu negocio.",
+                "palabra_clave": "call center",
+                "cta_principal": "EL ENLACE ESTÁ EN MI PERFIL",
+                "cta_sub": "O responde esta historia con tu caso y lo cuadramos.",
+            },
+        },
+    },
+    # 2) caminata_noir (~54 palabras -> ~21.5 s)
+    {
+        "guion_id": "g02_caminata_renders_obra",
+        "episodio_id": "ep_g02_caminata_renders_obra",
+        "formato": "caminata_noir",
+        "vaso_brindis": False,
+        "titulo": "Aprobar obra mirando fotos ajenas",
+        "nicho": "modelado-3d-espacios",
+        "caso_id": "renders-espacios-obra",
+        "gancho": {
+            "texto": "Aprobaste esa cocina mirando fotos ajenas y ahora toca tumbar el mueble.",
+            "palabra_clave": "tumbar",
+        },
+        "llamada_cliente": {"activo": False, "texto": "", "palabra_clave": ""},
+        "monologo": [
+            {
+                "texto": "La verdad, ningún cliente entiende un plano técnico en blanco y negro. Se imagina una cosa y en obra pide otra.",
+                "palabra_clave": "obra",
+            },
+            {
+                "texto": "Con nosotros ves el espacio modelado con luz real antes de cortar una sola tabla.",
+                "palabra_clave": "antes",
+            },
+        ],
+        "remate_cta": {
+            "texto": "Cierra decisiones claras antes de arrancar. El enlace está en mi perfil.",
+            "palabra_clave": "claras",
+            "cta_kicker": "EL SOCIO · RENDERS DE OBRA",
+            "cta_titular": "EL ENLACE ESTÁ",
+            "cta_titular_acento": "EN MI PERFIL",
+            "cta_subtitulo": "Muestra el espacio terminado antes de tocar un muro",
+        },
+        "caption": (
+            "Cuando el cliente solo ve planos técnicos, los cambios siempre aparecen a mitad de obra.\n"
+            "Muestra el espacio terminado antes de arrancar y evita reprocesos."
+        ),
+        "stories": {
+            "story_01": {
+                "kicker": "EL SOCIO · OBRA SIN SORPRESAS",
+                "titular": "¿Te cambian el diseño a mitad de obra?",
+                "palabra_clave": "mitad",
+                "pregunta_encuesta": "¿Cómo aprueba hoy tu cliente una remodelación?",
+                "opciones": ["Viendo planos y fotos sueltas", "Con renders realistas antes de empezar"],
+                "cuerpo": _PIE_STORY_01,
+            },
+            "story_02": {
+                "kicker": "EL SOCIO · MODELADO DE ESPACIOS",
+                "titular": "Aprueba la obra antes de cortar madera.",
+                "palabra_clave": "antes",
+                "cta_principal": "EL ENLACE ESTÁ EN MI PERFIL",
+                "cta_sub": "O responde esta historia y cuadramos tu proyecto.",
+            },
+        },
+    },
+    # 3) llamada_altavoz (~72 palabras -> ~28.0 s, cliente variada SIN "Socio, ayúdame")
+    {
+        "guion_id": "g03_llamada_taller_costura",
+        "episodio_id": "ep_g03_llamada_taller_costura",
+        "formato": "llamada_altavoz",
+        "vaso_brindis": False,
+        "titulo": "El lote devuelto del taller de costura",
+        "nicho": "fichas-tecnicas-ropa",
+        "caso_id": "fichas-coleccion-ropa",
+        "gancho": {
+            "texto": "¿Aló? ¿Otra vez te tocó frenar la colección por culpa del taller?",
+            "palabra_clave": "frenar",
+        },
+        "llamada_cliente": {
+            "activo": True,
+            "texto": "Oye, me devolvieron el lote de costura porque el taller no entendió el escote ni las costuras.",
+            "palabra_clave": "costuras",
+        },
+        "monologo": [
+            {
+                "texto": "Bueno, te explico. Mandaste fotos de referencia por chat y esperaste que adivinaran medidas y acabados.",
+                "palabra_clave": "adivinaran",
+            },
+            {
+                "texto": "Nosotros te entregamos fichas técnicas claras para que el taller corte exacto a la primera.",
+                "palabra_clave": "primera",
+            },
+        ],
+        "remate_cta": {
+            "texto": "Deja de repetir muestras cada semana. El enlace está en mi perfil.",
+            "palabra_clave": "muestras",
+            "cta_kicker": "EL SOCIO · FICHAS DE MODA",
+            "cta_titular": "EL ENLACE ESTÁ",
+            "cta_titular_acento": "EN MI PERFIL",
+            "cta_subtitulo": "Fichas claras para que tu taller produzca sin adivinar",
+        },
+        "caption": (
+            "Mandar fotos sueltas al taller de costura siempre termina en muestras repetidas.\n"
+            "Una ficha técnica clara ahorra tela, semanas y dolores de cabeza."
+        ),
+        "stories": {
+            "story_01": {
+                "kicker": "EL SOCIO · TALLER DE COSTURA",
+                "titular": "¿Tu taller adivina medidas con fotos de chat?",
+                "palabra_clave": "adivina",
+                "pregunta_encuesta": "Al lanzar colección, ¿qué te frena más seguido?",
+                "opciones": ["Repetir muestras mal cortadas", "Ya envío ficha técnica completa"],
+                "cuerpo": _PIE_STORY_01,
+            },
+            "story_02": {
+                "kicker": "EL SOCIO · FICHAS TÉCNICAS",
+                "titular": "Que el taller corte bien a la primera.",
+                "palabra_clave": "primera",
+                "cta_principal": "EL ENLACE ESTÁ EN MI PERFIL",
+                "cta_sub": "O responde esta historia con tu colección.",
+            },
+        },
+    },
+    # 4) brindis_ironico (~50 palabras -> ~20.0 s, ÚNICO con vaso_brindis=True)
+    {
+        "guion_id": "g04_brindis_notas_voz",
+        "episodio_id": "ep_g04_brindis_notas_voz",
+        "formato": "brindis_ironico",
+        "vaso_brindis": True,
+        "titulo": "Operar el negocio a punta de notas de voz",
+        "nicho": "automatizacion-agencias-estudios",
+        "caso_id": "identidad-logos-flujos",
+        "gancho": {
+            "texto": "Salud por el dueño que todavía dirige su operación a punta de audios eternos.",
+            "palabra_clave": "audios",
+        },
+        "llamada_cliente": {"activo": False, "texto": "", "palabra_clave": ""},
+        "monologo": [
+            {
+                "texto": "Cada tarea vive perdida en un chat distinto y si te desconectas una tarde, todo se frena.",
+                "palabra_clave": "frena",
+            },
+            {
+                "texto": "Ordenamos tu flujo completo para que el equipo ejecute sin depender de tu memoria.",
+                "palabra_clave": "flujo",
+            },
+        ],
+        "remate_cta": {
+            "texto": "Brindo por tu agenda libre. El enlace está en mi perfil.",
+            "palabra_clave": "libre",
+            "cta_kicker": "EL SOCIO · OPERACIÓN EN ORDEN",
+            "cta_titular": "EL ENLACE ESTÁ",
+            "cta_titular_acento": "EN MI PERFIL",
+            "cta_subtitulo": "Flujos claros para que tu negocio avance sin perseguir chats",
+        },
+        "caption": (
+            "Si tu negocio se detiene cada vez que sueltas el teléfono, no tienes sistema: tienes dependencia.\n"
+            "Ordena la operación de una vez."
+        ),
+        "stories": {
+            "story_01": {
+                "kicker": "EL SOCIO · CAOS OPERATIVO",
+                "titular": "¿Tu equipo depende de tus notas de voz?",
+                "palabra_clave": "depende",
+                "pregunta_encuesta": "Si te desconectas hoy toda la tarde, ¿qué pasa?",
+                "opciones": ["Se frena medio negocio", "El sistema sigue andando solo"],
+                "cuerpo": _PIE_STORY_01,
+            },
+            "story_02": {
+                "kicker": "EL SOCIO · SISTEMA ACTIVO",
+                "titular": "Quítate de encima la operación manual.",
+                "palabra_clave": "manual",
+                "cta_principal": "EL ENLACE ESTÁ EN MI PERFIL",
+                "cta_sub": "O responde esta historia con tu caso.",
+            },
+        },
+    },
+    # 5) monologo_directo (~58 palabras -> ~23.0 s)
+    {
+        "guion_id": "g05_monologo_fotos_tienda",
+        "episodio_id": "ep_g05_monologo_fotos_tienda",
+        "formato": "monologo_directo",
+        "vaso_brindis": False,
+        "titulo": "Buen producto con catálogo disparejo",
+        "nicho": "ecommerce-catalogo-visual",
+        "caso_id": "catalogo-moda-uniforme",
+        "gancho": {
+            "texto": "Tu producto es bueno, pero tu tienda virtual parece tomada con luces distintas.",
+            "palabra_clave": "distintas",
+        },
+        "llamada_cliente": {"activo": False, "texto": "", "palabra_clave": ""},
+        "monologo": [
+            {
+                "texto": "La gente juzga tu marca en el primer vistazo. Si cada foto tiene otro fondo y otro ángulo, pierdes confianza.",
+                "palabra_clave": "confianza",
+            },
+            {
+                "texto": "Armamos tu catálogo visual parejo por lote, listo para tienda y sin depender de sesiones eternas.",
+                "palabra_clave": "parejo",
+            },
+        ],
+        "remate_cta": {
+            "texto": "Vende con la altura que merece tu marca. El enlace está en mi perfil.",
+            "palabra_clave": "altura",
+            "cta_kicker": "EL SOCIO · CATÁLOGO VISUAL",
+            "cta_titular": "EL ENLACE ESTÁ",
+            "cta_titular_acento": "EN MI PERFIL",
+            "cta_subtitulo": "Catálogo uniforme por lote listo para tu tienda virtual",
+        },
+        "caption": (
+            "Un catálogo disparejo hace dudar incluso al comprador que ya quería tu producto.\n"
+            "Uniformidad visual real sin frenar tus lanzamientos."
+        ),
+        "stories": {
+            "story_01": {
+                "kicker": "EL SOCIO · TIENDA VIRTUAL",
+                "titular": "¿Cada foto de tu tienda tiene otra luz?",
+                "palabra_clave": "luz",
+                "pregunta_encuesta": "¿Cómo se ve hoy el catálogo de tu tienda?",
+                "opciones": ["Mezcla de fotos y fondos", "Todo uniforme y listo para vender"],
+                "cuerpo": _PIE_STORY_01,
+            },
+            "story_02": {
+                "kicker": "EL SOCIO · CATÁLOGO PRO",
+                "titular": "Haz que tu catálogo cierre ventas solo.",
+                "palabra_clave": "ventas",
+                "cta_principal": "EL ENLACE ESTÁ EN MI PERFIL",
+                "cta_sub": "O responde esta historia con tu tienda.",
+            },
+        },
+    },
+    # 6) caminata_noir (~55 palabras -> ~22.0 s)
+    {
+        "guion_id": "g06_caminata_reels_sin_rumbo",
+        "episodio_id": "ep_g06_caminata_reels_sin_rumbo",
+        "formato": "caminata_noir",
+        "vaso_brindis": False,
+        "titulo": "Publicar videos sin que entiendan qué vendes",
+        "nicho": "video-reels-marcas",
+        "caso_id": "serie-reels-marca",
+        "gancho": {
+            "texto": "Subes videos todas las semanas y la gente sigue sin saber qué vendes.",
+            "palabra_clave": "vendes",
+        },
+        "llamada_cliente": {"activo": False, "texto": "", "palabra_clave": ""},
+        "monologo": [
+            {
+                "texto": "Improvisar grabaciones de afán solo desgasta tu agenda y llena el perfil de ruido sin dirección.",
+                "palabra_clave": "ruido",
+            },
+            {
+                "texto": "Te construimos una serie con guion claro, identidad fija y mensaje directo que sí trae clientes.",
+                "palabra_clave": "identidad",
+            },
+        ],
+        "remate_cta": {
+            "texto": "Deja de improvisar frente a cámara. El enlace está en mi perfil.",
+            "palabra_clave": "improvisar",
+            "cta_kicker": "EL SOCIO · VIDEO PARA MARCAS",
+            "cta_titular": "EL ENLACE ESTÁ",
+            "cta_titular_acento": "EN MI PERFIL",
+            "cta_subtitulo": "Piezas con guion claro y estética propia para tu negocio",
+        },
+        "caption": (
+            "Publicar por cumplir solo quema tu tiempo si nadie entiende en segundos qué resuelves.\n"
+            "Dirección clara y estética consistente."
+        ),
+        "stories": {
+            "story_01": {
+                "kicker": "EL SOCIO · CONTENIDO DE MARCA",
+                "titular": "¿Subes videos y nadie pregunta por tu servicio?",
+                "palabra_clave": "nadie",
+                "pregunta_encuesta": "¿Cómo produces hoy los videos de tu marca?",
+                "opciones": ["Improvisando cuando sobra tiempo", "Con serie y guion ya planeados"],
+                "cuerpo": _PIE_STORY_01,
+            },
+            "story_02": {
+                "kicker": "EL SOCIO · SERIE VISUAL",
+                "titular": "Convierte tu perfil en vitrina que cierra.",
+                "palabra_clave": "cierra",
+                "cta_principal": "EL ENLACE ESTÁ EN MI PERFIL",
+                "cta_sub": "O responde esta historia con tu caso.",
+            },
+        },
+    },
+    # 7) llamada_altavoz (~71 palabras -> ~27.8 s, cliente variada)
+    {
+        "guion_id": "g07_llamada_agenda_chats",
+        "episodio_id": "ep_g07_llamada_agenda_chats",
+        "formato": "llamada_altavoz",
+        "vaso_brindis": False,
+        "titulo": "Chats acumulados al cerrar el local",
+        "nicho": "automatizacion-agencias-estudios",
+        "caso_id": "agente-citas-whatsapp",
+        "gancho": {
+            "texto": "¿Aló? ¿Volviste a amanecer con la bandeja repleta de gente molesta?",
+            "palabra_clave": "repleta",
+        },
+        "llamada_cliente": {
+            "activo": True,
+            "texto": "Mira, cerramos el local ayer y se quedaron un montón de chats sin respuesta hasta esta mañana.",
+            "palabra_clave": "respuesta",
+        },
+        "monologo": [
+            {
+                "texto": "Sí, obvio. El comprador que pregunta hoy no espera a que alguien abra el computador mañana.",
+                "palabra_clave": "espera",
+            },
+            {
+                "texto": "Te montamos un asistente que contesta natural, resuelve dudas y agenda citas aunque estés dormido.",
+                "palabra_clave": "agenda",
+            },
+        ],
+        "remate_cta": {
+            "texto": "Atiende rápido sin esclavizarte al celular. El enlace está en mi perfil.",
+            "palabra_clave": "celular",
+            "cta_kicker": "EL SOCIO · ASISTENTE ACTIVO",
+            "cta_titular": "EL ENLACE ESTÁ",
+            "cta_titular_acento": "EN MI PERFIL",
+            "cta_subtitulo": "Responde dudas reales y agenda citas sin pausas",
+        },
+        "caption": (
+            "Cerrar el local no debería significar cerrar las ventas hasta el otro día.\n"
+            "Un sistema bien armado atiende y agenda mientras descansas."
+        ),
+        "stories": {
+            "story_01": {
+                "kicker": "EL SOCIO · ATENCIÓN INMEDIATA",
+                "titular": "¿Amaneces con chats que ya se enfriaron?",
+                "palabra_clave": "enfriaron",
+                "pregunta_encuesta": "¿Quién responde los mensajes cuando cierras el local?",
+                "opciones": ["Nadie hasta el otro día", "Un sistema automático que agenda"],
+                "cuerpo": _PIE_STORY_01,
+            },
+            "story_02": {
+                "kicker": "EL SOCIO · CITAS EN AUTOMÁTICO",
+                "titular": "Que ningún interesado se quede esperando.",
+                "palabra_clave": "esperando",
+                "cta_principal": "EL ENLACE ESTÁ EN MI PERFIL",
+                "cta_sub": "O responde esta historia y cuadramos tu flujo.",
+            },
+        },
+    },
+    # 8) brindis_ironico (~50 palabras -> ~20.0 s, vaso_brindis=True)
+    {
+        "guion_id": "g08_brindis_catalogo_mayorista",
+        "episodio_id": "ep_g08_brindis_catalogo_mayorista",
+        "formato": "brindis_ironico",
+        "vaso_brindis": True,
+        "titulo": "Mandar fotos sueltas al comprador mayorista",
+        "nicho": "catalogo-mayorista-digital",
+        "caso_id": "catalogo-mayorista-ordenado",
+        "gancho": {
+            "texto": "Un brindis por el mayorista que manda carpetas pesadas y fotos sueltas por chat.",
+            "palabra_clave": "sueltas",
+        },
+        "llamada_cliente": {"activo": False, "texto": "", "palabra_clave": ""},
+        "monologo": [
+            {
+                "texto": "El comprador abre el celular, no encuentra tallas ni referencias y termina pidiendo en otra bodega.",
+                "palabra_clave": "bodega",
+            },
+            {
+                "texto": "Te armamos un catálogo digital limpio donde el cliente elige referencias en segundos.",
+                "palabra_clave": "digital",
+            },
+        ],
+        "remate_cta": {
+            "texto": "Haz fácil comprarte al por mayor. El enlace está en mi perfil.",
+            "palabra_clave": "mayor",
+            "cta_kicker": "EL SOCIO · CATÁLOGO MAYORISTA",
+            "cta_titular": "EL ENLACE ESTÁ",
+            "cta_titular_acento": "EN MI PERFIL",
+            "cta_subtitulo": "Catálogo ágil para cerrar pedidos sin archivos pesados",
+        },
+        "caption": (
+            "Si tu comprador mayorista tiene que adivinar referencias entre fotos sueltas, pierdes el pedido.\n"
+            "Ponle el catálogo claro en la mano."
+        ),
+        "stories": {
+            "story_01": {
+                "kicker": "EL SOCIO · VENTAS AL POR MAYOR",
+                "titular": "¿Todavía envías fotos sueltas a mayoristas?",
+                "palabra_clave": "sueltas",
+                "pregunta_encuesta": "¿Cómo hace pedidos hoy tu comprador mayorista?",
+                "opciones": ["Pidiendo fotos por chat", "Desde catálogo digital ordenado"],
+                "cuerpo": _PIE_STORY_01,
+            },
+            "story_02": {
+                "kicker": "EL SOCIO · CATÁLOGO ÁGIL",
+                "titular": "Cierra pedidos mayoristas sin fricción.",
+                "palabra_clave": "fricción",
+                "cta_principal": "EL ENLACE ESTÁ EN MI PERFIL",
+                "cta_sub": "O responde esta historia con tu catálogo.",
+            },
+        },
+    },
+    # 9) monologo_directo (~59 palabras -> ~23.2 s)
+    {
+        "guion_id": "g09_monologo_propuestas_lentas",
+        "episodio_id": "ep_g09_monologo_propuestas_lentas",
+        "formato": "monologo_directo",
+        "vaso_brindis": False,
+        "titulo": "Tardarse días armando propuestas manuales",
+        "nicho": "automatizacion-agencias-estudios",
+        "caso_id": "libro-4-idiomas",
+        "gancho": {
+            "texto": "Te demoras días armando una propuesta y cuando la mandas el cliente ya eligió.",
+            "palabra_clave": "eligió",
+        },
+        "llamada_cliente": {"activo": False, "texto": "", "palabra_clave": ""},
+        "monologo": [
+            {
+                "texto": "La verdad, copiar y pegar documentos a mano te roba horas productivas todas las semanas.",
+                "palabra_clave": "horas",
+            },
+            {
+                "texto": "Automatizamos tu flujo de documentos para que entregues impecable en minutos, con cero reprocesos y el mismo estándar.",
+                "palabra_clave": "minutos",
+            },
+        ],
+        "remate_cta": {
+            "texto": "Quítate encima el trabajo repetitivo. El enlace está en mi perfil.",
+            "palabra_clave": "repetitivo",
+            "cta_kicker": "EL SOCIO · FLUJOS LIMPIOS",
+            "cta_titular": "EL ENLACE ESTÁ",
+            "cta_titular_acento": "EN MI PERFIL",
+            "cta_subtitulo": "Documentos y entregas listas en minutos sin trabajo manual",
+        },
+        "caption": (
+            "Perder horas repitiendo documentos a mano te quita velocidad frente a clientes listos para decidir.\n"
+            "Automatiza lo repetitivo y enfócate en cerrar."
+        ),
+        "stories": {
+            "story_01": {
+                "kicker": "EL SOCIO · VELOCIDAD COMERCIAL",
+                "titular": "¿Te tardas días enviando cada propuesta?",
+                "palabra_clave": "días",
+                "pregunta_encuesta": "¿Cómo armas hoy tus entregas o propuestas?",
+                "opciones": ["Editando archivo por archivo", "Con plantilla y flujo automatizado"],
+                "cuerpo": _PIE_STORY_01,
+            },
+            "story_02": {
+                "kicker": "EL SOCIO · CERO REPROCESOS",
+                "titular": "Entrega impecable antes que tu competencia.",
+                "palabra_clave": "impecable",
+                "cta_principal": "EL ENLACE ESTÁ EN MI PERFIL",
+                "cta_sub": "O responde esta historia con tu proceso.",
+            },
+        },
+    },
+    # 10) llamada_altavoz (~71 palabras -> ~27.8 s, cliente variada)
+    {
+        "guion_id": "g10_llamada_obra_cambios",
+        "episodio_id": "ep_g10_llamada_obra_cambios",
+        "formato": "llamada_altavoz",
+        "vaso_brindis": False,
+        "titulo": "Remodelación frenada por malentendido visual",
+        "nicho": "modelado-3d-espacios",
+        "caso_id": "renders-remodelacion-interior",
+        "gancho": {
+            "texto": "¿Aló? ¿Te pararon la remodelación justo cuando iban a instalar los muebles?",
+            "palabra_clave": "pararon",
+        },
+        "llamada_cliente": {
+            "activo": True,
+            "texto": "Acaban de frenar la remodelación porque el dueño dice que así no se imaginaba la cocina.",
+            "palabra_clave": "imaginaba",
+        },
+        "monologo": [
+            {
+                "texto": "Pasa siempre que vendes un espacio explicándolo de palabra. Nadie ve lo mismo en su cabeza.",
+                "palabra_clave": "palabra",
+            },
+            {
+                "texto": "Te entregamos imágenes realistas del proyecto completo para que aprueben todo antes de instalar.",
+                "palabra_clave": "aprueben",
+            },
+        ],
+        "remate_cta": {
+            "texto": "Evita demoliciones evitables en tu próxima obra. El enlace está en mi perfil.",
+            "palabra_clave": "obra",
+            "cta_kicker": "EL SOCIO · VISUALIZACIÓN DE OBRA",
+            "cta_titular": "EL ENLACE ESTÁ",
+            "cta_titular_acento": "EN MI PERFIL",
+            "cta_subtitulo": "Visualiza el resultado real antes de mandar a fabricar",
+        },
+        "caption": (
+            "Vender una remodelación solo de palabra siempre termina en cambios caros en tiempo y desgaste.\n"
+            "Aprobación visual antes de fabricar."
+        ),
+        "stories": {
+            "story_01": {
+                "kicker": "EL SOCIO · CERO DEMOLICIONES",
+                "titular": "¿Tu cliente imaginó una cocina distinta?",
+                "palabra_clave": "distinta",
+                "pregunta_encuesta": "¿Alguna vez frenaron obra por un malentendido de diseño?",
+                "opciones": ["Sí, nos tocó rehacer todo", "Siempre aprobamos con vista realista"],
+                "cuerpo": _PIE_STORY_01,
+            },
+            "story_02": {
+                "kicker": "EL SOCIO · MODELADO DE ESPACIOS",
+                "titular": "Asegura el visto bueno antes de fabricar.",
+                "palabra_clave": "fabricar",
+                "cta_principal": "EL ENLACE ESTÁ EN MI PERFIL",
+                "cta_sub": "O responde esta historia con tu proyecto.",
+            },
+        },
+    },
+)
+
+
+def _extraer_meta_guion_bloques(nota: str, escenario: str = "", formato_col: str = "") -> tuple[str, str]:
+    """Extrae `(formato_3d, guion_id)` desde `nota` / `escenario` / `formato` de una fila de `content_queue`."""
+    import render_reel_3d_socio  # noqa: PLC0415
+
+    fmt = ""
+    gid = ""
+    txt_nota = str(nota or "")
+    m_json = re.search(r"guion_bloques=(\{.*?\})", txt_nota)
+    if m_json:
+        try:
+            obj = json.loads(m_json.group(1))
+            if isinstance(obj, dict):
+                fmt = str(obj.get("formato") or "").strip().lower()
+                gid = str(obj.get("guion_id") or obj.get("episodio_id") or "").strip()
+        except ValueError:
+            pass
+    if not fmt:
+        esc = str(escenario or "").strip().lower()
+        if esc.startswith("terraza-"):
+            cand = esc.removeprefix("terraza-")
+            if cand in render_reel_3d_socio.FORMATOS_REEL_3D:
+                fmt = cand
+    if not fmt and str(formato_col or "").strip().lower() in render_reel_3d_socio.FORMATOS_REEL_3D:
+        fmt = str(formato_col).strip().lower()
+    return fmt, gid
+
+
+def leer_historial_reels_3d(limite: int = 20) -> dict[str, list[str]]:
+    """Lee últimos Reels en `content_queue` (más recientes primero) para rotar formatos, `guion_id` y muletillas."""
+    formatos: list[str] = []
+    guion_ids: list[str] = []
+    textos: list[str] = []
+    if not database.DB_PATH.exists():
+        return {"formatos": formatos, "guion_ids": guion_ids, "textos": textos}
+    try:
+        recientes = database.ultimas_piezas_globales(limit=max(10, int(limite) * 3))
+    except Exception:
+        return {"formatos": formatos, "guion_ids": guion_ids, "textos": textos}
+
+    for row in recientes:
+        if str(row.get("tipo") or "").strip().lower() != "video":
+            continue
+        fmt, gid = _extraer_meta_guion_bloques(
+            str(row.get("nota") or ""),
+            str(row.get("escenario") or ""),
+            str(row.get("formato") or ""),
+        )
+        if fmt:
+            formatos.append(fmt)
+        if gid:
+            guion_ids.append(gid)
+        texto_ep = " ".join(
+            str(row.get(k) or "") for k in ("gancho", "guion", "caption")
+        ).strip()
+        if texto_ep:
+            textos.append(texto_ep)
+        if len(textos) >= limite:
+            break
+
+    return {"formatos": formatos, "guion_ids": guion_ids, "textos": textos}
+
+
+def elegir_formato_reel_3d(
+    historial_formatos: list[str] | None = None,
+    *,
+    formato_preferido: str = "",
+    formatos_activos: list[str] | None = None,
+) -> str:
+    """Rota automáticamente entre los formatos 3D activos, prohibiendo repetir el mismo en 2 episodios seguidos."""
+    import render_reel_3d_socio  # noqa: PLC0415
+
+    activos = list(formatos_activos or render_reel_3d_socio.FORMATOS_ACTIVOS)
+    hist = [
+        str(f or "").strip().lower()
+        for f in (leer_historial_reels_3d()["formatos"] if historial_formatos is None else historial_formatos)
+        if str(f or "").strip().lower() in render_reel_3d_socio.FORMATOS_REEL_3D
+    ]
+    ultimo = hist[0] if hist else ""
+    pref = str(formato_preferido or "").strip().lower()
+    if pref in render_reel_3d_socio.FORMATOS_REEL_3D:
+        return pref
+
+    candidatos = [f for f in activos if f != ultimo] or list(activos)
+    ventana = hist[: max(4, len(activos) * 2)]
+    return min(candidatos, key=lambda f: (ventana.count(f), activos.index(f)))
+
+
+def elegir_guion_local_3d(
+    *,
+    formato: str = "",
+    historial_formatos: list[str] | None = None,
+    historial_guion_ids: list[str] | None = None,
+    historial_textos: list[str] | None = None,
+    formatos_activos: list[str] | None = None,
+) -> dict[str, object]:
+    """Elige el siguiente guion del banco local $0 respetando:
+    1) rotación de formatos (nunca 2 seguidos),
+    2) cero repetición de `guion_id` contra `content_queue`,
+    3) cero repetición de muletillas en ventana de 4 episodios previos.
+    """
+    import copy  # noqa: PLC0415
+    import render_reel_3d_socio  # noqa: PLC0415
+
+    if historial_formatos is None or historial_guion_ids is None or historial_textos is None:
+        h = leer_historial_reels_3d(limite=20)
+        if historial_formatos is None:
+            historial_formatos = h["formatos"]
+        if historial_guion_ids is None:
+            historial_guion_ids = h["guion_ids"]
+        if historial_textos is None:
+            historial_textos = h["textos"]
+
+    fmt_objetivo = elegir_formato_reel_3d(
+        historial_formatos, formato_preferido=formato, formatos_activos=formatos_activos,
+    )
+    usados_set = {str(g).strip() for g in historial_guion_ids if str(g).strip()}
+
+    def _filtrar(pool: list[dict[str, object]], exigir_nuevo: bool) -> list[dict[str, object]]:
+        res = []
+        for item in pool:
+            if exigir_nuevo and str(item["guion_id"]) in usados_set:
+                continue
+            if render_reel_3d_socio.revisar_muletillas_guion(item, historial_textos):
+                continue
+            res.append(item)
+        return res
+
+    del_formato = [g for g in BANCO_GUIONES_3D if g["formato"] == fmt_objetivo]
+    elegibles = _filtrar(del_formato, exigir_nuevo=True)
+    if not elegibles and not formato:
+        # Si se agotaron los guiones de ese formato, probar otro formato distinto del último
+        ultimo = historial_formatos[0] if historial_formatos else ""
+        activos = list(formatos_activos or render_reel_3d_socio.FORMATOS_ACTIVOS)
+        otros = [g for g in BANCO_GUIONES_3D if g["formato"] in activos and g["formato"] != ultimo]
+        elegibles = _filtrar(otros, exigir_nuevo=True)
+    if not elegibles:
+        # Si ya se recorrió todo el banco completo, reciclar el más antiguo del formato objetivo
+        orden_antiguedad = {gid: idx for idx, gid in enumerate(historial_guion_ids)}
+        elegibles = sorted(
+            del_formato or list(BANCO_GUIONES_3D),
+            key=lambda g: -orden_antiguedad.get(str(g["guion_id"]), 999),
+        )
+
+    return copy.deepcopy(elegibles[0])
+
+
+def construir_guion_estructurado_socio(
+    *,
+    episodio_id: str = "",
+    nicho: str = "",
+    caso_id: str = "",
+    formato: str = "",
+    incluir_llamada: bool | None = None,
+    historial_formatos: list[str] | None = None,
+    historial_guion_ids: list[str] | None = None,
+    historial_textos: list[str] | None = None,
+) -> dict[str, object]:
+    """Construye un guion estructurado por bloques 100% humanizado (20–30 s, cero cifras/precios, $0)
+    rotando automáticamente entre los 4 formatos 3D sin repetir `formato` ni `guion_id`."""
+    fmt_req = str(formato or "").strip().lower()
+    if not fmt_req and incluir_llamada is True:
+        fmt_req = "llamada_altavoz"
+    guion = elegir_guion_local_3d(
+        formato=fmt_req,
+        historial_formatos=historial_formatos,
+        historial_guion_ids=historial_guion_ids,
+        historial_textos=historial_textos,
+    )
+    if episodio_id:
+        guion["episodio_id"] = episodio_id
+    if nicho:
+        guion["nicho"] = nicho
+    if caso_id:
+        guion["caso_id"] = caso_id
+    return guion
+
+
+def adaptar_propuesta_a_guion_3d(
+    propuesta: dict[str, object],
+    *,
+    formato: str = "",
+    historial_formatos: list[str] | None = None,
+) -> dict[str, object]:
+    """Adapta una propuesta validada del LLM (`_validar_propuesta`) al esquema de bloques 3D + 2 Stories."""
+    import time as _time  # noqa: PLC0415
+
+    gancho = str(propuesta.get("gancho") or "").strip()
+    lineas = [ln.strip() for ln in str(propuesta.get("guion") or "").splitlines() if ln.strip()]
+    cierre_txt = lineas[-1] if len(lineas) >= 2 else str(propuesta.get("cierre") or "El enlace está en mi perfil.")
+    mono_lineas = lineas[:-1] if len(lineas) >= 2 else (lineas or [gancho])
+    nicho = str(propuesta.get("nicho") or "general")
+    caso_id = str(propuesta.get("caso_id") or "")
+    ep_slug = re.sub(r"[^a-z0-9]+", "_", nicho.lower()).strip("_") or "socio"
+    fmt_elegido = elegir_formato_reel_3d(
+        historial_formatos,
+        formato_preferido=formato,
+        formatos_activos=["monologo_directo", "caminata_noir", "brindis_ironico"],
+    )
+    ep_id = f"ep_{ep_slug}_{int(_time.time()) % 10000}"
+
+    return {
+        "guion_id": ep_id,
+        "episodio_id": ep_id,
+        "formato": fmt_elegido,
+        "vaso_brindis": fmt_elegido == "brindis_ironico",
+        "titulo": f"El Socio — {gancho[:55]}",
+        "nicho": nicho,
+        "caso_id": caso_id,
+        "gancho": {"texto": gancho, "palabra_clave": ""},
+        "llamada_cliente": {"activo": False, "texto": "", "palabra_clave": ""},
+        "monologo": [{"texto": ln, "palabra_clave": ""} for ln in mono_lineas],
+        "remate_cta": {
+            "texto": cierre_txt,
+            "palabra_clave": "",
+            "cta_kicker": "EL SOCIO · SISTEMA ACTIVO",
+            "cta_titular": "EL ENLACE ESTÁ",
+            "cta_titular_acento": "EN MI PERFIL",
+            "cta_subtitulo": "Responde · Filtra · Agenda citas sin rogarte atención",
+        },
+        "caption": str(propuesta.get("caption_completo") or gancho),
+        "stories": {
+            "story_01": {
+                "kicker": "EL SOCIO · DIAGNÓSTICO NOCTURNO",
+                "titular": gancho,
+                "palabra_clave": "",
+                "pregunta_encuesta": "¿Esto pasa hoy en tu negocio?",
+                "opciones": ["Sí, nos pasa seguido", "Ya lo tenemos resuelto"],
+                "cuerpo": _PIE_STORY_01,
+            },
+            "story_02": {
+                "kicker": "EL SOCIO · SISTEMA ACTIVO",
+                "titular": cierre_txt,
+                "palabra_clave": "",
+                "cta_principal": "EL ENLACE ESTÁ EN MI PERFIL",
+                "cta_sub": "Responde esta historia con tu caso y lo cuadramos.",
+            },
+        },
+    }
+
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Cerebro autónomo de contenido de El Socio.")
@@ -1868,7 +2979,32 @@ def main(argv: list[str] | None = None) -> int:
                         help="Valida en seco: 0 tokens, 0 BD, 0 render.")
     parser.add_argument("--con-api", action="store_true",
                         help="Junto a --dry-run: prueba el modelo sin guardar ni renderizar.")
+    parser.add_argument("--motor-3d", action="store_true",
+                        help="Genera 1 Reel 3D (HP GPU D:\\ElSocioWorker) + 2 Stories derivadas en `pendiente_aprobacion` ($0).")
+    parser.add_argument("--dry-run-3d", action="store_true",
+                        help="Prueba end-to-end 3D (1 Reel nuevo + 2 Stories) en BD temporal aislada sin publicar ($0).")
+    parser.add_argument("--formato-3d", choices=["", "monologo_directo", "caminata_noir", "llamada_altavoz", "brindis_ironico"],
+                        default="", help="Formato 3D opcional (vacío = rotación automática).")
+    parser.add_argument("--out-3d", default="",
+                        help="Carpeta destino opcional para `--motor-3d` / `--dry-run-3d`.")
+    parser.add_argument("--samples-3d", type=int, default=6,
+                        help="Samples TAA EEVEE Next para render 3D (default 6).")
     args = parser.parse_args(argv)
+
+    if args.motor_3d or args.dry_run_3d:
+        es_dry = bool(args.dry_run_3d or args.dry_run)
+        if not es_dry:
+            database.init_db()
+        cerebro = CerebroContenido(dry_run=es_dry, con_api=False)
+        out_p = Path(args.out_3d).expanduser().resolve() if args.out_3d else None
+        res = cerebro.producir_reel_3d_y_stories(
+            formato=args.formato_3d,
+            out_dir=out_p,
+            samples=args.samples_3d,
+            renderizar_3d=not args.sin_render,
+        )
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0 if res.get("ok") else 1
 
     if not args.dry_run or args.con_api:
         database.init_db()

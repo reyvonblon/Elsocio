@@ -617,6 +617,271 @@ class TestXttsV2HpFirstYFallback(BaseV2):
         self.assertIn("preview_malla_espalda.png", cln_src)
 
 
+class TestCierreFaseContenidoV2(BaseV2):
+    def test_tempo_adaptativo_limitado_suave_1_03_a_1_10(self) -> None:
+        import voz_socio_s5
+        # Clip muy lento -> nunca pasa de 1.10x (preserva el porte barítono de Enceladus)
+        t_lento = voz_socio_s5.calcular_tempo_adaptativo_socio(
+            "Deja de perseguir leads como si tuvieras tiempo de sobra.", 9.5,
+        )
+        self.assertGreaterEqual(t_lento, 1.03)
+        self.assertLessEqual(t_lento, 1.10)
+        # Clip levemente lento -> piso suave 1.03x
+        t_leve = voz_socio_s5.calcular_tempo_adaptativo_socio(
+            "Deja de perseguir leads como si tuvieras tiempo de sobra.", 3.35,
+        )
+        self.assertEqual(t_leve, 1.03)
+        # Clip moderadamente lento -> dentro de (1.03, 1.10)
+        t_med = voz_socio_s5.calcular_tempo_adaptativo_socio(
+            "Deja de perseguir leads como si tuvieras tiempo de sobra.", 3.5,
+        )
+        self.assertGreater(t_med, 1.03)
+        self.assertLess(t_med, 1.10)
+        # Clip ágil -> sin aceleración
+        t_agil = voz_socio_s5.calcular_tempo_adaptativo_socio(
+            "Deja de perseguir leads como si tuvieras tiempo de sobra.", 2.8,
+        )
+        self.assertEqual(t_agil, 1.0)
+
+    def test_vaso_whisky_ambar_translucido_y_offset_en_blender_socio_rig(self) -> None:
+        import ast
+        rig_src = (PROJECT_ROOT / "scripts" / "blender_socio_rig.py").read_text(encoding="utf-8")
+        piloto_src = (PROJECT_ROOT / "scripts" / "blender_piloto_ep01.py").read_text(encoding="utf-8")
+        ast.parse(rig_src)
+        ast.parse(piloto_src)
+        for simbolo in (
+            "VASO_OFFSET_ADELANTE_M = 0.025",
+            "VASO_OFFSET_ABAJO_M = 0.025",
+            "def crear_material_cristal_lowball",
+            "def crear_material_whisky_ambar",
+            "def construir_vaso_lowball_en_mano",
+            'mat.surface_render_method = "BLENDED"',
+            "frame_pico_sorbo",
+        ):
+            self.assertIn(simbolo, rig_src)
+        self.assertIn("blender_socio_rig.construir_vaso_lowball_en_mano", piloto_src)
+
+    def test_estado_pendiente_aprobacion_valido_en_database(self) -> None:
+        self.assertIn("pendiente_aprobacion", database.CONTENT_ESTADOS)
+        cid = database.enqueue_content(tipo="video", gancho="Gancho limpio de prueba")
+        fila = database.update_content(cid, estado="pendiente_aprobacion", archivo="/tmp/demo.mp4")
+        self.assertIsNotNone(fila)
+        self.assertEqual(fila["estado"], "pendiente_aprobacion")
+
+    def test_content_brain_3d_encola_reel_y_2_stories_pendiente_aprobacion_sin_publicar(self) -> None:
+        import render_reel_3d_socio
+
+        guion = content_brain.construir_guion_estructurado_socio()
+        ok_g, errs = render_reel_3d_socio.validar_guion_estructurado(guion)
+        self.assertTrue(ok_g, errs)
+
+        out_dir = self.tmp_dir / "ep02_sim"
+        fake_mp4 = out_dir / "ep02.mp4"
+        fake_st1 = out_dir / "story_01.jpg"
+        fake_st2 = out_dir / "story_02.jpg"
+
+        def _fake_render(g, d, *, samples=6, regenerar_voces=False, **_kw):
+            d.mkdir(parents=True, exist_ok=True)
+            fake_mp4.write_bytes(b"mp4-demo")
+            fake_st1.write_bytes(b"jpg-st1")
+            fake_st2.write_bytes(b"jpg-st2")
+            return {
+                "ok": True,
+                "mp4": str(fake_mp4),
+                "duracion_video_s": 24.4,
+                "vram_post_proceso_mb": "0",
+                "stories": {
+                    "story_01": {"archivo": str(fake_st1), "modo": "encuesta"},
+                    "story_02": {"archivo": str(fake_st2), "modo": "cta"},
+                },
+                "publicado": False,
+            }
+
+        cfg_segura = {"REELS_REQUIERE_APROBACION": "true", "IG_AUTO_PUBLISH": "1"}
+        cerebro = content_brain.CerebroContenido(cfg=cfg_segura, dry_run=True, con_api=False)
+        with mock.patch.object(render_reel_3d_socio, "producir_episodio_3d", side_effect=_fake_render):
+            res = cerebro.producir_reel_3d_y_stories(guion_estructurado=guion, out_dir=out_dir)
+
+        self.assertTrue(res["ok"], res)
+        self.assertFalse(res["publicado"])
+        self.assertEqual(res["costo_usd"], 0.0)
+        self.assertTrue(res["requiere_aprobacion"])
+        self.assertEqual(res["estado_cola"], "pendiente_aprobacion")
+        cola = res["content_queue"]
+        self.assertTrue(cola["bd_aislada_dry_run"])
+        self.assertEqual(cola["reel"]["estado"], "pendiente_aprobacion")
+        self.assertEqual(len(cola["stories"]), 2)
+        for st in cola["stories"]:
+            self.assertEqual(st["estado"], "pendiente_aprobacion")
+
+    def test_subtitulos_ass_respetan_marginr_175_y_resaltado_vino(self) -> None:
+        import render_reel_3d_socio
+        guion = content_brain.construir_guion_estructurado_socio(formato="llamada_altavoz")
+        dlgs = render_reel_3d_socio._dialogos_desde_guion(guion)
+        voces_fake = {d["id"]: {"dur_s": 3.2 if i == 0 else (5.4 if d["rol"] == "cliente" else 8.5)} for i, d in enumerate(dlgs)}
+        tl = render_reel_3d_socio.construir_timeline_episodio(dlgs, voces_fake, formato="llamada_altavoz", guion=guion)
+        self.assertLess(tl["dialogos"][0]["t_ini"], 1.5)
+        ass_p = render_reel_3d_socio.generar_subtitulos_ass_episodio(tl, dlgs, self.tmp_dir / "ep.ass")
+        txt = ass_p.read_text(encoding="utf-8")
+        self.assertIn("Style: SocioNoir,", txt)
+        self.assertIn("Style: SocioNoirAlto,", txt)
+        self.assertIn("Style: ClienteTel,", txt)
+        self.assertIn(",72,175,435,1", txt)
+        self.assertIn("&H362BD8&", txt)
+
+    def test_banco_10_guiones_pasa_validacion_duracion_y_cero_precios(self) -> None:
+        import render_reel_3d_socio
+        self.assertGreaterEqual(len(content_brain.BANCO_GUIONES_3D), 10)
+        ids_vistos: set[str] = set()
+        formatos_cubiertos: set[str] = set()
+        for g in content_brain.BANCO_GUIONES_3D:
+            gid = str(g["guion_id"])
+            self.assertNotIn(gid, ids_vistos, f"guion_id duplicado: {gid}")
+            ids_vistos.add(gid)
+            formatos_cubiertos.add(str(g["formato"]))
+            ok, errs = render_reel_3d_socio.validar_guion_estructurado(g)
+            self.assertTrue(ok, f"guion {gid} rechazado: {errs}")
+            _, dur_est = render_reel_3d_socio.estimar_duracion_guion_s(g)
+            self.assertGreaterEqual(dur_est, 18.0, f"{gid} muy corto: {dur_est}s")
+            self.assertLessEqual(dur_est, 32.0, f"{gid} muy largo: {dur_est}s")
+            # Ningún llamada_altavoz repite la muletilla vieja "Socio, ayúdame"
+            if g["formato"] == "llamada_altavoz":
+                self.assertNotIn("socio, ayúdame", str(g["llamada_cliente"]["texto"]).lower())
+                self.assertFalse(bool(g.get("vaso_brindis", False)))
+            if g["formato"] == "brindis_ironico":
+                self.assertTrue(bool(g.get("vaso_brindis", False)))
+        self.assertEqual(formatos_cubiertos, set(render_reel_3d_socio.FORMATOS_REEL_3D))
+
+    def test_rotacion_4_formatos_y_0_repeticion_guion_id_en_6_episodios(self) -> None:
+        import render_reel_3d_socio
+        hist_fmt: list[str] = []
+        hist_gid: list[str] = []
+        hist_txt: list[str] = []
+        formatos_salidos: list[str] = []
+        gids_salidos: list[str] = []
+        for _ in range(6):
+            g = content_brain.elegir_guion_local_3d(
+                historial_formatos=hist_fmt,
+                historial_guion_ids=hist_gid,
+                historial_textos=hist_txt,
+            )
+            fmt = str(g["formato"])
+            gid = str(g["guion_id"])
+            if formatos_salidos:
+                self.assertNotEqual(fmt, formatos_salidos[-1], "repitió mismo formato en 2 episodios seguidos")
+            formatos_salidos.append(fmt)
+            gids_salidos.append(gid)
+            hist_fmt.insert(0, fmt)
+            hist_gid.insert(0, gid)
+            hist_txt.insert(0, render_reel_3d_socio.texto_hablado_de_guion(g))
+        # 6 episodios -> 6 guion_id distintos (autonomía de 3 días x 2 Reels/día sin repetir)
+        self.assertEqual(len(set(gids_salidos)), 6)
+        self.assertEqual(set(formatos_salidos[:len(render_reel_3d_socio.FORMATOS_ACTIVOS)]), set(render_reel_3d_socio.FORMATOS_ACTIVOS))
+
+    def test_anti_muletillas_bloquea_ventana_de_4_y_permite_al_quinto(self) -> None:
+        import render_reel_3d_socio
+        g = content_brain.construir_guion_estructurado_socio(formato="monologo_directo")
+        g["monologo"][0]["texto"] = "Qué ternura ver cómo dejas clientes esperando toda la noche."
+        # Apareció en episodio anterior -> BLOQUEADO
+        ok_rep, errs_rep = render_reel_3d_socio.validar_guion_estructurado(
+            g, historial_textos=["Qué ternura, otro negocio en caos."],
+        )
+        self.assertFalse(ok_rep)
+        self.assertTrue(any("anti_muletilla" in e for e in errs_rep))
+        # Apareció hace 5 episodios (4 limpios en medio) -> PERMITIDO
+        hist_5 = ["ep limpio uno", "ep limpio dos", "ep limpio tres", "ep limpio cuatro", "Qué ternura vieja"]
+        ok_5, errs_5 = render_reel_3d_socio.validar_guion_estructurado(g, historial_textos=hist_5)
+        self.assertTrue(ok_5, errs_5)
+
+    def test_timelines_por_formato_respetan_telefono_vaso_gancho_y_caminata(self) -> None:
+        import render_reel_3d_socio
+        for fmt in ("monologo_directo", "caminata_noir", "llamada_altavoz", "brindis_ironico"):
+            g = content_brain.construir_guion_estructurado_socio(formato=fmt)
+            dlgs = render_reel_3d_socio._dialogos_desde_guion(g)
+            voces_f = {d["id"]: {"dur_s": 3.0 if i == 0 else (5.0 if d["rol"] == "cliente" else 9.0)} for i, d in enumerate(dlgs)}
+            tl = render_reel_3d_socio.construir_timeline_episodio(dlgs, voces_f, formato=fmt, guion=g)
+            self.assertEqual(tl["formato"], fmt)
+            clips = [n["clip"] for n in tl["nla"]]
+            if fmt == "monologo_directo":
+                self.assertEqual(tl["dialogos"][0]["t_ini"], 0.2)
+                self.assertFalse(tl["mostrar_telefono"])
+                self.assertFalse(tl["vaso_brindis"]["activo"])
+                self.assertTrue(any(c in render_reel_3d_socio.GESTOS_LUCIFER_ROTACION for c in clips))
+            elif fmt == "caminata_noir":
+                self.assertFalse(tl["mostrar_telefono"])
+                self.assertFalse(tl["vaso_brindis"]["activo"])
+                self.assertIn("start_walking", clips)
+                self.assertIn("stop_walking", clips)
+                self.assertIsNotNone(tl["recorrido_socio"])
+            elif fmt == "llamada_altavoz":
+                self.assertTrue(tl["mostrar_telefono"])
+                self.assertTrue(tl["tiene_llamada"])
+                self.assertFalse(tl["vaso_brindis"]["activo"])
+            elif fmt == "brindis_ironico":
+                self.assertFalse(tl["mostrar_telefono"])
+                self.assertTrue(tl["vaso_brindis"]["activo"])
+                self.assertIn("drinking", clips)
+
+    def test_stories_micro_ajustes_pie_story_01_y_top_225_fuente_54_en_story_02(self) -> None:
+        import render_reel_3d_socio
+        html_cta = render_reel_3d_socio._story_html_overlay(
+            modo="cta",
+            kicker="EL SOCIO · SISTEMA ACTIVO",
+            titular="Deja de ser el call center de tu negocio.",
+            palabra_clave="call center",
+            cuerpo="",
+            cta_principal="EL ENLACE ESTÁ EN MI PERFIL",
+            cta_sub="Responde esta historia",
+        )
+        self.assertIn("top: 225px;", html_cta)
+        self.assertIn("font-size: 54px;", html_cta)
+        self.assertEqual(
+            render_reel_3d_socio.STORY_01_PIE_OFICIAL,
+            "Responde A o B en esta historia · Episodio completo en mi perfil",
+        )
+        for g in content_brain.BANCO_GUIONES_3D:
+            self.assertEqual(g["stories"]["story_01"]["cuerpo"], render_reel_3d_socio.STORY_01_PIE_OFICIAL)
+
+    def test_fallback_automatico_cero_usd_y_archivar_atascadas(self) -> None:
+        import llm_router
+        # 1) CONTENT_MODO_CERO_USD=true genera a $0 sin llamar Anthropic y persiste guion_id en BD temporal
+        cfg_cero = {
+            "CONTENT_MODO_CERO_USD": "true",
+            "REELS_REQUIERE_APROBACION": "true",
+            "IG_DAILY_VIDEOS": "2",
+            "IG_DAILY_STORIES": "2",
+        }
+        cerebro = content_brain.CerebroContenido(cfg=cfg_cero, dry_run=False)
+        with mock.patch.object(cerebro.router, "completar", side_effect=AssertionError("no debe llamar API en modo $0")):
+            res_lote = cerebro.planear_y_crear_lote_diario(renderizar=False, max_renders_video=1)
+        self.assertTrue(res_lote["ok"], res_lote)
+        self.assertEqual(res_lote["origen"], "banco_local_cero_usd")
+        self.assertEqual(res_lote["costo_usd"], 0.0)
+        hist = content_brain.leer_historial_reels_3d(limite=10)
+        self.assertIn(res_lote["guion_id"], hist["guion_ids"])
+
+        # 2) Error de saldo en Anthropic cae automáticamente al banco local $0
+        cfg_api = {"ANTHROPIC_API_KEY": "k", "REELS_REQUIERE_APROBACION": "true"}
+        cerebro_fb = content_brain.CerebroContenido(cfg=cfg_api, dry_run=False)
+        with mock.patch.object(
+            cerebro_fb.router, "completar",
+            side_effect=llm_router.ErrorRouterLLM("credit balance is too low"),
+        ):
+            res_fb = cerebro_fb.crear_pieza_del_dia(tipo_forzado="video", renderizar=False)
+        self.assertTrue(res_fb["ok"], res_fb)
+        self.assertEqual(res_fb["origen"], "banco_local_cero_usd")
+        self.assertNotEqual(res_fb["guion_id"], res_lote["guion_id"])
+
+        # 3) --archivar-atascadas marca IDs indicados como 'descartado' en BD aislada
+        id_a = database.enqueue_content(tipo="video", gancho="Vieja atascada A")
+        id_b = database.enqueue_content(tipo="carrusel", gancho="Vieja atascada B")
+        res_arch = ig_publisher.archivar_piezas_atascadas([id_a, id_b], dry_run=False)
+        self.assertTrue(res_arch["ok"])
+        self.assertEqual(len(res_arch["archivadas"]), 2)
+        self.assertEqual(database.get_content(id_a)["estado"], "descartado")
+        self.assertEqual(database.get_content(id_b)["estado"], "descartado")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
 

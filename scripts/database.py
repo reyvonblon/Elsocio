@@ -1255,7 +1255,7 @@ def summarize_silent_sent_batches(*, dias: int = 7) -> list[dict]:
 # NO es `descartado` —nadie la ha tirado— y no puede seguir en `generado` o el ciclo la
 # reintentaría cada quince minutos y llenaría el celular de avisos. Se queda aparcada hasta
 # que Raymond decida: publicarla igual (vuelve a `generado`) o tirarla.
-CONTENT_ESTADOS = ("borrador", "aprobado", "generado", "revision", "publicado", "descartado")
+CONTENT_ESTADOS = ("borrador", "pendiente_aprobacion", "aprobado", "generado", "revision", "publicado", "descartado")
 CONTENT_TIPOS = ("post", "video", "historia", "carrusel")
 
 

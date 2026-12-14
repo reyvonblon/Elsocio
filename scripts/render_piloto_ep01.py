@@ -58,16 +58,21 @@ FILTRO_CINE_NOIR = (
     "noise=alls=4:allf=t+u"
 )
 
-# Guion exacto del Episodio Piloto #1 (texto TTS vs subtítulos visuales limpios)
+# Dirección actoral ágil estilo Lucifer compartida con voz_socio_s5 (atempo suave máx 1.10x)
+DIRECCION_LUCIFER_UNIFICADA = voz_socio_s5.DIRECCION_ACTORAL_EL_SOCIO
+ATEMPO_MAX_LUCIFER = voz_socio_s5.ATEMPO_MAX_SOCIO
+
+# Guion exacto del Episodio Piloto #1 (texto TTS 100% alineado palabra por palabra con subtítulos cortos 3–5 palabras)
+# Cada bloque: (texto_visual, palabra_clave, fraccion_inicio, fraccion_fin)
 GUION_EP01: list[dict[str, Any]] = [
     {
         "id": "01_socio_alo",
         "rol": "socio",
         "texto_tts": "¿Aló? Espero que esto valga interrumpirme el trago.",
         "bloques_sub": [
-            ("¿Aló?", "Aló"),
-            ("Espero que esto valga", "valga"),
-            ("interrumpirme el trago.", "trago"),
+            ("¿Aló?", "Aló", 0.000, 0.275),
+            ("Espero que esto valga", "valga", 0.295, 0.635),
+            ("interrumpirme el trago.", "trago", 0.635, 1.000),
         ],
     },
     {
@@ -78,11 +83,12 @@ GUION_EP01: list[dict[str, Any]] = [
             "y como no alcanzo a responderles se van con la competencia."
         ),
         "bloques_sub": [
-            ("Socio, ayúdame...", "ayúdame"),
-            ("pago pauta todos los días,", "pauta"),
-            ("me escriben clientes", "clientes"),
-            ("y no alcanzo a responderles...", "responderles"),
-            ("se van con la competencia.", "competencia"),
+            ("Socio, ayúdame...", "ayúdame", 0.000, 0.215),
+            ("pago pauta todos los días,", "pauta", 0.221, 0.450),
+            ("me escriben clientes", "clientes", 0.465, 0.612),
+            ("y como no alcanzo", "alcanzo", 0.612, 0.735),
+            ("a responderles, se van", "responderles", 0.735, 0.868),
+            ("con la competencia.", "competencia", 0.868, 1.000),
         ],
     },
     {
@@ -95,15 +101,15 @@ GUION_EP01: list[dict[str, Any]] = [
             "sin rogarte atención."
         ),
         "bloques_sub": [
-            ("Qué ternura...", "ternura"),
-            ("sostén mi vaso.", "vaso"),
-            ("Negocio del 2026", "2026"),
-            ("con libreta del 98.", "98"),
-            ("Mientras tú duermes,", "duermes"),
-            ("mi sistema responde,", "responde"),
-            ("filtra y te deja", "filtra"),
-            ("la cita agendada", "agendada"),
-            ("sin rogarte atención.", "atención"),
+            ("Qué ternura...", "ternura", 0.000, 0.192),
+            ("sostén mi vaso.", "vaso", 0.198, 0.252),
+            ("Tienes negocio del 2026", "2026", 0.256, 0.420),
+            ("operando con libreta del 98.", "98", 0.420, 0.585),
+            ("Mientras tú duermes,", "duermes", 0.590, 0.683),
+            ("mi sistema responde,", "responde", 0.683, 0.758),
+            ("filtra y te deja", "filtra", 0.761, 0.836),
+            ("la cita agendada", "agendada", 0.836, 0.914),
+            ("sin rogarte atención.", "atención", 0.914, 1.000),
         ],
     },
     {
@@ -111,13 +117,16 @@ GUION_EP01: list[dict[str, Any]] = [
         "rol": "socio",
         "texto_tts": (
             "Deja de perseguir leads como si tuvieras tiempo de sobra. "
-            "El enlace está arriba... si todavía quieres salvar tu semana."
+            "El enlace está en mi perfil... si todavía quieres salvar tu semana."
         ),
         "bloques_sub": [
-            ("Deja de perseguir leads", "leads"),
-            ("con tiempo de sobra.", "sobra"),
-            ("El enlace está arriba...", "arriba"),
-            ("si quieres salvar tu semana.", "semana"),
+            ("Deja de perseguir leads", "leads", 0.000, 0.181),
+            ("como si tuvieras", "tuvieras", 0.181, 0.296),
+            ("tiempo de sobra.", "sobra", 0.296, 0.423),
+            ("El enlace está", "enlace", 0.481, 0.580),
+            ("en mi perfil...", "perfil", 0.580, 0.692),
+            ("si todavía quieres", "todavía", 0.727, 0.861),
+            ("salvar tu semana.", "semana", 0.861, 1.000),
         ],
     },
 ]
@@ -141,19 +150,20 @@ def _sintetizar_cliente_telefono(texto: str, out_wav: Path) -> dict[str, Any]:
             texto,
             raw_wav,
             voz="es-CO-SalomeNeural",
-            rate="+6%",
+            rate="+10%",
             pitch="+1Hz",
             filtro="anull",
         )
         if not r_edge.get("ok") or not raw_wav.is_file():
             raise RuntimeError(f"Error sintetizando SalomeNeural: {r_edge}")
 
-        # Recortar silencios muertos y pasar a 48 kHz mono
+        # Recortar silencios muertos (bordes y pausas >180ms) y pasar a 48 kHz mono
         subprocess.run(
             [
                 ff, "-y", "-v", "error", "-i", str(raw_wav),
                 "-af", (
                     "silenceremove=start_periods=1:start_silence=0.04:start_threshold=-44dB,"
+                    "silenceremove=stop_periods=-1:stop_duration=0.18:stop_threshold=-38dB,"
                     "areverse,silenceremove=start_periods=1:start_silence=0.06:start_threshold=-44dB,areverse"
                 ),
                 "-ar", "48000", "-ac", "1", "-c:a", "pcm_s16le", str(clean_wav),
@@ -186,35 +196,56 @@ def _sintetizar_cliente_telefono(texto: str, out_wav: Path) -> dict[str, Any]:
 
 
 def generar_voces_ep01(voces_dir: Path, *, regenerar: bool = False) -> dict[str, dict[str, Any]]:
-    """Genera o reutiliza en caché los 4 WAVs del Episodio Piloto #1."""
+    """Genera o reutiliza en caché los 4 WAVs del Episodio Piloto #1 unificando 03+04 en UNA sola llamada TTS Lucifer."""
     voces_dir.mkdir(parents=True, exist_ok=True)
     res: dict[str, dict[str, Any]] = {}
 
-    for item in GUION_EP01:
+    # 1) Bloque 01 (aprobado v3) y Bloque 02 (SalomeNeural teléfono)
+    for item in GUION_EP01[:2]:
         vid = item["id"]
         dst = voces_dir / f"{vid}.wav"
         if vid == "01_socio_alo" and VOZ_APROBADA_01.is_file() and (regenerar or not dst.is_file()):
             shutil.copy2(VOZ_APROBADA_01, dst)
             res[vid] = {"ok": True, "wav": str(dst), "dur_s": _duracion_wav(dst), "origen": "aprobada_v3_cache"}
             continue
-
         if dst.is_file() and dst.stat().st_size > 8000 and not regenerar:
             res[vid] = {"ok": True, "wav": str(dst), "dur_s": _duracion_wav(dst), "origen": "cache"}
             continue
-
         if item["rol"] == "cliente":
             res[vid] = _sintetizar_cliente_telefono(item["texto_tts"], dst)
         else:
-            r = voz_socio_s5.sintetizar_voz_enceladus(item["texto_tts"], dst, masterizar=True)
+            r = voz_socio_s5.sintetizar_voz_enceladus(
+                item["texto_tts"], dst, direccion=DIRECCION_LUCIFER_UNIFICADA,
+                masterizar=True, normalizar_ritmo=True, max_tempo=ATEMPO_MAX_LUCIFER,
+            )
             if not r.get("ok"):
                 raise RuntimeError(f"Error sintetizando {vid}: {r}")
-            res[vid] = {
-                "ok": True,
-                "wav": str(dst),
-                "dur_s": _duracion_wav(dst),
-                "modelo": r.get("modelo", ""),
-                "origen": r.get("origen", ""),
-            }
+            res[vid] = {"ok": True, "wav": str(dst), "dur_s": _duracion_wav(dst), "origen": str(r.get("origen", ""))}
+
+    # 2) Bloques 03 + 04 consecutivos de El Socio: UNA sola llamada TTS para igualar brillo y ritmo hasta el cierre
+    bloques_consec = GUION_EP01[2:]
+    todos_en_cache = all(
+        (voces_dir / f"{b['id']}.wav").is_file() and (voces_dir / f"{b['id']}.wav").stat().st_size > 8000
+        for b in bloques_consec
+    )
+    if todos_en_cache and not regenerar:
+        for b in bloques_consec:
+            dst = voces_dir / f"{b['id']}.wav"
+            res[b["id"]] = {"ok": True, "wav": str(dst), "dur_s": _duracion_wav(dst), "origen": "cache"}
+        return res
+
+    r_unif = voz_socio_s5.sintetizar_bloques_socio_unificados(
+        [{"id": b["id"], "texto": b["texto_tts"]} for b in bloques_consec],
+        voces_dir,
+        direccion=DIRECCION_LUCIFER_UNIFICADA,
+        target_wps=voz_socio_s5.TARGET_WPS_SOCIO,
+        max_tempo=ATEMPO_MAX_LUCIFER,
+    )
+    if not r_unif.get("ok"):
+        raise RuntimeError(f"Error sintetizando bloques 03+04 unificados: {r_unif}")
+    bloques_out = dict(r_unif.get("bloques") or {})
+    for b in bloques_consec:
+        res[b["id"]] = dict(bloques_out[b["id"]])
     return res
 
 
@@ -225,7 +256,7 @@ def construir_timeline_ep01(voces: dict[str, dict[str, Any]]) -> dict[str, Any]:
     d3 = float(voces["03_socio_libreta98"]["dur_s"])
     d4 = float(voces["04_socio_cta"]["dur_s"])
 
-    # Gancho hablado entrando en 1.26 s (< 1.5 s obligatorios!)
+    # Gancho hablado entrando en 1.26 s (< 1.5 s obligatorios!) — 0.00–4.80s INTACTO
     t1_ini = 1.26
     t1_fin = round(t1_ini + d1, 3)
 
@@ -238,7 +269,7 @@ def construir_timeline_ep01(voces: dict[str, dict[str, Any]]) -> dict[str, Any]:
     t4_ini = round(t3_fin + 0.18, 3)
     t4_fin = round(t4_ini + d4, 3)
 
-    # Cola elegante de 0.85 s tras última palabra para respirar la placa CTA + brindis
+    # Cola elegante de 0.85 s tras última palabra para respirar la placa CTA + brindis con vaso lowball
     t_total = round(t4_fin + 0.85, 3)
     total_frames = int(math.ceil(t_total * FPS))
 
@@ -249,60 +280,64 @@ def construir_timeline_ep01(voces: dict[str, dict[str, Any]]) -> dict[str, Any]:
     f1_ini = _f(t1_ini)
     f1_end_shot = _f(t2_ini) - 1
 
-    # Durante la cliente: 58% primer plano del teléfono pulsando, 42% contraplano reacción de El Socio
+    # Durante la cliente: 56% primer plano del teléfono pulsando, 44% contraplano reacción de El Socio
     t2_react = round(t2_ini + d2 * 0.56, 3)
     f2_ini = _f(t2_ini)
     f2_react = _f(t2_react)
     f2_end_shot = _f(t3_ini) - 1
 
+    # Bloque 03: corte de cámara exacto en "Tienes negocio del 2026 operando con libreta del 98" (~00:14–15)
+    # y retorno a dolly-in en "Mientras tú duermes..." para erradicar planos estáticos largos
     f3_ini = _f(t3_ini)
+    t3_cut1 = round(t3_ini + d3 * 0.256, 3)
+    t3_cut2 = round(t3_ini + d3 * 0.588, 3)
+    f3_cut1 = _f(t3_cut1)
+    f3_cut2 = _f(t3_cut2)
     f3_end_shot = _f(t4_ini) - 1
 
     f4_ini = _f(t4_ini)
 
-    # Placa CTA entra en los últimos 3.6 s (justo en "El enlace está arriba...")
-    t_cta_ini = round(max(t4_ini + d4 * 0.44, t_total - 3.65), 3)
+    # Placa CTA entra justo en "El enlace está en mi perfil..." (~47.5% de 04_socio_cta)
+    t_cta_ini = round(t4_ini + d4 * 0.472, 3)
 
     # Cortes de cámara limpios
     shots = [
-        {"nombre": "01_wide_intro",       "preset": "wide_intro",        "inicio": 1,           "fin": f_phone_cut - 1},
-        {"nombre": "02_phone_ring",       "preset": "phone_ring",        "inicio": f_phone_cut, "fin": f1_ini - 1},
-        {"nombre": "03_socio_hook",       "preset": "socio_medium_open", "inicio": f1_ini,      "fin": f1_end_shot},
-        {"nombre": "04_phone_client",     "preset": "phone_client",      "inicio": f2_ini,      "fin": f2_react - 1},
-        {"nombre": "05_socio_react",      "preset": "socio_react",       "inicio": f2_react,    "fin": f2_end_shot},
-        {"nombre": "06_socio_monologo",   "preset": "socio_dolly_in",    "inicio": f3_ini,      "fin": f3_end_shot},
-        {"nombre": "07_socio_cta_brindis","preset": "socio_cta_brindis", "inicio": f4_ini,      "fin": total_frames},
+        {"nombre": "01_wide_intro",          "preset": "wide_intro",           "inicio": 1,           "fin": f_phone_cut - 1},
+        {"nombre": "02_phone_ring",          "preset": "phone_ring",           "inicio": f_phone_cut, "fin": f1_ini - 1},
+        {"nombre": "03_socio_hook",          "preset": "socio_medium_open",    "inicio": f1_ini,      "fin": f1_end_shot},
+        {"nombre": "04_phone_client",        "preset": "phone_client",         "inicio": f2_ini,      "fin": f2_react - 1},
+        {"nombre": "05_socio_react",         "preset": "socio_react",          "inicio": f2_react,    "fin": f2_end_shot},
+        {"nombre": "06a_socio_monologo_ini", "preset": "socio_medium_open",    "inicio": f3_ini,      "fin": f3_cut1 - 1},
+        {"nombre": "06b_socio_monologo_34",  "preset": "socio_medio_corto_34", "inicio": f3_cut1,     "fin": f3_cut2 - 1},
+        {"nombre": "06c_socio_monologo_fin", "preset": "socio_dolly_in",       "inicio": f3_cut2,     "fin": f3_end_shot},
+        {"nombre": "07_socio_cta_brindis",   "preset": "socio_cta_brindis",    "inicio": f4_ini,      "fin": total_frames},
     ]
 
-    # Coreografía NLA con clips In Place verificados y fundidos suaves (6–7 frames)
+    # Coreografía NLA con clips In Place con movimiento real de manos y crossfades limpios (cero salto en 00:11)
     dur_f1 = max(30, f1_end_shot - f1_ini)
     f1_mid = f1_ini + int(dur_f1 * 0.52)
 
     dur_react = max(24, f2_end_shot - f2_react)
     f2_react_mid = f2_react + int(dur_react * 0.48)
 
-    dur_f3 = max(80, f3_end_shot - f3_ini)
-    f3_s1 = f3_ini
-    f3_s2 = f3_ini + int(dur_f3 * 0.28)
-    f3_s3 = f3_ini + int(dur_f3 * 0.56)
-    f3_s4 = f3_ini + int(dur_f3 * 0.78)
+    f3_s4 = f3_cut2 + max(48, int((f3_end_shot - f3_cut2) * 0.54))
 
     nla = [
         # Pista 0: base respirando todo el episodio (garantiza continuidad sin huecos)
-        {"clip": "idle_terraza",       "track": 0, "inicio": 1,                "fin": total_frames + 8, "blend_in": 0, "blend_out": 0, "extrapolation": "HOLD"},
-        # Turno 1 El Socio: being_cocky -> sarcastic_head_nod
-        {"clip": "being_cocky",        "track": 1, "inicio": max(1, f1_ini-4), "fin": f1_mid + 6,       "blend_in": 6, "blend_out": 6, "extrapolation": "NOTHING"},
-        {"clip": "sarcastic_head_nod", "track": 2, "inicio": f1_mid,           "fin": f1_end_shot + 4,  "blend_in": 6, "blend_out": 6, "extrapolation": "NOTHING"},
-        # Reacción El Socio durante cliente: annoyed_head_shake -> dismissing_gesture
-        {"clip": "annoyed_head_shake", "track": 1, "inicio": max(1, f2_react-4),"fin": f2_react_mid + 6,"blend_in": 6, "blend_out": 6, "extrapolation": "NOTHING"},
-        {"clip": "dismissing_gesture", "track": 2, "inicio": f2_react_mid,     "fin": f2_end_shot + 4,  "blend_in": 6, "blend_out": 6, "extrapolation": "NOTHING"},
-        # Monólogo Lucifer: weight_shift -> being_cocky -> gesto_sobrado -> happy_hand_gesture
-        {"clip": "weight_shift",       "track": 1, "inicio": max(1, f3_s1-4),  "fin": f3_s2 + 6,        "blend_in": 6, "blend_out": 6, "extrapolation": "NOTHING"},
-        {"clip": "being_cocky",        "track": 2, "inicio": f3_s2,            "fin": f3_s3 + 6,        "blend_in": 6, "blend_out": 6, "extrapolation": "NOTHING"},
-        {"clip": "gesto_sobrado",      "track": 1, "inicio": f3_s3,            "fin": f3_s4 + 6,        "blend_in": 6, "blend_out": 6, "extrapolation": "NOTHING"},
-        {"clip": "happy_hand_gesture", "track": 2, "inicio": f3_s4,            "fin": f3_end_shot + 4,  "blend_in": 6, "blend_out": 6, "extrapolation": "NOTHING"},
-        # Remate + CTA: drinking (brindis elegante In Place, 213 frames disponibles)
-        {"clip": "drinking",           "track": 3, "inicio": max(1, f4_ini-4), "fin": total_frames + 8, "blend_in": 7, "blend_out": 0, "extrapolation": "HOLD_FORWARD"},
+        {"clip": "idle_terraza",       "track": 0, "inicio": 1,                "fin": total_frames + 8, "blend_in": 0,  "blend_out": 0,  "extrapolation": "HOLD"},
+        # Turno 1 El Socio (gancho 0.00–4.80s intacto): being_cocky -> sarcastic_head_nod
+        {"clip": "being_cocky",        "track": 1, "inicio": max(1, f1_ini-4), "fin": f1_mid + 6,       "blend_in": 6,  "blend_out": 6,  "extrapolation": "NOTHING"},
+        {"clip": "sarcastic_head_nod", "track": 2, "inicio": f1_mid,           "fin": f1_end_shot + 4,  "blend_in": 6,  "blend_out": 6,  "extrapolation": "NOTHING"},
+        # Reacción El Socio durante cliente: annoyed_head_shake (t1) -> dismissing_gesture (t2, fundido limpio a Bloque 03)
+        {"clip": "annoyed_head_shake", "track": 1, "inicio": max(1, f2_react-4),"fin": f2_react_mid + 8,"blend_in": 6,  "blend_out": 0,  "extrapolation": "NOTHING"},
+        {"clip": "dismissing_gesture", "track": 2, "inicio": f2_react_mid,     "fin": f3_ini + 10,      "blend_in": 8,  "blend_out": 10, "extrapolation": "NOTHING"},
+        # Monólogo Lucifer: 100% animaciones con manos activas desde 00:11 (sin weight_shift ni brazos pegados)
+        {"clip": "gesto_sobrado",      "track": 1, "inicio": f3_ini,           "fin": f3_cut1 + 10,     "blend_in": 0,  "blend_out": 0,  "extrapolation": "NOTHING"},
+        {"clip": "dismissing_gesture", "track": 2, "inicio": f3_cut1,          "fin": f3_cut2 + 10,     "blend_in": 10, "blend_out": 10, "extrapolation": "NOTHING"},
+        {"clip": "happy_hand_gesture", "track": 1, "inicio": f3_cut2,          "fin": f3_s4 + 10,       "blend_in": 0,  "blend_out": 0,  "extrapolation": "NOTHING"},
+        {"clip": "gesto_sobrado2",     "track": 2, "inicio": f3_s4,            "fin": f3_end_shot + 6,  "blend_in": 10, "blend_out": 8,  "extrapolation": "NOTHING"},
+        # Remate + CTA: drinking con vaso lowball (vidrio + whisky ámbar + hielo) emparentado a LeftHand
+        {"clip": "drinking",           "track": 3, "inicio": max(1, f4_ini-4), "fin": max(1, f4_ini-4) + 212, "blend_in": 8,  "blend_out": 0,  "extrapolation": "HOLD_FORWARD"},
     ]
 
     return {
@@ -312,6 +347,11 @@ def construir_timeline_ep01(voces: dict[str, dict[str, Any]]) -> dict[str, Any]:
         "frame_altavoz": _f(1.22),
         "ring_windows": [[2, 15], [17, 28]],
         "t_cta_ini": t_cta_ini,
+        "vaso_brindis": {
+            "activo": True,
+            "frame_inicio": f4_ini,
+            "frame_ref": min(total_frames, f4_ini + 24),
+        },
         "dialogos": [
             {"id": "01_socio_alo",       "rol": "socio",   "wav": "01_socio_alo.wav",       "t_ini": t1_ini, "t_fin": t1_fin, "dur_s": d1, "frame_inicio": f1_ini},
             {"id": "02_cliente_pauta",   "rol": "cliente", "wav": "02_cliente_pauta.wav",   "t_ini": t2_ini, "t_fin": t2_fin, "dur_s": d2, "frame_inicio": f2_ini},
@@ -329,7 +369,7 @@ def construir_timeline_ep01(voces: dict[str, dict[str, Any]]) -> dict[str, Any]:
         "stills_export": {
             "f01_hook.jpg": min(total_frames, f1_ini + 22),
             "f02_cliente.jpg": min(total_frames, f2_ini + 24),
-            "f03_monologo.jpg": min(total_frames, f3_ini + int(dur_f3 * 0.55)),
+            "f03_monologo.jpg": min(total_frames, f3_cut1 + 28),
             "f04_cta.jpg": min(total_frames, total_frames - 24),
         },
     }
@@ -379,15 +419,21 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         if not bloques:
             continue
 
-        pesos = [max(3, len(re.sub(r"\s+", "", txt))) + (4 if ("..." in txt or "." in txt) else 0) for txt, _ in bloques]
+        tiene_fracs = all(len(b) >= 4 for b in bloques)
+        pesos = [max(3, len(re.sub(r"\s+", "", b[0]))) + (4 if ("..." in b[0] or "." in b[0]) else 0) for b in bloques]
         suma = float(sum(pesos)) or 1.0
         cursor = t0
 
-        for idx_b, ((txt, kw), peso) in enumerate(zip(bloques, pesos)):
-            seg_d = dur * (peso / suma)
-            s_ini = cursor
-            s_fin = cursor + seg_d
-            cursor = s_fin
+        for idx_b, (bloque, peso) in enumerate(zip(bloques, pesos)):
+            txt, kw = bloque[0], bloque[1]
+            if tiene_fracs:
+                s_ini = t0 + dur * float(bloque[2])
+                s_fin = t0 + dur * float(bloque[3])
+            else:
+                seg_d = dur * (peso / suma)
+                s_ini = cursor
+                s_fin = cursor + seg_d
+                cursor = s_fin
             # Pequeño respiro de 20 ms entre golpes para lectura nítida
             s_fin_vis = max(s_ini + 0.18, s_fin - (0.02 if idx_b < len(bloques) - 1 else 0.0))
 
@@ -476,12 +522,13 @@ def generar_placa_cta_png(out_png: Path) -> Path:
     text-transform: uppercase;
   }
   .headline {
-    font-size: 46px;
+    font-size: 42px;
     font-weight: 800;
     letter-spacing: -0.02em;
     line-height: 1.08;
     color: #F4F2EC;
     margin-bottom: 12px;
+    white-space: nowrap;
   }
   .headline span {
     color: #D82B36;
@@ -510,7 +557,7 @@ def generar_placa_cta_png(out_png: Path) -> Path:
       <div class="dot"></div>
       <div class="kicker">EL SOCIO &middot; SISTEMA 24/7</div>
     </div>
-    <div class="headline">EL ENLACE ESTÁ <span>ARRIBA &uarr;</span></div>
+    <div class="headline">EL ENLACE ESTÁ <span>EN MI PERFIL</span></div>
     <div class="divider"></div>
     <div class="sub">Responde &middot; Filtra &middot; Agenda citas sin rogarte atención</div>
   </div>
@@ -532,7 +579,7 @@ def generar_placa_cta_png(out_png: Path) -> Path:
 
 
 def mezclar_audio_ep01(timeline: dict[str, Any], voces_dir: Path, out_m4a: Path) -> dict[str, Any]:
-    """Mezcla 4 voces (-14 LUFS) + SFX sincronizados al frame + bajo jazz-noir con ducking automático."""
+    """Mezcla 4 voces (-14 LUFS) + SFX sincronizados al frame + bajo jazz-noir (+3.5 dB) con ducking automático."""
     ff = hp_worker._ffmpeg_local()
     dur_s = float(timeline["total_s"])
     t_cta = float(timeline["t_cta_ini"])
@@ -593,9 +640,9 @@ def mezclar_audio_ep01(timeline: dict[str, Any], voces_dir: Path, out_m4a: Path)
             check=True, capture_output=True, timeout=45,
         )
 
-        # 3) Ducking real del bajo jazz-noir bajo las voces (sidechaincompress) + SFX + Master -14 LUFS
+        # 3) Ducking real del bajo jazz-noir (+3.5 dB sobre 0.19 -> 0.284) bajo voces + SFX + Master -14 LUFS
         fc_master = (
-            f"[0:a]volume=0.19,afade=t=in:st=0:d=0.35,afade=t=out:st={max(0.5, dur_s - 1.2):.3f}:d=1.2[bed];"
+            f"[0:a]volume=0.19,volume=+3.5dB,afade=t=in:st=0:d=0.35,afade=t=out:st={max(0.5, dur_s - 1.2):.3f}:d=1.2[bed];"
             "[2:a]asplit=2[v_main][v_sc];"
             "[bed][v_sc]sidechaincompress=threshold=0.015:ratio=6:attack=45:release=360:makeup=1[bed_duck];"
             "[1:a]volume=0.82[sfx];"
@@ -756,7 +803,7 @@ Write-Output "HP_PILOTO_OK|render_s=$renderSec|vram_post_mb=$vramPost"
 
     res_c = _componer_final_mac(
         out_local, timeline, raw_mp4, ass_local, cta_png, audio_m4a,
-        copiar_desktop=copiar_desktop, limpiar_temporales=True,
+        copiar_desktop=copiar_desktop, limpiar_temporales=True, rig_info=rig_info,
     )
     n_frames = int(timeline["total_frames"])
     dur_s = float(timeline["total_s"])
@@ -789,13 +836,36 @@ def _componer_final_mac(
     *,
     copiar_desktop: bool = True,
     limpiar_temporales: bool = True,
+    rig_info: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Quema subtítulos Cómic Noir (.ass), compone placa CTA Art-Deco con fade-in, mezcla audio y extrae 4 stills."""
+    """Quema subtítulos Cómic Noir (.ass), compone placa CTA Art-Deco con fade-in, mezcla audio y extrae stills."""
     ff = hp_worker._ffmpeg_local()
     final_mp4 = out_local / "piloto_ep01.mp4"
     t_cta = float(timeline["t_cta_ini"])
     dur_s = float(timeline["total_s"])
     ass_esc = str(ass_local).replace("\\", "/").replace(":", "\\:").replace("'", "\\'")
+
+    # 1) Extraer frames 3D LIMPIOS (sin subtítulos ni placa CTA) para Stories derivadas + pico del sorbo
+    clean_stills: dict[str, str] = {}
+    stills_map = dict(timeline.get("stills_export") or {})
+    f_hook_clean = int(stills_map.get("f01_hook.jpg", 53))
+    f_cta_clean = int(stills_map.get("f04_cta.jpg", max(1, int(timeline["total_frames"]) - 24)))
+    vaso_rig = (rig_info or {}).get("vaso_brindis") or {}
+    f_sorbo_pico = int(vaso_rig.get("frame_pico_sorbo") or ((timeline.get("vaso_brindis") or {}).get("frame_inicio", 1) + 92))
+    f_sorbo_pico = max(1, min(int(timeline["total_frames"]), f_sorbo_pico))
+
+    for cname, f_num in (
+        ("clean_f_hook.jpg", f_hook_clean),
+        ("clean_f_cta.jpg", f_cta_clean),
+        ("f_sorbo_pico.jpg", f_sorbo_pico),
+    ):
+        t_st = max(0.0, (int(f_num) - 1) / float(FPS))
+        dst_clean = out_local / cname
+        subprocess.run(
+            [ff, "-y", "-v", "error", "-ss", f"{t_st:.3f}", "-i", str(raw_mp4), "-frames:v", "1", "-q:v", "2", str(dst_clean)],
+            check=True, capture_output=True, timeout=30,
+        )
+        clean_stills[cname] = str(dst_clean)
 
     fc_video = (
         f"[0:v]ass='{ass_esc}'[vsub];"
@@ -839,6 +909,8 @@ def _componer_final_mac(
         "mp4": str(final_mp4),
         "desktop_mp4": desktop_mp4,
         "stills": stills_out,
+        "clean_stills": clean_stills,
+        "frame_pico_sorbo": f_sorbo_pico,
     }
 
 
