@@ -22,3 +22,4 @@ Reglas que se comprueban antes de crear un reel:
 | 7 | 2026-12-01 | primera | empresa | cronologica | tercera | en-accion | zoom | pausado | contraste | autores-autopublicados-amazon | 34 | Publica su libro a medianoche y nadie lo encuentra. |
 | 8 | 2026-12-03 | pregunta | local | resultado-primero | primera | polemica | datos | rapido | giro | herramientas-internas-pymes | 41 | No creo que tu empresa necesite un sistema. |
 | 9 | 2026-12-04 | b2b | independiente | pregunta-respuesta | segunda | pregunta | partido | medio | resumen | contenido-reels-marcas | 42 | ¿Por qué tus últimos reels no se parecen entre ellos? |
+| 10 | 2026-12-13 | comparativo | independiente | comparacion | tercera | confesion | tipografia | pausado | resumen | diseno-grafico-independiente | 81 | Un diseñador entrega el logo y se desaparece del proyecto |
