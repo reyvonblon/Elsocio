@@ -1588,6 +1588,9 @@ HERRAMIENTAS_LUI: list[dict] = [
             "additionalProperties": False,
         },
         "strict": True,
+        "_nodos": ["mac", "s5"],
+        "_externo": False,
+        "_costo": "bajo",
     },
     {
         "name": "obtener_leads_pendientes",
@@ -1607,6 +1610,9 @@ HERRAMIENTAS_LUI: list[dict] = [
             "additionalProperties": False,
         },
         "strict": True,
+        "_nodos": ["mac", "s5"],
+        "_externo": False,
+        "_costo": "bajo",
     },
     {
         "name": "leer_respuestas_recientes",
@@ -1627,6 +1633,13 @@ HERRAMIENTAS_LUI: list[dict] = [
             "additionalProperties": False,
         },
         "strict": True,
+        # Punto 3 (auditoría 2026-12-19): contenido no confiable de terceros (buzón
+        # IMAP real) — debe contaminar el latido igual que `investigar_externo` del
+        # núcleo. Mismo motivo por el que `investigar_externo` es mac-only: la
+        # configuración IMAP vive en el Mac, no en el S5.
+        "_nodos": ["mac"],
+        "_externo": True,
+        "_costo": "red",
     },
     {
         "name": "revisar_borrador",
@@ -1651,6 +1664,9 @@ HERRAMIENTAS_LUI: list[dict] = [
             "additionalProperties": False,
         },
         "strict": True,
+        "_nodos": ["mac", "s5"],
+        "_externo": False,
+        "_costo": "bajo",
     },
     {
         "name": "enviar_correo",
@@ -1669,6 +1685,9 @@ HERRAMIENTAS_LUI: list[dict] = [
             "additionalProperties": False,
         },
         "strict": True,
+        "_nodos": ["mac", "s5"],
+        "_externo": False,
+        "_costo": "red",
     },
     {
         "name": "actualizar_memoria",
@@ -1692,6 +1711,9 @@ HERRAMIENTAS_LUI: list[dict] = [
             "additionalProperties": False,
         },
         "strict": True,
+        "_nodos": ["mac", "s5"],
+        "_externo": False,
+        "_costo": "bajo",
     },
     {
         "name": "llamar_emergencia",
@@ -1712,6 +1734,12 @@ HERRAMIENTAS_LUI: list[dict] = [
             "additionalProperties": False,
         },
         "strict": True,
+        # Confirmado 2026-12-19: `alertas_lui.llamar_emergencia_raymond` llama al binario
+        # `termux-telephony-call`, que solo existe en Termux (S5). Desde el Mac esta
+        # herramienta nunca hace la llamada real (falla con "sin_termux_telephony_call").
+        "_nodos": ["s5"],
+        "_externo": False,
+        "_costo": "red",
     },
     {
         "name": "delegar_a_claude",
@@ -1731,6 +1759,11 @@ HERRAMIENTAS_LUI: list[dict] = [
             "additionalProperties": False,
         },
         "strict": True,
+        # Confirmado por código (`_tool_delegar_a_claude` detecta `presencia_mac.
+        # corriendo_en_s5()` y usa el puente HTTP en ese caso): corre en ambos nodos.
+        "_nodos": ["mac", "s5"],
+        "_externo": False,
+        "_costo": "bajo",
     },
     {
         "name": "actualizar_lead",
@@ -1757,6 +1790,9 @@ HERRAMIENTAS_LUI: list[dict] = [
             "additionalProperties": False,
         },
         "strict": True,
+        "_nodos": ["mac", "s5"],
+        "_externo": False,
+        "_costo": "bajo",
     },
     {
         "name": "consultar_pulso_agencia",
@@ -1771,6 +1807,9 @@ HERRAMIENTAS_LUI: list[dict] = [
             "additionalProperties": False,
         },
         "strict": True,
+        "_nodos": ["mac", "s5"],
+        "_externo": False,
+        "_costo": "bajo",
     },
 ]
 
