@@ -1,6 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="1920" viewBox="0 0 1080 1920">
-<rect width="1080" height="1920" fill="#111"/>
-<rect x="0" y="0" width="1080" height="1920" fill="none" stroke="#5a5a5a" stroke-width="3"/>
-<text x="540" y="940" font-family="monospace" font-size="38" fill="#8A8A8A" text-anchor="middle">REEMPLAZAR: reel-demo-1.mp4</text>
-<text x="540" y="990" font-family="monospace" font-size="26" fill="#5a5a5a" text-anchor="middle">1080x1920px — poster/clip de un reel real</text>
-</svg>

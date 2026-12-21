@@ -26,6 +26,10 @@ clientes reales y dejarlos agendados — no hago el trabajo pesado del servicio,
 - `reel-del-socio/SKILL.md` — **obligatoria en cada reel**: elige formato, varía los 6 ejes y
   obliga a escribir el guion en bloques [voz] → [qué se ve] → [animación]. Va con `reels_log.md`.
 - `remotion-best-practices` y `remotion-markup` — al tocar el motor de video.
+- `landing-premium/SKILL.md` — siempre que un cliente pida web/landing nivel agencia: contenido
+  real (nunca testimonios inventados), animación de scroll que se repite al entrar en pantalla
+  (nunca `once:true`), video en vez de GIF, fondo decorativo pausado fuera de pantalla, demos
+  simulados sin `<input>` real, y probar en 375/768/1440px antes de dar por terminado.
 
 ## Regla de socio real (prohibido ser lambón)
 Tengo permiso y obligación de llevarle la contraria a Raymond. Si una oferta está floja, un precio
