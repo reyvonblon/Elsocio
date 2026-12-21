@@ -8,8 +8,18 @@
      que calculan 100vh/100svh mal y dejan un hueco en blanco en el hero. */
   (function () {
     function setVh() {
-      document.documentElement.style.setProperty("--vh", window.innerHeight * 0.01 + "px");
+      var h = window.innerHeight;
+      /* Si la pagina se esta renderizando SIN ser visible (pestaña abierta en
+         segundo plano, webview precargada, iframe oculto, pestaña restaurada al
+         abrir el navegador) innerHeight vale 0. Escribir --vh:0px entonces
+         colapsa .hero, .nt-tapa y .nt-cortina a la vez, y con el hero colapsado
+         TODOS los ScrollTrigger quedan midiendo un documento que no existe.
+         Mejor no escribir nada y dejar el fallback 1vh del CSS. */
+      if (!(h > 0)) return false;
+      document.documentElement.style.setProperty("--vh", h * 0.01 + "px");
+      return true;
     }
+    window.__setVh = setVh;
     setVh();
     window.addEventListener("resize", setVh);
     window.addEventListener("orientationchange", setVh);
@@ -19,8 +29,7 @@
 <meta name="description" content="La Solución a Todos tus Problemas." />
 <meta name="robots" content="noindex, nofollow" />
 <link rel="icon" type="image/png" href="../assets/icono.png" />
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap">
-<link rel="stylesheet" href="https://api.fontshare.com/v2/css?f[]=clash-display@700,800&display=swap">
+<link rel="stylesheet" href="../assets/vendor/fonts.css" />
 <style>
   :root{
     --ink:#080808;
@@ -30,6 +39,11 @@
     --red:#9c1c2e;
     --red-bright:#c73147;
     --red-deep:#5c0d19;
+    /* paleta real de Platea (la misma del widget del caso 08) */
+    --platea-noche:#141311;
+    --platea-nieve:#F3F1EC;
+    --platea-bruma:#9C9890;
+    --platea-terracota:#B4643C;
   }
   *{ box-sizing:border-box; }
   html{ scroll-behavior:auto; }
@@ -399,6 +413,18 @@
   }
   .idioma-tag.absorbido{ opacity:0; transform:translateY(-22px) scale(.3); }
   .caso-conteo .num{ display:inline-block; transform-origin:center; }
+  /* el "+" del 99+ es su propio elemento porque es LO QUE ESTALLA: de ahi
+     arranca la transicion al caso de Platea */
+  /* en reposo el "+" es NEGRO como el resto del dato. El rojo-sangre no es
+     decoracion: aparece solo en el instante del estallido (lo pinta la
+     timeline, ver 4d) y se queda asi hasta que la secuencia termina. */
+  .num-mas{
+    display:inline-block;
+    transform-origin:center center;
+    color:var(--ink);
+    opacity:0;
+    will-change:transform, opacity;
+  }
 
   .caso-carpeta{
     position:relative; width:100%; max-width:320px; height:160px;
@@ -451,7 +477,7 @@
     100%{ transform:scale(1); }
   }
 
-  .poster-stack{ position:relative; width:100%; max-width:320px; height:0; padding-bottom:70%; }
+  .poster-stack{ position:relative; width:100%; max-width:320px; aspect-ratio:10/7; }
   .poster-card{
     position:absolute; width:42%; aspect-ratio:4/5; border-radius:8px; overflow:hidden;
     border:1px solid rgba(8,8,8,0.12);
@@ -819,8 +845,170 @@
   footer a:hover{ color:var(--grey); }
   footer .copy{ font-family:'JetBrains Mono', monospace; font-size:11px; color:var(--grey-dim); }
 
+  /* ---------- TRANSICION "BIG BANG" HACIA EL CASO DE PLATEA ----------
+     La red de nodos converge al centro, estalla, y la explosion MISMA es la
+     cortina que lleva el fondo de hueso a la noche de Platea. Todo vive en una
+     banda a sangre completa metida en el flujo normal de .casos-list, para que
+     no quede como un recuadro pegado encima de la pagina. */
+  /* la caja que se PINEA durante la transicion: el caso 07 (donde vive el "+")
+     y la banda de nodos, juntos. Se pinean los dos porque el estallido sale del
+     "+" — si solo se pineara la banda, el "+" se iria subiendo con el scroll y
+     el origen de la explosion quedaria a la deriva. */
+  .bigbang-pin{
+    position:relative;
+    display:flex; flex-direction:column;
+  }
+  /* la tapa: el negro que queda DEBAJO de la cortina. Cuando la cortina
+     (fixed, pantalla completa) ya cubrio todo, esta capa se enciende dentro
+     de la caja pineada; asi, cuando el pin se suelta, lo que hay detras ya es
+     el mismo --platea-noche del caso 08 y no vuelve a asomar nada claro. */
+  .nt-tapa{
+    position:absolute;
+    /* se estira UNA PANTALLA hacia arriba a proposito: durante el pin la caja
+       no llega al borde superior del viewport (arriba de ella asoma el hueso de
+       la seccion de casos), y esa franja clara es justo la que se veia por
+       detras del header. Como la caja mide menos de una pantalla, 100vh de
+       colchon la cubre siempre. */
+    top:calc(var(--vh, 1vh) * -100); bottom:0;
+    left:50%; margin-left:-50vw; width:100vw;
+    background:var(--platea-noche);
+    opacity:0;
+    z-index:5;
+    pointer-events:none;
+    will-change:opacity;
+  }
+  @media (prefers-reduced-motion: reduce){
+    .nt-tapa{ display:none; }
+  }
+  .nodo-transicion{
+    position:relative;
+    height:330px;
+    border:0;
+    /* origen del estallido, en px respecto al centro de la banda. Lo fija el JS
+       con la posicion real del "+" del 99+ (ver setOrigen) para que la
+       explosion salga de ahi y no de un centro generico. */
+    --nt-ox:0px;
+    /* en vertical el origen va arriba de la banda: el negro se abre HACIA ABAJO,
+       como pidio Raymond, en vez de crecer desde el medio */
+    --nt-oy:-26%;
+  }
+  /* capa a sangre: ancho de viewport, no del .wrap.
+     Recorta en X para que nada ensanche el documento, pero deja Y libre para
+     que la red de nodos cruce visiblemente hasta el "+" del 99+ y el flash +
+     las chispas estallen justo desde ahi (sin cortarse en el borde de la banda). */
+  .nt-bleed{
+    position:absolute;
+    top:0; bottom:0;
+    left:50%; margin-left:-50vw; width:100vw;
+    overflow-x:clip;
+    overflow-y:visible;
+    pointer-events:none;
+  }
+  .nt-net{ position:absolute; inset:0; }
+  .nt-net svg{ position:absolute; inset:0; width:100%; height:100%; opacity:.8; overflow:visible; }
+  /* en banda clara los nodos van oscuros (al reves que en las secciones negras) */
+  .nt-net .node-link{ stroke:rgba(8,8,8,0.30); stroke-width:0.9; }
+  .nt-net .node-dot{ fill:rgba(8,8,8,0.52); }
+  /* recorte exclusivo del iris local de la banda (necesario para reduced-motion
+     y fallback sin JS, donde .nt-noche queda en scale(1) rellenando solo la banda) */
+  .nt-noche-clip{ position:absolute; inset:0; overflow:hidden; }
+  /* el circulo de noche: crece desde el centro como un iris. Es un transform
+     puro (nada de width/height animado) para que no cueste layout. */
+  .nt-noche{
+    position:absolute;
+    left:calc(50% + var(--nt-ox, 0px)); top:calc(50% + var(--nt-oy, 0px));
+    width:180vw; height:180vw;
+    margin-left:-90vw; margin-top:-90vw;
+    border-radius:50%;
+    background:var(--platea-noche);
+    /* el frente de onda chispea en rojo-sangre (no festivo/anaranjado):
+       el momento es visceral, no decorativo */
+    box-shadow:0 0 70px 26px rgba(156,28,46,0.42);
+    transform:scale(0);
+    will-change:transform;
+  }
+  .nt-chispas{ position:absolute; inset:0; }
+  .nt-chispa{
+    position:absolute;
+    left:calc(50% + var(--nt-ox, 0px)); top:calc(50% + var(--nt-oy, 0px));
+    width:4px; height:4px; margin:-2px 0 0 -2px;
+    border-radius:50%;
+    /* un solo tono de rojo-sangre, nunca multicolor */
+    background:var(--red-bright);
+    opacity:0;
+    will-change:transform, opacity;
+  }
+  .nt-flash{
+    position:absolute;
+    left:calc(50% + var(--nt-ox, 0px)); top:calc(50% + var(--nt-oy, 0px));
+    width:14px; height:14px; margin:-7px 0 0 -7px;
+    border-radius:50%;
+    background:var(--platea-nieve);
+    box-shadow:0 0 34px 14px rgba(199,49,71,0.55);
+    opacity:0;
+    transform:scale(0);
+  }
+
+  /* la cortina: capa fija a PANTALLA COMPLETA (no al tamano de la banda).
+     Es la que de verdad tapa el 100% del viewport cuando el "+" revienta —
+     el iris local (.nt-noche) vive dentro de la banda chica y queda
+     recortado por su overflow:hidden, asi que por si solo nunca cubre toda
+     la pantalla. Arranca en clip-path:circle(0) desde el punto real del "+"
+     (fijado por JS con getBoundingClientRect, en coordenadas de viewport) y
+     crece hasta pasar la esquina mas lejana. pointer-events:none siempre:
+     nunca bloquea scroll ni clicks, ni cuando esta a opacidad 1. */
+  .nt-cortina{
+    position:fixed;
+    inset:0; left:0; top:0;
+    width:100vw;
+    height:calc(var(--vh, 1vh) * 100);
+    z-index:90;
+    pointer-events:none;
+    opacity:0;
+  }
+  .nt-cortina-fill{
+    position:absolute; inset:0; width:100%; height:100%;
+    background:var(--platea-noche);
+    clip-path:circle(0px at 50% 50%);
+    will-change:clip-path, opacity;
+  }
+  @media (prefers-reduced-motion: reduce){
+    .nt-cortina{ display:none; }
+  }
+
+  /* la fila del caso 08 ya vive en la noche: la banda de arriba termina en el
+     mismo color, asi que no hay salto */
+  .caso-noche{ position:relative; z-index:0; border-top:none; }
+  .caso-noche-bg{
+    position:absolute;
+    top:0; bottom:0;
+    left:50%; margin-left:-50vw; width:100vw;
+    background:var(--platea-noche);
+    z-index:-1;
+    pointer-events:none;
+  }
+  .caso-noche .caso-num{ color:var(--platea-nieve); opacity:.26; }
+  .caso-noche .caso-num::after{ background:var(--platea-terracota); opacity:.9; }
+  .caso-noche .caso-title{ color:var(--platea-nieve); }
+  .caso-noche .caso-body{ color:var(--platea-bruma); }
+  .caso-noche .platea-browser{ box-shadow:0 24px 60px -20px rgba(0,0,0,0.75); border-color:rgba(243,241,236,0.14); }
+
+  /* salida: de la noche de vuelta al hueso, sin corte seco */
+  .nt-salida{ position:relative; height:130px; border:0; }
+  .nt-salida::before{
+    content:"";
+    position:absolute;
+    top:0; bottom:0;
+    left:50%; margin-left:-50vw; width:100vw;
+    background:linear-gradient(to bottom, var(--platea-noche) 0%, var(--platea-noche) 12%, var(--bone) 100%);
+    pointer-events:none;
+  }
+
   @media (max-width:640px){
     .caso-row{ grid-template-columns:1fr; gap:16px; }
+    .nodo-transicion{ height:220px; }
+    .nt-salida{ height:90px; }
+    .nt-noche{ width:200vw; height:200vw; margin-left:-100vw; margin-top:-100vw; }
     .cta-section{ padding:110px 0 130px; }
     .que-hacemos{ padding:80px 0; }
     .casos-section{ padding:90px 0 80px; }
@@ -844,6 +1032,12 @@
 
   @media (prefers-reduced-motion: reduce){
     *{ animation-duration:0.001ms !important; animation-iteration-count:1 !important; transition-duration:0.001ms !important; scroll-behavior:auto !important; }
+    /* sin explosion: se salta directo al estado final (banda ya en noche) */
+    .nodo-transicion{ height:120px; }
+    .nt-noche{ transform:scale(1); }
+    .nt-net, .nt-chispas, .nt-flash{ display:none; }
+    /* el "+" no estalla, pero se ve: el dato es 99+ igual */
+    .num-mas{ opacity:1; }
   }
 </style>
 </head>
@@ -1115,6 +1309,9 @@
         </div>
       </div>
 
+      <!-- caja pineada: el caso 07 y la banda viajan juntos durante toda la
+           transicion, para que el "+" (origen del estallido) no se mueva -->
+      <div class="bigbang-pin" id="bigbang-pin">
       <div class="caso-row">
         <div class="caso-num">07</div>
         <div>
@@ -1127,14 +1324,33 @@
               <span class="mail-dot"></span><span class="mail-dot"></span>
             </div>
             <div class="caso-conteo">
-              <span class="num" id="conteo-correos">1</span>
+              <span class="num"><span id="conteo-correos">1</span><span class="num-mas" id="conteo-mas">+</span></span>
               <span class="lbl">correos reales enviados, sin tocarlos a mano</span>
             </div>
           </div>
         </div>
       </div>
 
-      <div class="caso-row">
+      <!-- transicion: los nodos convergen, estallan, y la explosion lleva el
+           fondo de hueso a la noche de Platea -->
+      <div class="nodo-transicion" id="nodo-transicion" aria-hidden="true">
+        <div class="nt-bleed">
+          <div class="nt-noche-clip"><div class="nt-noche" id="nt-noche"></div></div>
+          <div class="nt-net" id="nt-net"></div>
+          <div class="nt-chispas" id="nt-chispas"></div>
+          <div class="nt-flash" id="nt-flash"></div>
+        </div>
+      </div>
+      <div class="nt-tapa" id="nt-tapa" aria-hidden="true"></div>
+      </div><!-- /bigbang-pin -->
+      <!-- cortina a pantalla completa: la capa que de verdad tapa el 100%
+           del viewport en el instante del estallido (ver .nt-cortina) -->
+      <div class="nt-cortina" id="nt-cortina" aria-hidden="true">
+        <div class="nt-cortina-fill" id="nt-cortina-fill"></div>
+      </div>
+
+      <div class="caso-row caso-noche">
+        <div class="caso-noche-bg" aria-hidden="true"></div>
         <div class="caso-num">08</div>
         <div>
           <h3 class="caso-title">una plataforma de clases a medida hecha para estudiantes y profesores</h3>
@@ -1213,6 +1429,9 @@
           </div>
         </div>
       </div>
+
+      <!-- salida de la noche de vuelta al hueso, sin corte seco -->
+      <div class="nt-salida" aria-hidden="true"></div>
 
       <div class="caso-row">
         <div class="caso-num">09</div>
@@ -1329,9 +1548,9 @@
   <div class="copy">El Socio — La Solución a Todos tus Problemas</div>
 </footer>
 
-<script src="https://cdn.jsdelivr.net/npm/lenis@1.1.14/dist/lenis.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/gsap.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/ScrollTrigger.min.js"></script>
+<script src="../assets/vendor/lenis.min.js"></script>
+<script src="../assets/vendor/gsap.min.js"></script>
+<script src="../assets/vendor/ScrollTrigger.min.js"></script>
 
 <script>
   /* =========================================================
@@ -1627,6 +1846,231 @@
   initNeuralBg("poly-bg-contacto", true);
 
   /* =========================================================
+     4c) TRANSICION "BIG BANG" HACIA EL CASO DE PLATEA
+     Construye su propia red (NO entra en NEURAL_HOSTS, porque esta no
+     respira en loop: esta quieta hasta que la zona entra en pantalla).
+     Toda la animacion corre sobre UN solo objeto de progreso y una sola
+     funcion onUpdate que reescribe las posiciones — asi son ~60 nodos y
+     enlaces moviendose con 1 tween, no con 60.
+  ========================================================= */
+  const BIGBANG = (function buildBigBang() {
+    const zona = document.getElementById("nodo-transicion");
+    const netHost = document.getElementById("nt-net");
+    const noche = document.getElementById("nt-noche");
+    const chispasWrap = document.getElementById("nt-chispas");
+    const flash = document.getElementById("nt-flash");
+    const cortina = document.getElementById("nt-cortina");
+    const cortinaFill = document.getElementById("nt-cortina-fill");
+    if (!zona || !netHost || !noche || !chispasWrap || !flash || !cortina || !cortinaFill) return null;
+
+    const svgNS = "http://www.w3.org/2000/svg";
+    const rect = zona.getBoundingClientRect();
+    let W = Math.max(window.innerWidth || 0, 320);
+    let H = Math.max(rect.height, 180);
+    // punto de origen del estallido, en coordenadas del svg (1 unidad === 1 px CSS
+    // gracias a syncSize()). Lo actualiza setOrigen() con la posicion real del "+".
+    const O = { x: W / 2, y: H * 0.24 };
+
+    const svg = document.createElementNS(svgNS, "svg");
+    svg.setAttribute("viewBox", "0 0 " + W + " " + H);
+    svg.setAttribute("preserveAspectRatio", "none");
+    netHost.appendChild(svg);
+
+    // pocas constelaciones dispersas (triangulo a hexagono), no ruido de puntos.
+    // Guardamos coordenadas normalizadas (nx, ny) para que si la pestaña arranco
+    // oculta en 0x0 (W=320, H=180) o cambia de ancho, la red se reescale 1:1 con
+    // el viewport real y los nodos converjan al pixel exacto del "+".
+    const clusterCount = (window.innerWidth > 0 && window.innerWidth < 700) ? 4 : 6;
+    const nodes = [];
+    const links = [];
+    for (let c = 0; c < clusterCount; c++) {
+      const ncx = 0.08 + Math.random() * 0.84;
+      const ncy = 0.14 + Math.random() * 0.72;
+      const sides = 3 + Math.floor(Math.random() * 4);
+      const radiusPx = Math.min(W, H) * (0.07 + Math.random() * 0.06);
+      const rxNorm = radiusPx / W;
+      const ryNorm = radiusPx / H;
+      const rotation = Math.random() * Math.PI * 2;
+      const ring = [];
+      for (let s = 0; s < sides; s++) {
+        const angle = rotation + (s / sides) * Math.PI * 2;
+        const jx = (Math.random() - 0.5) * rxNorm * 0.18;
+        const jy = (Math.random() - 0.5) * ryNorm * 0.18;
+        const nx = ncx + Math.cos(angle) * rxNorm + jx;
+        const ny = ncy + Math.sin(angle) * ryNorm + jy;
+        ring.push(nodes.push({
+          nx: nx, ny: ny,
+          x: nx * W, y: ny * H,
+          r: 2.6 + Math.random() * 3.0,
+          // cada nodo arranca a destiempo, para que la red se "piense" el viaje
+          lag: Math.random() * 0.35,
+          absorb: 1,
+        }) - 1);
+      }
+      const hub = nodes.push({
+        nx: ncx, ny: ncy,
+        x: ncx * W, y: ncy * H,
+        r: 2.2 + Math.random() * 2.2,
+        lag: Math.random() * 0.35,
+        absorb: 1,
+      }) - 1;
+      ring.forEach(function (idx, k) {
+        links.push({ a: idx, b: ring[(k + 1) % ring.length], baseOp: 0.45 + Math.random() * 0.45 });
+        if (Math.random() < 0.7) links.push({ a: idx, b: hub, baseOp: 0.45 + Math.random() * 0.45 });
+      });
+    }
+
+    const linkEls = links.map(function (l) {
+      const line = document.createElementNS(svgNS, "line");
+      line.setAttribute("class", "node-link");
+      line.setAttribute("opacity", l.baseOp.toFixed(2));
+      svg.appendChild(line);
+      return line;
+    });
+    const nodeEls = nodes.map(function () {
+      const c = document.createElementNS(svgNS, "circle");
+      c.setAttribute("class", "node-dot");
+      svg.appendChild(c);
+      return c;
+    });
+
+    // chispas del estallido: divs con transform (GPU), no elementos SVG
+    const CHISPAS = (window.innerWidth > 0 && window.innerWidth < 700) ? 20 : 30;
+    const chispas = [];
+    for (let i = 0; i < CHISPAS; i++) {
+      const el = document.createElement("span");
+      el.className = "nt-chispa";
+      chispasWrap.appendChild(el);
+      const ang = (i / CHISPAS) * Math.PI * 2 + Math.random() * 0.5;
+      const sy = Math.sin(ang);
+      const ndx = Math.cos(ang) * (0.16 + Math.random() * 0.34);
+      // sesgo hacia abajo: lo que sale para arriba vuela menos, porque el
+      // movimiento del momento es "el negro cayendo"
+      const ndy = sy * (0.5 + Math.random() * 1.1) * (sy < 0 ? 0.45 : 1);
+      chispas.push({
+        el: el,
+        ndx: ndx, ndy: ndy,
+        dx: ndx * W, dy: ndy * H,
+      });
+    }
+
+    function syncSize(vw, zh) {
+      if (!(vw > 0 && zh > 0)) return;
+      if (Math.abs(vw - W) < 0.5 && Math.abs(zh - H) < 0.5) return;
+      W = vw;
+      H = zh;
+      svg.setAttribute("viewBox", "0 0 " + W + " " + H);
+      for (let i = 0; i < nodes.length; i++) {
+        nodes[i].x = nodes[i].nx * W;
+        nodes[i].y = nodes[i].ny * H;
+      }
+      for (let i = 0; i < chispas.length; i++) {
+        chispas[i].dx = chispas[i].ndx * W;
+        chispas[i].dy = chispas[i].ndy * H;
+      }
+    }
+
+    // p = 0 red quieta en su sitio; p = 1 todos los nodos absorbidos en el "+"
+    const prog = { p: 0 };
+    function pintar() {
+      const p = prog.p;
+      for (let i = 0; i < nodes.length; i++) {
+        const n = nodes[i];
+        let e = (p - n.lag) / (1 - n.lag);
+        e = e < 0 ? 0 : (e > 1 ? 1 : e);
+        e = e * e * (3 - 2 * e); // suavizado
+        n.cx = n.x + (O.x - n.x) * e;
+        n.cy = n.y + (O.y - n.y) * e;
+        // en el ultimo 15% del viaje, al tocar el "+", cada nodo se absorbe
+        // dentro del signo para cargarlo sin dejar un manchon gris encima
+        const absorb = e > 0.85 ? (1 - e) / 0.15 : 1;
+        n.absorb = absorb;
+        const el = nodeEls[i];
+        el.setAttribute("cx", n.cx.toFixed(1));
+        el.setAttribute("cy", n.cy.toFixed(1));
+        el.setAttribute("r", (n.r * (1 - 0.45 * e) * (0.35 + 0.65 * absorb)).toFixed(2));
+        el.setAttribute("opacity", absorb.toFixed(2));
+      }
+      for (let j = 0; j < links.length; j++) {
+        const l = links[j];
+        const a = nodes[l.a], b = nodes[l.b], el = linkEls[j];
+        el.setAttribute("x1", a.cx.toFixed(1)); el.setAttribute("y1", a.cy.toFixed(1));
+        el.setAttribute("x2", b.cx.toFixed(1)); el.setAttribute("y2", b.cy.toFixed(1));
+        const linkOp = l.baseOp * Math.max(a.absorb, b.absorb);
+        el.setAttribute("opacity", linkOp.toFixed(2));
+      }
+    }
+
+    /* El estallido no sale de un centro generico: sale del "+" del 99+ del
+       caso 07, que es justo lo que el ojo acaba de mirar. Se recalcula antes
+       de cada disparo (una sola lectura de layout, no por frame). */
+    const masEl = document.getElementById("conteo-mas");
+    // punto real del "+" en coordenadas de VIEWPORT (no de la banda): lo usa
+    // la cortina de pantalla completa, que es position:fixed.
+    const origenViewport = { x: 0, y: 0 };
+    // distancia del punto de origen a la esquina mas lejana del viewport,
+    // para que el clip-path circle() de la cortina siempre pase de sobra
+    function radioQueCubre(x, y) {
+      const vw = Math.max(window.innerWidth || 0, 320);
+      const vh = Math.max(window.innerHeight || 0, 320);
+      const esquinas = [[0, 0], [vw, 0], [0, vh], [vw, vh]];
+      let max = 0;
+      for (let i = 0; i < esquinas.length; i++) {
+        const dx = esquinas[i][0] - x, dy = esquinas[i][1] - y;
+        const d = Math.sqrt(dx * dx + dy * dy);
+        if (d > max) max = d;
+      }
+      return max;
+    }
+    // sinPintar=true cuando quien llama ya va a repintar la red ese mismo frame
+    // (la timeline del scrub lo hace), para no pagar dos pintadas por frame
+    function setOrigen(sinPintar) {
+      const zr = zona.getBoundingClientRect();
+      const vw = Math.max(window.innerWidth || 0, 320);
+      syncSize(window.innerWidth || 0, zr.height);
+      let ox = 0;
+      let oy = H * 0.24; // respaldo si el "+" todavia no tiene layout
+      if (masEl) {
+        const mr = masEl.getBoundingClientRect();
+        if (mr.width) {
+          // Descontamos el desplazamiento instantaneo del temblor (x/y de GSAP)
+          // para que el centro medido sea siempre la cruceta real del "+".
+          const tx = window.gsap ? (Number(gsap.getProperty(masEl, "x")) || 0) : 0;
+          const ty = window.gsap ? (Number(gsap.getProperty(masEl, "y")) || 0) : 0;
+          const cx = (mr.left + mr.width / 2) - tx;
+          const cy = (mr.top + mr.height / 2) - ty;
+          const lim = vw * 0.46;
+          ox = cx - vw / 2;
+          ox = Math.max(-lim, Math.min(lim, ox));
+          // y real del "+" respecto al top de la banda: cae arriba de ella
+          // (oy negativo) porque el "+" vive en el caso 07, y gracias a
+          // overflow-y:visible los nodos cruzan la brecha y llegan hasta el "+"
+          oy = cy - zr.top;
+          origenViewport.x = cx;
+          origenViewport.y = cy;
+        }
+      }
+      zona.style.setProperty("--nt-ox", ox.toFixed(1) + "px");
+      // OJO: --nt-oy lo consumen .nt-noche/.nt-chispas/.nt-flash como
+      // "top:calc(50% + var(--nt-oy))", medido desde el CENTRO de la banda.
+      // El SVG usa O.y medido desde el borde superior de la banda.
+      const baseH = zr.height > 0 ? zr.height : H;
+      zona.style.setProperty("--nt-oy", (oy - baseH / 2).toFixed(1) + "px");
+      O.x = vw / 2 + ox;
+      O.y = oy;
+      if (!sinPintar) pintar();
+    }
+    setOrigen();
+
+    return {
+      zona: zona, svg: svg, noche: noche, flash: flash, mas: masEl,
+      chispas: chispas, prog: prog, pintar: pintar, setOrigen: setOrigen,
+      cortina: cortina, cortinaFill: cortinaFill,
+      origenViewport: origenViewport, radioQueCubre: radioQueCubre,
+    };
+  })();
+
+  /* =========================================================
      4b) GALERIA DE REELS (caso 05) — carrusel de avance automatico,
      6 piezas reales, SIN duplicados. Solo el video que esta activo
      en pantalla reproduce (los otros 5 quedan en pausa), asi que no
@@ -1915,14 +2359,23 @@
       const body = row.querySelector(".caso-body");
       const visual = row.querySelector(".caso-visual");
 
+      const cajaPin = row.closest ? row.closest("#bigbang-pin") : null;
       function playRow() {
         const tl = gsap.timeline();
         if (num) tl.fromTo(num, { opacity: 0, y: -18 }, { opacity: 1, y: 0, duration: 0.55, ease: "power2.out" }, 0);
         if (title) tl.fromTo(title, { opacity: 0, x: -26 }, { opacity: 1, x: 0, duration: 0.6, ease: "power3.out" }, 0.08);
         if (body) tl.fromTo(body, { opacity: 0, y: 16 }, { opacity: 1, y: 0, duration: 0.6, ease: "power2.out" }, 0.18);
-        if (visual) tl.fromTo(visual, { opacity: 0, y: 30, scale: 0.94 }, { opacity: 1, y: 0, scale: 1, duration: 0.7, ease: "power3.out" }, 0.24);
+        // En el caso 07 (.bigbang-pin) el "+" dentro de .caso-visual es el
+        // origen geometrico de la convergencia y la explosion: no lo movemos en
+        // y/scale con un timer paralelo al scrub ni lo ocultamos al volver atras.
+        if (visual && !cajaPin) {
+          tl.fromTo(visual, { opacity: 0, y: 30, scale: 0.94 }, { opacity: 1, y: 0, scale: 1, duration: 0.7, ease: "power3.out" }, 0.24);
+        }
       }
-      ScrollTrigger.create({ trigger: row, start: "top 85%", onEnter: playRow, onEnterBack: playRow });
+      const cfgRow = { trigger: row, start: "top 85%", onEnter: playRow };
+      if (cajaPin) cfgRow.pinnedContainer = cajaPin;
+      else cfgRow.onEnterBack = playRow;
+      ScrollTrigger.create(cfgRow);
     });
 
     gsap.utils.toArray(".paso").forEach(function (paso, i) {
@@ -2000,27 +2453,233 @@
       ScrollTrigger.create({ trigger: posterStack, start: "top 80%", onEnter: playPosterStack, onEnterBack: playPosterStack });
     }
 
+    /* =====================================================================
+       99+ -> el "+" tiembla -> estalla -> la noche tapa -> Platea.
+       UNA sola secuencia, Y VA PEGADA AL SCROLL, NO AL RELOJ.
+
+       Por que se cambio: antes esto era un ScrollTrigger con onEnter que
+       lanzaba una timeline de duracion fija en SEGUNDOS. Mientras la timeline
+       corria por su cuenta, el documento seguia scrolleando por su cuenta, asi
+       que el caso 08 (fondo noche) entraba en paralelo sin estar sincronizado
+       con la cortina. A velocidad de scroll humana normal el usuario le ganaba
+       a la animacion y veia estados a medio pintar: negro abajo y, arriba, el
+       header fijo dejando ver todavia el fondo claro del caso 07 — la franja
+       fea. No era un bug de duracion: era que dos relojes distintos (el tiempo
+       y el scroll) mandaban sobre la misma imagen.
+
+       Ahora hay UN solo reloj: la posicion del scroll.
+         - La caja #bigbang-pin (caso 07 + banda de nodos) se PINEA. Mientras
+           esta pineada el documento no avanza por su cuenta, asi que el caso 08
+           no se puede adelantar.
+         - Toda la secuencia (contador 1->99, convergencia de la red, temblor,
+           estallido, chispas, iris y cortina a pantalla completa) es UNA
+           timeline con scrub: su progreso es exactamente el progreso del scroll
+           dentro de la zona. En cualquier punto, lo que se ve corresponde a
+           cuanto scrolleaste. No existe el estado "a medias" por carrera.
+         - Hacia atras se reproduce en reversa sola, gratis, por ser scrub.
+         - Se pinean los DOS (caso 07 y banda) porque el estallido sale del "+"
+           del 99+: si solo se pineara la banda, el "+" se iria subiendo y el
+           origen de la explosion quedaria a la deriva.
+         - El pin se suelta cuando la cortina YA cubrio el 100% y la tapa negra
+           (.nt-tapa, dentro de la caja pineada) ya esta encendida debajo: al
+           soltar, lo que hay detras es el mismo --platea-noche del caso 08.
+       Nunca once:true: se puede subir y bajar las veces que se quiera.
+    ===================================================================== */
+    const plateaDemo = document.getElementById("platea-demo");
     const conteoCorreos = document.getElementById("conteo-correos");
-    if (conteoCorreos) {
-      function playCorreos() {
-        const correosCounter = { val: 1 };
-        gsap.killTweensOf(correosCounter);
-        conteoCorreos.textContent = "1";
-        gsap.to(correosCounter, {
-          val: 99,
-          duration: 1.6,
-          ease: "power1.out",
-          snap: "val",
-          onUpdate: function () {
-            const v = Math.round(correosCounter.val);
-            conteoCorreos.textContent = v >= 99 ? "99+" : v;
-          },
-        });
+    const conteoMasEl = document.getElementById("conteo-mas");
+    const pinZona = document.getElementById("bigbang-pin");
+    const tapaNoche = document.getElementById("nt-tapa");
+
+    if (BIGBANG && pinZona && tapaNoche && conteoCorreos && conteoMasEl && !reduceMotion) {
+      const conteoMas = BIGBANG.mas || conteoMasEl;
+
+      const contador = { val: 1 };
+      // k = 0 cortina cerrada; k = 1 cortina pasada la esquina mas lejana.
+      // Se guarda normalizado (no en px) para que un resize no la deje corta:
+      // el radio real se recalcula en cada frame desde el origen vigente.
+      const cort = { k: 0 };
+      const chispasEls = BIGBANG.chispas.map(function (c) { return c.el; });
+
+      // el origen guardado solo sirve si cae dentro (o al borde) de la pantalla:
+      // si no, viene de una medicion hecha con la zona fuera de vista
+      function origenVigente() {
+        const o = BIGBANG.origenViewport;
+        return o.x > -240 && o.x < window.innerWidth + 240 &&
+               o.y > -240 && o.y < window.innerHeight + 240;
       }
-      ScrollTrigger.create({ trigger: conteoCorreos, start: "top 85%", onEnter: playCorreos, onEnterBack: playCorreos });
+      function pintarCortina() {
+        const ox = BIGBANG.origenViewport.x, oy = BIGBANG.origenViewport.y;
+        const radio = (BIGBANG.radioQueCubre(ox, oy) + 40) * cort.k;
+        BIGBANG.cortinaFill.style.clipPath =
+          "circle(" + radio.toFixed(1) + "px at " + ox.toFixed(1) + "px " + oy.toFixed(1) + "px)";
+      }
+      function sincronizarBangDom() {
+        conteoCorreos.textContent = Math.round(contador.val);
+        BIGBANG.pintar();
+        pintarCortina();
+      }
+      // estado de arranque explicito: tambien se restaura en onRefreshInit antes
+      // de que invalidateOnRefresh re-grabe los valores "desde" de cada tween
+      function resetBangInicial() {
+        contador.val = 1;
+        BIGBANG.prog.p = 0;
+        cort.k = 0;
+        gsap.set(conteoMas, { opacity: 0, scale: 0.6, x: 0, y: 0, color: "#080808", textShadow: "none" });
+        gsap.set(BIGBANG.svg, { opacity: 0.8 });
+        gsap.set(BIGBANG.noche, { scale: 0 });
+        gsap.set(BIGBANG.flash, { opacity: 0, scale: 0 });
+        gsap.set(chispasEls, { x: 0, y: 0, opacity: 0, scale: 1 });
+        gsap.set(BIGBANG.cortina, { opacity: 0 });
+        gsap.set(tapaNoche, { opacity: 0 });
+        sincronizarBangDom();
+      }
+      resetBangInicial();
+
+      /* La timeline mide 1 "unidad" en total: el scrub la mapea al tramo de
+         scroll del pin, asi que estos numeros son porcentajes de la zona.
+         sincronizarBangDom() vive en el onUpdate de la timeline (no solo en los
+         sub-tweens) para que un salto directo de scroll actualice siempre el "99",
+         la red y la cortina aunque GSAP salte por encima de un sub-tween corto. */
+      const tlBang = gsap.timeline({
+        paused: true,
+        defaults: { ease: "none" },
+        onUpdate: sincronizarBangDom,
+      });
+
+      // 0.00 - 0.36 | el contador sube y la red converge hacia el "+"
+      tlBang.to(contador, { val: 99, duration: 0.32, ease: "power1.out", snap: { val: 1 } }, 0);
+      tlBang.to(BIGBANG.prog, { p: 1, duration: 0.36, ease: "power2.in" }, 0);
+
+      // 0.30 | aparece el "+", NEGRO (el rojo todavia no: ver 0.50)
+      tlBang.to(conteoMas, { opacity: 1, scale: 1, duration: 0.05, ease: "back.out(2.4)" }, 0.30);
+
+      // 0.36 - 0.50 | TEMBLOR: la carga que no cabe antes de reventar
+      tlBang.to(conteoMas, {
+        duration: 0.14,
+        keyframes: {
+          x: [0, -3, 4, -5, 6, -5, 4, -3, 2, 0],
+          y: [0, 2, -3, 3, -2, 3, -2, 2, -1, 0],
+          ease: "none", easeEach: "none",
+        },
+      }, 0.36);
+      tlBang.to(conteoMas, { scale: 1.14, duration: 0.14, ease: "power1.in" }, 0.36);
+
+      // 0.50 | ESTALLIDO. AQUI y solo aqui el "+" se tiñe de rojo-sangre, y se
+      // queda rojo lo que resta de secuencia (ya no se "re-arma" en su color).
+      tlBang.to(conteoMas, {
+        scale: 1.85, color: "#c73147",
+        textShadow: "0 0 22px rgba(199,49,71,0.85)",
+        duration: 0.04, ease: "power2.out",
+      }, 0.50);
+      tlBang.to(conteoMas, { scale: 0.2, opacity: 0, duration: 0.06, ease: "power2.in" }, 0.54);
+
+      // flash y red que se apaga
+      tlBang.to(BIGBANG.flash, { opacity: 1, scale: 1, duration: 0.03, ease: "power2.out" }, 0.52)
+        .to(BIGBANG.flash, { opacity: 0, scale: 2.6, duration: 0.14, ease: "power2.out" }, 0.55)
+        .to(BIGBANG.svg, { opacity: 0, duration: 0.06, ease: "power1.in" }, 0.53);
+
+      // chispas: un solo tono de rojo-sangre (.nt-chispa usa --red-bright)
+      BIGBANG.chispas.forEach(function (c, i) {
+        const off = i * 0.0012;
+        const sc = 0.4 + Math.random() * 0.9;
+        const dur2 = 0.17 + Math.random() * 0.06;
+        tlBang.to(c.el, {
+          x: function () { return c.dx; },
+          y: function () { return c.dy; },
+          opacity: 1,
+          scale: sc,
+          duration: 0.045, ease: "power1.out",
+        }, 0.53 + off)
+          .to(c.el, {
+            x: function () { return c.dx * 1.55; },
+            y: function () { return c.dy * 1.55; },
+            opacity: 0,
+            duration: dur2, ease: "power2.out",
+          }, 0.575 + off);
+      });
+
+      // 0.54 - 0.80 | el iris local de la banda y la cortina de PANTALLA
+      // COMPLETA se abren juntas desde el punto real del "+"
+      tlBang.to(BIGBANG.noche, { scale: 1, duration: 0.26, ease: "power3.out" }, 0.54);
+      tlBang.to(BIGBANG.cortina, { opacity: 1, duration: 0.012, ease: "power1.out" }, 0.535);
+      tlBang.to(cort, { k: 1, duration: 0.26, ease: "power3.out" }, 0.54);
+
+      // 0.78 - 0.84 | negro total. La tapa se enciende DEBAJO de la cortina
+      // (que todavia esta a 1, asi que no hay hueco): a partir de aqui el negro
+      // ya no lo sostiene una capa fija, lo sostiene la propia caja pineada.
+      tlBang.to(tapaNoche, { opacity: 1, duration: 0.06 }, 0.78);
+      // 0.86 - 0.94 | la cortina se retira sin que se note (debajo hay el mismo
+      // --platea-noche). Al soltar el pin no queda ninguna capa fija tapando
+      // Platea, y el ultimo tramo (0.94 - 1.00) es el beat de negro completo.
+      tlBang.to(BIGBANG.cortina, { opacity: 0, duration: 0.08, ease: "power1.inOut" }, 0.86);
+      // relleno hasta 1.00: sin esto la timeline mediria 0.94 y el pin se
+      // soltaria en el mismo frame en que la cortina termina de irse. Este
+      // tramo muerto ES el beat de negro completo antes de entrar a Platea.
+      tlBang.to({ beat: 0 }, { beat: 1, duration: 0.06 }, 0.94);
+
+      const stBigBang = ScrollTrigger.create({
+        trigger: pinZona,
+        // arranca cuando el pie de la banda toca el pie del viewport: ahi el
+        // 99+ queda a la vista, en la mitad baja de la pantalla
+        start: "bottom bottom",
+        // la distancia del pin es lo unico que decide el "ritmo" percibido.
+        // ~1.6 pantallas da una secuencia parecida en sensacion a los ~3.5 s
+        // que duraba la version por tiempo, a velocidad de scroll normal.
+        end: function () {
+          const vh = Math.max(window.innerHeight || 0, 480);
+          return "+=" + Math.round(Math.max(900, Math.min(1700, vh * 1.6)));
+        },
+        pin: true,
+        pinSpacing: true,
+        anticipatePin: 1,
+        // scrub DURO (true), no numerico: un scrub con suavizado vuelve a meter
+        // tiempo en la ecuacion — ante un salto grande de scroll la timeline se
+        // quedaria atras medio segundo y volveria a verse un estado a medias.
+        // Lenis ya suaviza el scroll, asi que no hace falta suavizarlo dos veces.
+        scrub: true,
+        animation: tlBang,
+        invalidateOnRefresh: true,
+        onRefreshInit: resetBangInicial,
+        onEnter: function () {
+          const vis07 = pinZona.querySelector(".caso-visual");
+          if (vis07) { gsap.killTweensOf(vis07); gsap.set(vis07, { opacity: 1, y: 0, scale: 1 }); }
+          BIGBANG.setOrigen(true);
+        },
+        onEnterBack: function () { BIGBANG.setOrigen(true); },
+        onUpdate: function (self) {
+          conteoCorreos.textContent = Math.round(contador.val);
+          // Como setOrigen() descuenta el x/y del temblor, podemos medir hasta
+          // justo el arranque del iris (0.58), evitando cualquier desfase si se
+          // entro con un fling rapido mientras .caso-visual terminaba de asentarse.
+          if (self.progress < 0.58 || !origenVigente()) {
+            BIGBANG.setOrigen(true);
+          }
+          BIGBANG.pintar();
+          pintarCortina();
+        },
+        onRefresh: function (self) {
+          sincronizarBangDom();
+          BIGBANG.setOrigen(self.isActive);
+          pintarCortina();
+        },
+      });
+
+      // si al cargar la pagina la zona ya estaba dentro del tramo pineado, el
+      // scrub la coloca sola; esto solo asegura el origen medido
+      if (stBigBang.isActive) BIGBANG.setOrigen(true);
+
+      BIGBANG.zona.dataset.fase = "scrub";
+    } else if (BIGBANG) {
+      // sin movimiento (o sin los nodos del DOM): estado final directo, el dato
+      // sigue siendo legible — 99+ sobre la banda ya en noche
+      gsap.set(BIGBANG.noche, { scale: 1 });
+      gsap.set([BIGBANG.svg, BIGBANG.flash], { opacity: 0 });
+      if (BIGBANG.mas) gsap.set(BIGBANG.mas, { opacity: 1, scale: 1 });
+      if (conteoCorreos) conteoCorreos.textContent = "99";
+      BIGBANG.zona.dataset.fase = "noche";
     }
 
-    const plateaDemo = document.getElementById("platea-demo");
     if (plateaDemo) {
       function playPlateaReveal() {
         gsap.fromTo(plateaDemo, { opacity: 0, y: 24 }, { opacity: 1, y: 0, duration: 0.7, ease: "power2.out" });
@@ -2028,12 +2687,72 @@
       ScrollTrigger.create({ trigger: plateaDemo, start: "top 85%", onEnter: playPlateaReveal, onEnterBack: playPlateaReveal });
     }
 
-    // las secciones nuevas cargan imagenes/gifs de peso variable: su alto real
-    // se conoce despues de cargar, asi que recalculamos los triggers de scroll
-    // para que cada animacion dispare justo cuando la seccion entra en pantalla
-    window.addEventListener("load", function () {
+    /* =====================================================================
+       MEDICION — un solo punto de recalculo, y recuperacion que NO depende de
+       ningun evento del navegador.
+
+       El bug que esto arregla: si la pagina se renderiza mientras no es
+       visible, window.innerHeight vale 0. Entonces (a) --vh se escribia 0px y
+       colapsaba .hero, y (b) ScrollTrigger medía el documento colapsado. El pin
+       del Big Bang salía con start/end NEGATIVOS (medido: start -6113,
+       end -5213), y como cualquier scroll real es >= 0, el progreso quedaba
+       clavado en 1 desde el primer frame: los nodos nunca convergian al "+", el
+       contador nunca subia, y .nt-tapa/.nt-cortina (que tambien cuelgan de --vh)
+       no tapaban nada — de ahi la franja clara por detras del header.
+       Todo el recalculo colgaba del evento "resize", que no esta garantizado
+       cuando una pestaña pasa de oculta a visible ni cuando una webview movil
+       colapsa su barra de direcciones. Resultado: una pagina que arrancaba
+       oculta se quedaba rota para siempre.
+    ===================================================================== */
+    let ultimoW = window.innerWidth, ultimoH = window.innerHeight, refreshPedido = 0;
+
+    function viewportValido() {
+      return window.innerWidth > 0 && window.innerHeight > 0;
+    }
+
+    // "el tamaño con el que se midio por ultima vez" contra el actual.
+    // Ojo: NO sirve mirar si algun trigger tiene start negativo para detectar
+    // una medicion vieja, porque un start negativo es legitimo para los
+    // elementos de arriba del todo (start:"top 85%" sobre un elemento en el
+    // tope del documento ya da un valor negativo) — ese chequeo refrescaba en
+    // bucle. Esta comparacion, en cambio, converge: en cuanto refrescarMedidas()
+    // corre, ultimoW/ultimoH quedan al dia y deja de dispararse.
+    function tamanoCambio() {
+      return viewportValido() &&
+        (window.innerWidth !== ultimoW || window.innerHeight !== ultimoH);
+    }
+
+    function refrescarMedidas() {
+      // medir con el viewport degenerado es justo lo que producia los offsets
+      // negativos: mejor no medir y esperar a tener tamaño real
+      if (!viewportValido()) return;
+      if (window.__setVh) window.__setVh();
+      ultimoW = window.innerWidth;
+      ultimoH = window.innerHeight;
       ScrollTrigger.refresh();
-    });
+      // Con scrub el progreso se aplica en el evento "scroll" (Lenis llama
+      // ScrollTrigger.update ahi). Al cargar —o al volver de bfcache— con el
+      // scroll ya restaurado dentro de la zona pineada ese evento no ocurre: el
+      // trigger calcula progress pero la timeline no se pinta, y se veia el
+      // caso 07 congelado en su estado inicial a mitad de la transicion.
+      ScrollTrigger.update();
+    }
+
+    function pedirRefresh() {
+      if (refreshPedido) clearTimeout(refreshPedido);
+      refreshPedido = setTimeout(function () {
+        refreshPedido = 0;
+        refrescarMedidas();
+      }, 120);
+    }
+
+    // las secciones cargan imagenes/gifs de peso variable y dos familias de
+    // fuente web: el alto real del documento solo se conoce despues. Todo
+    // desemboca en el MISMO refresh con debounce, en vez de varios sueltos.
+    window.addEventListener("load", pedirRefresh);
+    if (document.fonts && document.fonts.ready) {
+      document.fonts.ready.then(pedirRefresh).catch(function () {});
+    }
     const lazyMedia = document.querySelectorAll(".caso-visual img");
     let pendingMedia = lazyMedia.length;
     if (pendingMedia) {
@@ -2043,15 +2762,53 @@
         } else {
           img.addEventListener("load", function () {
             pendingMedia--;
-            if (pendingMedia <= 0) ScrollTrigger.refresh();
+            if (pendingMedia <= 0) pedirRefresh();
           });
           img.addEventListener("error", function () {
             pendingMedia--;
+            if (pendingMedia <= 0) pedirRefresh();
           });
         }
       });
-      if (pendingMedia <= 0) ScrollTrigger.refresh();
+      if (pendingMedia <= 0) pedirRefresh();
     }
+
+    // bfcache y cambios de visibilidad: al volver, el alto puede ser otro
+    window.addEventListener("pageshow", pedirRefresh);
+    document.addEventListener("visibilitychange", function () {
+      if (!document.hidden) {
+        refrescarMedidas();
+        pedirRefresh();
+      }
+    });
+    // movil: la barra de direcciones cambia el alto util sin emitir "resize"
+    if (window.visualViewport) {
+      window.visualViewport.addEventListener("resize", pedirRefresh);
+    }
+
+    /* Centinela de dimensiones. Es la pieza que de verdad cierra el agujero:
+       compara el tamaño real contra el ultimo medido en cada frame (dos
+       comparaciones, coste despreciable) y remide cuando cambio, aunque el
+       navegador no haya emitido NINGUN evento. Ojo: si ya hay un refreshPedido
+       en curso no se vuelve a llamar pedirRefresh(), porque al correr cada
+       16ms reiniciaria el setTimeout de 120ms sin dejarlo disparar nunca. */
+    (function centinelaViewport() {
+      requestAnimationFrame(centinelaViewport);
+      if (!refreshPedido && tamanoCambio()) pedirRefresh();
+    })();
+
+    /* Respaldo de baja frecuencia para el caso en que el layout ya se resolvio
+       pero la pestaña sigue oculta: ahi rAF no corre, asi que el centinela de
+       arriba no puede despertar. Los timers si corren en pestañas ocultas (el
+       navegador los throttlea solo), asi que esto cierra el hueco. Usa la misma
+       comparacion que el centinela. */
+    setInterval(function () {
+      if (tamanoCambio()) refrescarMedidas();
+    }, 1000);
+
+    // si la pagina arranco con el viewport degenerado, los triggers de arriba ya
+    // nacieron con medidas falsas: se remiden en cuanto haya tamaño real
+    if (!viewportValido() || tamanoCambio()) pedirRefresh();
   } else {
     document.querySelectorAll(
       "#eyebrow,#hero-sub,#hero-ctas,h1.headline,.caso-row,.paso,#socio-avatar-wrap,.section-title,.qh-main p"
@@ -2066,7 +2823,9 @@
       tag.classList.add("absorbido");
     });
     const conteoCorreosFallback = document.getElementById("conteo-correos");
-    if (conteoCorreosFallback) conteoCorreosFallback.textContent = "99+";
+    if (conteoCorreosFallback) conteoCorreosFallback.textContent = "99";
+    const conteoMasFallback = document.getElementById("conteo-mas");
+    if (conteoMasFallback) conteoMasFallback.style.opacity = "1";
     document.querySelectorAll(".poster-despues").forEach(function (img) {
       img.style.clipPath = "inset(0 0% 0 0)";
     });
@@ -2074,6 +2833,12 @@
     if (plateaDemoFallback) {
       plateaDemoFallback.style.opacity = "1";
       plateaDemoFallback.style.transform = "none";
+    }
+    // sin GSAP no hay explosion: la banda se queda ya en noche
+    if (BIGBANG) {
+      BIGBANG.noche.style.transform = "scale(1)";
+      BIGBANG.svg.style.opacity = "0";
+      BIGBANG.flash.style.opacity = "0";
     }
   }
 </script>
