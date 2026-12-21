@@ -3,6 +3,18 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<script>
+  /* Fix del alto real de pantalla para navegadores in-app (Instagram, FB, etc.)
+     que calculan 100vh/100svh mal y dejan un hueco en blanco en el hero. */
+  (function () {
+    function setVh() {
+      document.documentElement.style.setProperty("--vh", window.innerHeight * 0.01 + "px");
+    }
+    setVh();
+    window.addEventListener("resize", setVh);
+    window.addEventListener("orientationchange", setVh);
+  })();
+</script>
 <title>El Socio — Preview v2</title>
 <meta name="description" content="La Solución a Todos tus Problemas." />
 <meta name="robots" content="noindex, nofollow" />
@@ -122,7 +134,8 @@
   .hero{
     position:relative;
     min-height:100vh;
-    min-height:100svh; /* en navegadores in-app (Instagram, etc.) 100vh mide mas que lo visible y deja un hueco en blanco debajo */
+    min-height:100svh;
+    min-height:calc(var(--vh, 1vh) * 100); /* el mas confiable: usa el alto real medido por JS, para navegadores in-app que miden mal 100vh/100svh */
     display:flex; flex-direction:column; align-items:center; justify-content:center;
     text-align:center;
     padding:120px 20px 80px;
@@ -345,8 +358,10 @@
     font-style:italic;
     font-size:58px;
     font-weight:700;
-    color:var(--red);
-    opacity:.78;
+    background:linear-gradient(135deg, var(--red-bright), var(--red-deep));
+    -webkit-background-clip:text;
+    background-clip:text;
+    color:transparent;
     line-height:1;
     position:relative;
   }
