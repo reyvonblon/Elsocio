@@ -675,12 +675,15 @@
     width:16px; height:16px; border-radius:50%; background:#B4643C; color:#F3F1EC;
     display:flex; align-items:center; justify-content:center; font-size:8px; font-family:Georgia,serif;
   }
-  .pf-dock{ display:flex; gap:6px; margin-top:10px; }
+  .pf-dock{ display:flex; gap:6px; margin-top:10px; flex-wrap:wrap; justify-content:center; }
+  .pf-dock-grande{ max-width:200px; }
   .pf-dock-item{
     font-size:7px; padding:5px 8px; border-radius:12px; background:#1d1b18; color:#9C9890;
   }
   .pf-dock-off{ color:#C96B6B; }
   .pf-dock-salir{ background:#B4643C; color:#F3F1EC; }
+  .pf-img{ padding:0 !important; }
+  .pf-img img{ width:100%; height:100%; object-fit:cover; object-position:top; display:block; }
   .caso-reels .reel-demo{
     width:140px; aspect-ratio:9/16; object-fit:cover; border-radius:8px;
     border:1px solid rgba(8,8,8,0.12); display:block;
@@ -1145,45 +1148,62 @@
                 </div>
                 <div class="platea-stage" id="platea-stage">
 
-                  <!-- fotograma 1: pantalla real de entrada, vacia -->
-                  <div class="platea-frame" id="pf-1">
-                    <div class="pf-avatar"><span>–</span></div>
-                    <div class="pf-kicker">HOY EN CARTELERA</div>
-                    <div class="pf-titulo">clase del alma</div>
-                    <div class="pf-sub">Con Raymond vonblon</div>
-                    <div class="pf-label">ESCRIBA SU NOMBRE</div>
-                    <div class="pf-input pf-input-vacio">Por ejemplo: Carmen</div>
-                    <div class="pf-btn pf-btn-apagado">Entrar a la clase →</div>
+                  <!-- fotograma 1: la home real, con el cuadrito de marketing -->
+                  <div class="platea-frame pf-img" id="pf-1">
+                    <img src="../assets/casos/platea-landing.jpg" alt="Página de inicio real de Platea" />
                   </div>
 
-                  <!-- fotograma 2: mismo formulario, con el nombre ya escrito -->
+                  <!-- fotograma 2: acceso real del profesor -->
                   <div class="platea-frame" id="pf-2">
-                    <div class="pf-avatar pf-avatar-lleno"><span>A</span></div>
-                    <div class="pf-kicker">HOY EN CARTELERA</div>
-                    <div class="pf-titulo">clase del alma</div>
-                    <div class="pf-sub">Con Raymond vonblon</div>
-                    <div class="pf-label">ESCRIBA SU NOMBRE</div>
-                    <div class="pf-input pf-input-lleno">Ana</div>
-                    <div class="pf-btn pf-btn-activo">Entrar a la clase →</div>
+                    <div class="pf-kicker" style="align-self:flex-start; margin-top:14px;">01 · ENTRAR AL PANEL</div>
+                    <div class="pf-label" style="align-self:flex-start; margin-top:14px;">SU USUARIO</div>
+                    <div class="pf-input pf-input-lleno" style="font-size:14px;">raymond</div>
+                    <div class="pf-label" style="align-self:flex-start;">SU CONTRASEÑA</div>
+                    <div class="pf-input pf-input-lleno" style="font-size:14px;">••••••••</div>
+                    <div class="pf-btn pf-btn-activo">Entrar →</div>
                   </div>
 
-                  <!-- fotograma 3: adentro de la clase real, sala de espera -->
+                  <!-- fotograma 3: el profesor arma su clase, en vivo, con el nombre que quiera -->
                   <div class="platea-frame" id="pf-3">
+                    <div class="pf-label" style="align-self:flex-start; margin-top:10px;">LA FUNCIÓN</div>
+                    <div class="pf-titulo" style="font-size:16px; align-self:flex-start; margin-top:6px;">Voy a dar <em>El Socio</em></div>
+                    <div class="pf-titulo" style="font-size:16px; align-self:flex-start; margin-top:2px;">y me llamo <em>El Socio</em>.</div>
+                    <div class="pf-btn pf-btn-activo" style="margin-top:18px;">Crear la clase →</div>
+                  </div>
+
+                  <!-- fotograma 4: la clase ya creada, lista para entrar -->
+                  <div class="platea-frame" id="pf-4">
+                    <div class="pf-kicker" style="align-self:flex-start; margin-top:14px;">EN CARTELERA</div>
+                    <div class="pf-sub" style="align-self:flex-start;">20 DE DIC</div>
+                    <div class="pf-titulo" style="align-self:flex-start; margin-top:2px;">El Socio</div>
+                    <div class="pf-sub" style="align-self:flex-start; margin-top:2px;">Con El Socio</div>
+                    <div class="pf-btn pf-btn-activo" style="margin-top:auto;">Entrar →</div>
+                  </div>
+
+                  <!-- fotograma 5: prueba real de microfono antes de abrir -->
+                  <div class="platea-frame" id="pf-5">
+                    <div class="pf-kicker" style="align-self:flex-start; margin-top:14px;">ANTES DE ABRIR LA SALA</div>
+                    <div class="pf-titulo" style="font-size:18px; align-self:flex-start; margin-top:6px;">Vamos a probar su micrófono</div>
+                    <div class="pf-sub" style="align-self:flex-start; margin-top:6px; text-align:left;">Diga su nombre en voz alta. El círculo responde si lo escuchamos bien.</div>
+                    <div class="pf-btn pf-btn-activo" style="margin-top:auto;">Abrir la sala y empezar →</div>
+                  </div>
+
+                  <!-- fotograma 6: la sala real ya abierta, como anfitrion -->
+                  <div class="platea-frame" id="pf-6">
                     <div class="pf-top-bar">
                       <span class="pf-chip">Sala en silencio</span>
                     </div>
                     <div class="pf-stage-box">
-                      <div class="pf-stage-avatar">P</div>
-                      <div class="pf-stage-text">Esperando a que el profesor entre a la sala</div>
+                      <div class="pf-stage-avatar">ES</div>
+                      <div class="pf-stage-text">Esperando a que entren los alumnos</div>
                     </div>
-                    <div class="pf-asistente">
-                      <div class="pf-asistente-avatar">A</div>
-                      <span>Ana (usted)</span>
-                    </div>
-                    <div class="pf-dock">
+                    <div class="pf-dock pf-dock-grande">
                       <span class="pf-dock-item pf-dock-off">Micrófono</span>
                       <span class="pf-dock-item pf-dock-off">Cámara</span>
-                      <span class="pf-dock-item pf-dock-salir">Salir</span>
+                      <span class="pf-dock-item">Diapositivas</span>
+                      <span class="pf-dock-item">Asistentes</span>
+                      <span class="pf-dock-item">Chat</span>
+                      <span class="pf-dock-item pf-dock-salir">Terminar</span>
                     </div>
                   </div>
 
@@ -1732,7 +1752,7 @@
     const stage = document.getElementById("platea-stage");
     if (!stage) return;
     const frames = Array.prototype.slice.call(stage.querySelectorAll(".platea-frame"));
-    const duraciones = [2200, 1800, 3200];
+    const duraciones = [2600, 2400, 2600, 2400, 2800, 3600];
     let idx = 0;
     let timer = null;
 
