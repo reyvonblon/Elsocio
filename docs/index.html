@@ -5,24 +5,27 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <script>
   /* Fix del alto real de pantalla para navegadores in-app (Instagram, FB, etc.)
-     que calculan 100vh/100svh mal y dejan un hueco en blanco en el hero. */
+     que calculan 100vh/100svh mal. Solo se recalcula al inicio, si cambia el
+     ancho (rotacion/resize real) o en orientationchange — NUNCA por cambios
+     pequeños de innerHeight de la barra de URL durante el scroll tactil. */
   (function () {
-    function setVh() {
+    var lastW = 0;
+    function setVh(force) {
+      var w = window.innerWidth;
       var h = window.innerHeight;
-      /* Si la pagina se esta renderizando SIN ser visible (pestaña abierta en
-         segundo plano, webview precargada, iframe oculto, pestaña restaurada al
-         abrir el navegador) innerHeight vale 0. Escribir --vh:0px entonces
-         colapsa .hero, .nt-tapa y .nt-cortina a la vez, y con el hero colapsado
-         TODOS los ScrollTrigger quedan midiendo un documento que no existe.
-         Mejor no escribir nada y dejar el fallback 1vh del CSS. */
-      if (!(h > 0)) return false;
+      if (!(w > 0 && h > 0)) return false;
+      if (!force && lastW > 0 && Math.abs(w - lastW) < 2) return false;
+      lastW = w;
       document.documentElement.style.setProperty("--vh", h * 0.01 + "px");
       return true;
     }
     window.__setVh = setVh;
-    setVh();
-    window.addEventListener("resize", setVh);
-    window.addEventListener("orientationchange", setVh);
+    setVh(true);
+    window.addEventListener("resize", function () { setVh(false); });
+    window.addEventListener("orientationchange", function () {
+      setVh(true);
+      setTimeout(function () { setVh(true); }, 180);
+    });
   })();
 </script>
 <title>El Socio</title>
@@ -68,9 +71,8 @@
     background:var(--ink);
     color:var(--bone);
     -webkit-font-smoothing:antialiased;
-    overflow-x:hidden;
   }
-  body{ font-family:'Plus Jakarta Sans', sans-serif; }
+  body{ font-family:'Plus Jakarta Sans', sans-serif; overflow-x:clip; }
   a{ color:inherit; }
   img{ max-width:100%; }
   .wrap{ max-width:1180px; margin:0 auto; padding:0 24px; }
@@ -164,8 +166,8 @@
   .hero{
     position:relative;
     min-height:100vh;
+    min-height:calc(var(--vh, 1vh) * 100);
     min-height:100svh;
-    min-height:calc(var(--vh, 1vh) * 100); /* el mas confiable: usa el alto real medido por JS, para navegadores in-app que miden mal 100vh/100svh */
     display:flex; flex-direction:column; align-items:center; justify-content:center;
     text-align:center;
     padding:120px 20px 80px;
@@ -380,8 +382,6 @@
     gap:48px;
     padding:76px 0;
     border-top:1px solid rgba(8,8,8,0.1);
-    opacity:0;
-    transform:translateY(40px);
   }
   .casos-list .caso-row:last-child{ border-bottom:1px solid rgba(8,8,8,0.1); }
   .caso-num{
@@ -446,9 +446,10 @@
     position:relative; width:100%; max-width:320px; height:160px;
     border:1px solid rgba(8,8,8,0.15); border-radius:6px; overflow:hidden;
     background:rgba(8,8,8,0.02);
+    --carpeta-span:min(210px, calc(100vw - 132px));
   }
   .caso-carpeta .archivo{
-    position:absolute; width:40px; height:50px;
+    position:absolute; right:24px; bottom:14px; width:40px; height:50px;
     background:var(--doc-bg, #4a90e2);
     clip-path:polygon(0 0, 68% 0, 100% 28%, 100% 100%, 0 100%);
     box-shadow:0 3px 8px rgba(8,8,8,0.25);
@@ -470,17 +471,17 @@
   .caso-carpeta .archivo.tipo-docx{ --doc-bg:#2f5fd1; }
   .caso-carpeta .archivo.tipo-xlsx{ --doc-bg:#1f8a4c; }
   .caso-carpeta .archivo.tipo-exe{ --doc-bg:#6b6f76; }
-  .caso-carpeta .archivo:nth-child(1){ top:14px; left:30px; animation-delay:0s; --tx:216px; --ty:74px; }
-  .caso-carpeta .archivo:nth-child(2){ top:66px; left:140px; animation-delay:.15s; --tx:106px; --ty:22px; }
-  .caso-carpeta .archivo:nth-child(3){ top:24px; left:230px; animation-delay:.3s; --tx:16px; --ty:64px; }
-  .caso-carpeta .archivo:nth-child(4){ top:94px; left:50px; animation-delay:.45s; --tx:196px; --ty:-6px; }
-  .caso-carpeta .archivo:nth-child(5){ top:8px; left:180px; animation-delay:.6s; --tx:66px; --ty:80px; }
+  .caso-carpeta .archivo:nth-child(1){ animation-delay:0s; --fx:calc(var(--carpeta-span) * -1); --fy:-78px; }
+  .caso-carpeta .archivo:nth-child(2){ animation-delay:.15s; --fx:calc(var(--carpeta-span) * -0.5); --fy:-26px; }
+  .caso-carpeta .archivo:nth-child(3){ animation-delay:.3s; --fx:calc(var(--carpeta-span) * -0.08); --fy:-68px; }
+  .caso-carpeta .archivo:nth-child(4){ animation-delay:.45s; --fx:calc(var(--carpeta-span) * -0.9); --fy:-4px; }
+  .caso-carpeta .archivo:nth-child(5){ animation-delay:.6s; --fx:calc(var(--carpeta-span) * -0.32); --fy:-84px; }
   @keyframes ordenar{
-    0%,8%{ transform:translate(0,0) scale(1) rotate(0deg); opacity:1; }
-    50%{ transform:translate(var(--tx,0), var(--ty,0)) scale(1) rotate(8deg); opacity:1; }
-    62%,76%{ transform:translate(var(--tx,0), var(--ty,0)) scale(.25) rotate(8deg); opacity:0; }
-    77%{ transform:translate(0,0) scale(.25) rotate(0deg); opacity:0; }
-    100%{ transform:translate(0,0) scale(1) rotate(0deg); opacity:1; }
+    0%,8%{ transform:translate(var(--fx,0), var(--fy,0)) scale(1) rotate(0deg); opacity:1; }
+    50%{ transform:translate(0, 0) scale(1) rotate(8deg); opacity:1; }
+    62%,76%{ transform:translate(0, 0) scale(.25) rotate(8deg); opacity:0; }
+    77%{ transform:translate(var(--fx,0), var(--fy,0)) scale(.25) rotate(0deg); opacity:0; }
+    100%{ transform:translate(var(--fx,0), var(--fy,0)) scale(1) rotate(0deg); opacity:1; }
   }
   .carpeta-destino{
     position:absolute; right:14px; bottom:10px; width:62px; height:50px; z-index:2;
@@ -498,16 +499,30 @@
     position:absolute; width:42%; aspect-ratio:4/5; border-radius:8px; overflow:hidden;
     border:1px solid rgba(8,8,8,0.12);
     box-shadow:0 22px 44px -18px rgba(8,8,8,0.4);
+    transform:rotate(var(--rot, 0deg)) translateY(0);
     animation:posterFloat 6s ease-in-out infinite;
   }
   .poster-card img{ position:absolute; inset:0; width:100%; height:100%; object-fit:cover; display:block; }
   .poster-card .poster-despues{ clip-path:inset(0 100% 0 0); }
-  .poster-card.pc-1{ left:0; top:12%; transform:rotate(-7deg); z-index:1; animation-delay:0s; }
-  .poster-card.pc-2{ left:27%; top:0; transform:rotate(2deg); z-index:2; animation-delay:.6s; }
-  .poster-card.pc-3{ left:54%; top:15%; transform:rotate(8deg); z-index:1; animation-delay:1.2s; }
+  .poster-card.pc-1{ left:0; top:12%; --rot:-7deg; z-index:1; animation-delay:0s; }
+  .poster-card.pc-2{ left:27%; top:0; --rot:2deg; z-index:2; animation-delay:.6s; }
+  .poster-card.pc-3{ left:54%; top:15%; --rot:8deg; z-index:1; animation-delay:1.2s; }
+  .poster-badge{
+    position:absolute; left:50%; bottom:-6px; transform:translateX(-50%); z-index:4;
+    font-family:'JetBrains Mono', monospace; font-size:9px; font-weight:600;
+    letter-spacing:.14em; text-transform:uppercase;
+    padding:3px 10px; border-radius:20px;
+    background:rgba(8,8,8,0.82); color:var(--bone);
+    border:1px solid rgba(244,244,240,0.18);
+    pointer-events:none;
+    transition:background .3s ease, border-color .3s ease;
+  }
+  .poster-badge.es-despues{
+    background:var(--red); border-color:var(--red-bright);
+  }
   @keyframes posterFloat{
-    0%,100%{ translate:0 0; }
-    50%{ translate:0 -6px; }
+    0%,100%{ transform:rotate(var(--rot, 0deg)) translateY(0); }
+    50%{ transform:rotate(var(--rot, 0deg)) translateY(-6px); }
   }
 
   .caso-ficha{
@@ -515,7 +530,11 @@
     border:1px solid rgba(8,8,8,0.15); border-radius:6px; overflow:hidden;
     background:#fff; display:flex; flex-direction:column; padding:14px 16px;
     box-shadow:0 20px 40px -22px rgba(8,8,8,0.3);
+    cursor:pointer; user-select:none; -webkit-tap-highlight-color:transparent;
+    transition:border-color .2s ease, box-shadow .2s ease;
   }
+  .caso-ficha:hover{ border-color:rgba(156,28,46,0.45); }
+  .caso-ficha:focus-visible{ outline:2px solid var(--red); outline-offset:3px; }
   .ficha-titulo{
     display:inline-block; align-self:flex-start; border:1.1px solid var(--ink);
     font-family:'JetBrains Mono', monospace; font-size:9.5px; font-weight:700;
@@ -611,12 +630,13 @@
 
   .caso-reels{ display:flex; gap:14px; flex-wrap:wrap; }
   .reel-gallery{ position:relative; width:100%; max-width:260px; overflow:hidden; }
-  .reel-track{ position:relative; width:100%; aspect-ratio:9/15; }
+  .reel-track{ position:relative; width:100%; aspect-ratio:9/15; touch-action:pan-y; }
   .reel-item{
     position:absolute; left:50%; top:0; width:122px; margin-left:-61px;
     border-radius:10px; overflow:hidden; border:3px solid var(--ink);
     box-shadow:0 20px 40px -18px rgba(8,8,8,0.45); background:#000;
     transition:transform .7s cubic-bezier(.22,1,.36,1), opacity .6s ease;
+    -webkit-tap-highlight-color:transparent;
   }
   .reel-item video{ width:100%; aspect-ratio:9/16; object-fit:cover; display:block; }
   .reel-item figcaption{
@@ -624,16 +644,20 @@
     font-family:'JetBrains Mono', monospace; font-size:7.5px; letter-spacing:.03em;
     color:#fff; text-align:center; background:linear-gradient(transparent, rgba(0,0,0,0.78));
   }
-  .reel-dots{ position:relative; display:flex; gap:6px; justify-content:center; margin-top:14px; }
+  .reel-dots{ position:relative; display:flex; gap:2px; justify-content:center; margin-top:8px; }
   .reel-dots span{
-    width:6px; height:6px; border-radius:50%; background:rgba(8,8,8,0.18); cursor:pointer;
+    width:28px; height:28px; display:inline-flex; align-items:center; justify-content:center;
+    cursor:pointer; -webkit-tap-highlight-color:transparent;
+  }
+  .reel-dots span::after{
+    content:""; width:7px; height:7px; border-radius:50%; background:rgba(8,8,8,0.22);
     transition:background .25s ease, transform .25s ease;
   }
-  .reel-dots span.activo{ background:var(--red); transform:scale(1.3); }
+  .reel-dots span.activo::after{ background:var(--red); transform:scale(1.35); }
   .caso-screenshot{ border-radius:10px; overflow:hidden; border:1px solid rgba(8,8,8,0.12); box-shadow:0 20px 50px -20px rgba(8,8,8,0.35); }
   .caso-screenshot img{ display:block; width:100%; }
 
-  .platea-demo{ width:100%; max-width:360px; opacity:0; transform:translateY(24px); }
+  .platea-demo{ width:100%; max-width:360px; opacity:1; transform:none; }
   .platea-browser{
     border-radius:10px; overflow:hidden; border:1px solid rgba(8,8,8,0.12); background:#fff;
     box-shadow:0 20px 50px -20px rgba(8,8,8,0.35);
@@ -740,7 +764,6 @@
     display:flex; align-items:flex-start; gap:28px;
     padding:36px 0;
     border-top:1px solid rgba(244,244,240,0.1);
-    opacity:0; transform:translateY(30px);
   }
   .pasos .paso:last-child{ border-bottom:1px solid rgba(244,244,240,0.1); }
   .paso .paso-num{
@@ -796,7 +819,6 @@
   }
   .estado-wrap{
     display:flex; align-items:center; gap:10px; margin-bottom:22px; justify-content:center;
-    opacity:0; transform:translateY(16px);
   }
   .estado-dot{
     width:8px; height:8px; border-radius:50%; background:var(--red-bright); flex-shrink:0;
@@ -880,12 +902,11 @@
      el mismo --platea-noche del caso 08 y no vuelve a asomar nada claro. */
   .nt-tapa{
     position:absolute;
-    /* se estira UNA PANTALLA hacia arriba a proposito: durante el pin la caja
-       no llega al borde superior del viewport (arriba de ella asoma el hueso de
-       la seccion de casos), y esa franja clara es justo la que se veia por
-       detras del header. Como la caja mide menos de una pantalla, 100vh de
-       colchon la cubre siempre. */
-    top:calc(var(--vh, 1vh) * -100); bottom:0;
+    /* se estira hacia arriba para cubrir cualquier franja clara sobre la caja
+       pineada sin depender de mutar --vh en mitad del scroll */
+    top:-120vh;
+    top:-120lvh;
+    bottom:0;
     left:50%; margin-left:-50vw; width:100vw;
     background:var(--platea-noche);
     opacity:0;
@@ -975,9 +996,10 @@
      nunca bloquea scroll ni clicks, ni cuando esta a opacidad 1. */
   .nt-cortina{
     position:fixed;
-    inset:0; left:0; top:0;
+    inset:0;
     width:100vw;
-    height:calc(var(--vh, 1vh) * 100);
+    height:100vh;
+    height:100dvh;
     z-index:90;
     pointer-events:none;
     opacity:0;
@@ -1007,7 +1029,10 @@
   .caso-noche .caso-num::after{ background:var(--platea-terracota); opacity:.9; }
   .caso-noche .caso-title{ color:var(--platea-nieve); }
   .caso-noche .caso-body{ color:var(--platea-bruma); }
-  .caso-noche .platea-browser{ box-shadow:0 24px 60px -20px rgba(0,0,0,0.75); border-color:rgba(243,241,236,0.14); }
+  .caso-noche .platea-browser{
+    box-shadow:0 24px 60px -16px rgba(0,0,0,0.85), 0 0 0 1px rgba(243,241,236,0.22);
+    border-color:rgba(243,241,236,0.26);
+  }
 
   /* salida: de la noche de vuelta al hueso, sin corte seco */
   .nt-salida{ position:relative; height:130px; border:0; }
@@ -1021,8 +1046,16 @@
   }
 
   @media (max-width:640px){
-    .caso-row{ grid-template-columns:1fr; gap:16px; }
-    .nodo-transicion{ height:220px; }
+    .caso-row{ grid-template-columns:1fr; gap:16px; padding:54px 0; }
+    /* compacta #bigbang-pin en movil para que caso 07 + 99+ + banda quepan
+       enteros en un viewport util (~560-620px) sin quedar arriba del borde */
+    .bigbang-pin .caso-row{ padding:34px 0 16px; gap:10px; }
+    .bigbang-pin .caso-num{ font-size:40px; }
+    .bigbang-pin .caso-title{ font-size:1.45rem; margin-bottom:10px; }
+    .bigbang-pin .caso-body{ font-size:0.98rem; line-height:1.55; margin-bottom:18px; }
+    .bigbang-pin .mail-row{ margin-bottom:10px; }
+    .nodo-transicion{ height:140px; }
+    .caso-noche{ padding-top:46px; }
     .nt-salida{ height:90px; }
     .nt-noche{ width:200vw; height:200vw; margin-left:-100vw; margin-top:-100vw; }
     .cta-section{ padding:110px 0 130px; }
@@ -1048,6 +1081,9 @@
 
   @media (prefers-reduced-motion: reduce){
     *{ animation-duration:0.001ms !important; animation-iteration-count:1 !important; transition-duration:0.001ms !important; scroll-behavior:auto !important; }
+    #eyebrow, #hero-sub, #hero-ctas, .caso-row, .paso, .platea-demo, .section-title, #socio-avatar-wrap, .qh-main p{
+      opacity:1 !important; transform:none !important;
+    }
     /* sin explosion: se salta directo al estado final (banda ya en noche) */
     .nodo-transicion{ height:120px; }
     .nt-noche{ transform:scale(1); }
@@ -1186,6 +1222,7 @@
                 <img class="poster-antes" src="assets/casos/matrona-2-antes.jpg" alt="Foto original, sin editar" />
                 <img class="poster-despues" src="assets/casos/matrona-2.jpg" alt="Pieza de marca terminada, La Matrona" />
               </div>
+              <span class="poster-badge" id="poster-badge" aria-hidden="true">ANTES</span>
             </div>
           </div>
         </div>
@@ -1197,7 +1234,7 @@
           <h3 class="caso-title">VBLON — una marca de ropa propia que quiso producir su primera prenda</h3>
           <p class="caso-body">de mandar fotos y notas de voz y recibir una muestra distinta cada vez, a mandar un documento donde está escrito milímetro por milímetro lo que hay que hacer.</p>
           <div class="caso-visual">
-            <div class="caso-ficha" aria-hidden="true">
+            <div class="caso-ficha" id="caso-ficha" role="button" tabindex="0" aria-label="Alternar vista entre rayos X y prenda final">
               <div class="ficha-titulo">FICHA TÉCNICA DE DISEÑO — REF A-1</div>
               <div class="ficha-zona">
                 <svg class="ficha-arte" id="ficha-svg" viewBox="0 0 220 240">
@@ -1289,12 +1326,12 @@
           <div class="caso-visual">
             <div class="reel-gallery" id="reel-gallery">
               <div class="reel-track" id="reel-track">
-                <figure class="reel-item"><video muted loop playsinline preload="metadata" aria-label="Reel real, render 3D"><source src="assets/casos/reel-vid-1.mp4" type="video/mp4" /></video><figcaption>Render 3D · negocio</figcaption></figure>
-                <figure class="reel-item"><video muted loop playsinline preload="metadata" aria-label="Reel real, render 3D"><source src="assets/casos/reel-vid-2.mp4" type="video/mp4" /></video><figcaption>Render 3D · negocio A vs B</figcaption></figure>
-                <figure class="reel-item"><video muted loop playsinline preload="metadata" aria-label="Reel real, motor 2D de oficina"><source src="assets/casos/reel-vid-3.mp4" type="video/mp4" /></video><figcaption>Motor 2D · oficina</figcaption></figure>
-                <figure class="reel-item"><video muted loop playsinline preload="metadata" aria-label="Reel real, motor 2D de oficina"><source src="assets/casos/reel-vid-4.mp4" type="video/mp4" /></video><figcaption>Motor 2D · oficina</figcaption></figure>
-                <figure class="reel-item"><video muted loop playsinline preload="metadata" aria-label="Reel real, serie reel v2"><source src="assets/casos/reel-vid-5.mp4" type="video/mp4" /></video><figcaption>Serie Reel v2</figcaption></figure>
-                <figure class="reel-item"><video muted loop playsinline preload="metadata" aria-label="Reel real, serie reel v2"><source src="assets/casos/reel-vid-6.mp4" type="video/mp4" /></video><figcaption>Serie Reel v2</figcaption></figure>
+                <figure class="reel-item"><video muted loop playsinline preload="metadata" poster="assets/casos/reel-poster-1.jpg" aria-label="Reel real, render 3D"><source src="assets/casos/reel-vid-1.mp4" type="video/mp4" /></video><figcaption>Render 3D · negocio</figcaption></figure>
+                <figure class="reel-item"><video muted loop playsinline preload="metadata" poster="assets/casos/reel-poster-2.jpg" aria-label="Reel real, render 3D"><source src="assets/casos/reel-vid-2.mp4" type="video/mp4" /></video><figcaption>Render 3D · negocio A vs B</figcaption></figure>
+                <figure class="reel-item"><video muted loop playsinline preload="metadata" poster="assets/casos/reel-poster-3.jpg" aria-label="Reel real, motor 2D de oficina"><source src="assets/casos/reel-vid-3.mp4" type="video/mp4" /></video><figcaption>Motor 2D · oficina</figcaption></figure>
+                <figure class="reel-item"><video muted loop playsinline preload="metadata" poster="assets/casos/reel-poster-4.jpg" aria-label="Reel real, motor 2D de oficina"><source src="assets/casos/reel-vid-4.mp4" type="video/mp4" /></video><figcaption>Motor 2D · oficina</figcaption></figure>
+                <figure class="reel-item"><video muted loop playsinline preload="metadata" poster="assets/casos/reel-poster-5.jpg" aria-label="Reel real, serie reel v2"><source src="assets/casos/reel-vid-5.mp4" type="video/mp4" /></video><figcaption>Serie Reel v2</figcaption></figure>
+                <figure class="reel-item"><video muted loop playsinline preload="metadata" poster="assets/casos/reel-poster-6.jpg" aria-label="Reel real, serie reel v2"><source src="assets/casos/reel-vid-6.mp4" type="video/mp4" /></video><figcaption>Serie Reel v2</figcaption></figure>
               </div>
               <div class="reel-dots" id="reel-dots"></div>
             </div>
@@ -1381,7 +1418,7 @@
                 <div class="platea-stage" id="platea-stage">
 
                   <!-- fotograma 1: la home real, con el cuadrito de marketing -->
-                  <div class="platea-frame pf-img" id="pf-1">
+                  <div class="platea-frame pf-img activo" id="pf-1">
                     <img src="assets/casos/platea-landing-v3.jpg" alt="Página de inicio real de Platea" />
                   </div>
 
@@ -1728,38 +1765,6 @@
   });
 
   /* =========================================================
-     3) SLIDER ANTES/DESPUÉS (caso 03) — pointer events, intacto
-  ========================================================= */
-  (function initBaSlider() {
-    const slider = document.getElementById("ba-slider");
-    const before = document.getElementById("ba-before");
-    const handle = document.getElementById("ba-handle");
-    if (!slider || !before || !handle) return;
-
-    let dragging = false;
-
-    function setPos(clientX) {
-      const rect = slider.getBoundingClientRect();
-      let pct = ((clientX - rect.left) / rect.width) * 100;
-      pct = Math.max(0, Math.min(100, pct));
-      before.style.clipPath = "inset(0 " + (100 - pct) + "% 0 0)";
-      handle.style.left = pct + "%";
-    }
-
-    slider.addEventListener("pointerdown", function (e) {
-      dragging = true;
-      slider.setPointerCapture(e.pointerId);
-      setPos(e.clientX);
-    });
-    slider.addEventListener("pointermove", function (e) {
-      if (!dragging) return;
-      setPos(e.clientX);
-    });
-    slider.addEventListener("pointerup", function () { dragging = false; });
-    slider.addEventListener("pointercancel", function () { dragging = false; });
-  })();
-
-  /* =========================================================
      4) RED NEURONAL DE FONDO (SVG puro, sin Three.js) — toda seccion negra
   ========================================================= */
   const NEURAL_HOSTS = [];
@@ -2100,23 +2105,31 @@
 
     const items = Array.prototype.slice.call(track.querySelectorAll(".reel-item"));
     const vids = items.map(function (it) { return it.querySelector("video"); });
-    items.forEach(function (_, i) {
+    items.forEach(function (item, i) {
       const dot = document.createElement("span");
+      dot.setAttribute("role", "button");
+      dot.setAttribute("aria-label", "Ver reel " + (i + 1));
       if (i === 0) dot.className = "activo";
-      dot.addEventListener("click", function () { goTo(i); restartAuto(); });
+      dot.addEventListener("click", function () { goTo(i, true); restartAuto(); });
       dotsWrap.appendChild(dot);
+
+      item.addEventListener("click", function () {
+        if (i !== idx) {
+          goTo(i, true);
+          restartAuto();
+        }
+      });
     });
     const dots = Array.prototype.slice.call(dotsWrap.children);
 
     let idx = 0;
     let autoTimer = null;
+    let isVisible = false;
     const n = items.length;
 
     // coverflow centrado: la activa al frente y centrada, la anterior y la
-    // siguiente se asoman a los lados (mas chicas), y la de dos puestos
-    // atras/adelante apenas se insinua — todas a una distancia de "1" entre
-    // si, para que el paso de una a otra sea siempre parejo y fluido
-    function goTo(i) {
+    // siguiente se asoman a los lados (mas chicas y clicables)
+    function goTo(i, shouldPlay) {
       idx = ((i % n) + n) % n;
       items.forEach(function (item, ii) {
         let d = ii - idx;
@@ -2124,44 +2137,72 @@
         if (d > n / 2) d -= n;
         let style;
         if (d === 0) style = { x: 0, s: 1, o: 1, z: 5 };
-        else if (d === 1) style = { x: 58, s: 0.82, o: 0.55, z: 4 };
-        else if (d === -1) style = { x: -58, s: 0.82, o: 0.55, z: 4 };
+        else if (d === 1) style = { x: 58, s: 0.82, o: 0.58, z: 4 };
+        else if (d === -1) style = { x: -58, s: 0.82, o: 0.58, z: 4 };
         else if (d === 2) style = { x: 96, s: 0.66, o: 0.22, z: 3 };
         else if (d === -2) style = { x: -96, s: 0.66, o: 0.22, z: 3 };
         else style = { x: d > 0 ? 110 : -110, s: 0.55, o: 0, z: 1 };
         item.style.transform = "translateX(" + style.x + "px) scale(" + style.s + ")";
         item.style.opacity = style.o;
         item.style.zIndex = style.z;
-        item.style.pointerEvents = d === 0 ? "auto" : "none";
+        item.style.pointerEvents = Math.abs(d) <= 1 ? "auto" : "none";
+        item.style.cursor = d === 0 ? "default" : (Math.abs(d) === 1 ? "pointer" : "default");
       });
       dots.forEach(function (d, di) { d.classList.toggle("activo", di === idx); });
       vids.forEach(function (v, vi) {
-        if (vi === idx) { v.currentTime = 0; v.play().catch(function () {}); }
-        else { v.pause(); }
+        if (!v) return;
+        if (vi === idx && (shouldPlay || isVisible)) {
+          try { v.currentTime = 0; } catch (_) {}
+          v.play().catch(function () {});
+        } else {
+          v.pause();
+        }
       });
     }
 
     function restartAuto() {
       if (autoTimer) clearInterval(autoTimer);
-      autoTimer = setInterval(function () { goTo(idx + 1); }, 3200);
+      autoTimer = setInterval(function () { goTo(idx + 1, true); }, 3200);
     }
+
+    // swipe horizontal en movil sin interferir con el scroll vertical
+    let touchStartX = 0, touchStartY = 0;
+    track.addEventListener("touchstart", function (e) {
+      if (!e.touches || e.touches.length !== 1) return;
+      touchStartX = e.touches[0].clientX;
+      touchStartY = e.touches[0].clientY;
+    }, { passive: true });
+    track.addEventListener("touchend", function (e) {
+      if (!e.changedTouches || !e.changedTouches.length) return;
+      const dx = e.changedTouches[0].clientX - touchStartX;
+      const dy = e.changedTouches[0].clientY - touchStartY;
+      if (Math.abs(dx) > 32 && Math.abs(dx) > Math.abs(dy) * 1.2) {
+        goTo(dx < 0 ? idx + 1 : idx - 1, true);
+        restartAuto();
+      }
+    }, { passive: true });
+
+    // coloca el coverflow desde el inicio para que nunca aparezcan apilados
+    goTo(0, false);
 
     if (window.IntersectionObserver) {
       const io = new IntersectionObserver(function (entries) {
         entries.forEach(function (entry) {
+          isVisible = entry.isIntersecting;
           if (entry.isIntersecting) {
-            goTo(idx);
+            goTo(idx, true);
             restartAuto();
           } else if (autoTimer) {
             clearInterval(autoTimer);
             autoTimer = null;
-            vids.forEach(function (v) { v.pause(); });
+            vids.forEach(function (v) { if (v) v.pause(); });
           }
         });
-      }, { threshold: 0.3 });
+      }, { threshold: 0.2 });
       io.observe(gallery);
     } else {
-      goTo(0);
+      isVisible = true;
+      goTo(0, true);
       restartAuto();
     }
   })();
@@ -2169,56 +2210,91 @@
   /* =========================================================
      4b-bis) FICHA TECNICA VBLON (caso 04) — alterna sola entre la
      vista de "rayos X" (construccion/costuras) y la prenda final
-     con el estampado, en loop, solo mientras esta en pantalla
+     con el estampado, en loop, y tambien al tocar/hacer clic
   ========================================================= */
   (function initFichaXray() {
     const xray = document.getElementById("ficha-xray");
     const final = document.getElementById("ficha-final");
     const svg = document.getElementById("ficha-svg");
+    const fichaBox = document.getElementById("caso-ficha");
     if (!xray || !final || !svg) return;
     let showingXray = true;
-    let timer = null;
+    let firstTimer = null;
+    let loopTimer = null;
+    let inView = false;
+
+    function applyState() {
+      xray.style.opacity = showingXray ? "1" : "0";
+      final.style.opacity = showingXray ? "0" : "1";
+    }
 
     function toggle() {
       showingXray = !showingXray;
-      xray.style.opacity = showingXray ? "1" : "0";
-      final.style.opacity = showingXray ? "0" : "1";
+      applyState();
+    }
+
+    function stopTimers() {
+      if (firstTimer) { clearTimeout(firstTimer); firstTimer = null; }
+      if (loopTimer) { clearInterval(loopTimer); loopTimer = null; }
+    }
+
+    function startTimers(firstDelay) {
+      stopTimers();
+      firstTimer = setTimeout(function () {
+        firstTimer = null;
+        toggle();
+        loopTimer = setInterval(toggle, 2400);
+      }, firstDelay);
+    }
+
+    if (fichaBox) {
+      function handleManualToggle() {
+        toggle();
+        if (inView) startTimers(2400);
+      }
+      fichaBox.addEventListener("click", handleManualToggle);
+      fichaBox.addEventListener("keydown", function (e) {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          handleManualToggle();
+        }
+      });
     }
 
     if (window.IntersectionObserver) {
       const io = new IntersectionObserver(function (entries) {
         entries.forEach(function (entry) {
-          if (entry.isIntersecting && !timer) {
-            timer = setInterval(toggle, 3400);
-          } else if (!entry.isIntersecting && timer) {
-            clearInterval(timer);
-            timer = null;
+          inView = entry.isIntersecting;
+          if (entry.isIntersecting) {
+            if (!firstTimer && !loopTimer) startTimers(1000);
+          } else {
+            stopTimers();
           }
         });
-      }, { threshold: 0.3 });
-      io.observe(svg);
+      }, { threshold: 0.25 });
+      io.observe(fichaBox || svg);
     } else {
-      timer = setInterval(toggle, 3400);
+      inView = true;
+      startTimers(1000);
     }
   })();
 
   /* =========================================================
-     4c) MINI DEMO DE PLATEA (caso 08) — recorrido real en 3 fotogramas
-     (entrada vacia -> nombre escrito -> sala de espera ya adentro),
-     recreados a partir del flujo real verificado en vivo, en loop,
-     solo mientras el widget esta en pantalla.
+     4c) MINI DEMO DE PLATEA (caso 08) — recorrido real en fotogramas,
+     arranca visible en el fotograma 1 y avanza en loop en pantalla.
   ========================================================= */
   (function initPlateaDemo() {
     const stage = document.getElementById("platea-stage");
     if (!stage) return;
     const frames = Array.prototype.slice.call(stage.querySelectorAll(".platea-frame"));
-    const duraciones = [2600, 2400, 2600, 2400, 2800, 3600];
+    const duraciones = [1600, 2200, 2400, 2200, 2500, 3200];
     let idx = 0;
     let timer = null;
 
     function mostrar(i) {
       frames.forEach(function (f, fi) { f.classList.toggle("activo", fi === i); });
     }
+    mostrar(0);
 
     function ciclo() {
       mostrar(idx);
@@ -2238,10 +2314,10 @@
             timer = null;
           }
         });
-      }, { threshold: 0.3 });
+      }, { threshold: 0.15 });
       io.observe(stage);
     } else {
-      mostrar(0);
+      ciclo();
     }
   })();
 
@@ -2250,11 +2326,15 @@
   ========================================================= */
   if (window.gsap && window.ScrollTrigger) {
     gsap.registerPlugin(ScrollTrigger);
+    ScrollTrigger.config({ ignoreMobileResize: true });
 
     const reduceMotion = window.matchMedia &&
       window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const isCoarsePointer = window.matchMedia &&
+      window.matchMedia("(pointer: coarse)").matches;
 
-    if (window.Lenis && !reduceMotion) {
+    // Lenis solo en desktop con mouse/trackpad: en tactil dejamos el scroll nativo
+    if (window.Lenis && !reduceMotion && !isCoarsePointer) {
       const lenis = new Lenis({
         duration: 1.0,
         easing: function (t) { return 1 - Math.pow(1 - t, 3); },
@@ -2283,30 +2363,27 @@
         headlineWords.push(word);
       });
     });
-    gsap.set(headlineWords, { y: "110%" });
-
-    const tl = gsap.timeline({ delay: 0.2 });
-    tl.to("#eyebrow", { opacity: 1, duration: 0.6, ease: "power2.out" })
-      .to(headlineWords, {
-        y: "0%",
-        duration: 0.9,
-        ease: "power4.out",
-        stagger: 0.07,
-      }, "-=0.3")
-      .to("#hero-sub", { opacity: 1, y: 0, duration: 0.7, ease: "power2.out" }, "-=0.5")
-      .to("#hero-ctas", { opacity: 1, y: 0, duration: 0.7, ease: "power2.out" }, "-=0.5");
+    if (!reduceMotion) {
+      gsap.set(headlineWords, { y: "110%" });
+      const tl = gsap.timeline({ delay: 0.2 });
+      tl.to("#eyebrow", { opacity: 1, duration: 0.6, ease: "power2.out" })
+        .to(headlineWords, {
+          y: "0%",
+          duration: 0.9,
+          ease: "power4.out",
+          stagger: 0.07,
+        }, "-=0.3")
+        .to("#hero-sub", { opacity: 1, y: 0, duration: 0.7, ease: "power2.out" }, "-=0.5")
+        .to("#hero-ctas", { opacity: 1, y: 0, duration: 0.7, ease: "power2.out" }, "-=0.5");
+    } else {
+      gsap.set(["#eyebrow", "#hero-sub", "#hero-ctas"], { opacity: 1, y: 0 });
+    }
 
     if (!reduceMotion) {
       NEURAL_HOSTS.forEach(function (host) {
         const neural = host._neural;
         if (!neural) return;
-        // todos los tweens de este fondo viven en UNA sola timeline para poder
-        // pausarla entera cuando la seccion no esta en pantalla (si no, las 4
-        // redes de nodos quedan animando para siempre al mismo tiempo, aunque
-        // esten fuera de vista, y eso es lo que vuelve pesada la pagina en
-        // equipos mas viejos)
         const tl = gsap.timeline({ paused: true });
-        // nodos: pulso de brillo tipo sinapsis, rapido y bien visible
         neural.nodeEls.forEach(function (dot) {
           tl.to(dot, {
             opacity: 0.4 + Math.random() * 0.6,
@@ -2319,7 +2396,6 @@
             delay: Math.random() * 1.5,
           }, 0);
         });
-        // señales viajando por los enlaces, seguido
         neural.pulseEls.forEach(function (p) {
           tl.fromTo(p.el,
             { strokeDashoffset: p.len, opacity: 0 },
@@ -2334,7 +2410,6 @@
             }, 0
           );
         });
-        // deriva de toda la red, como respirando
         tl.to(neural.svg, {
           scale: 1.06,
           transformOrigin: "50% 50%",
@@ -2353,155 +2428,203 @@
           },
         });
       });
+
+      // Animaciones de entrada sin ocultar elementos antes de entrar (evita
+      // que cualquier texto/bloque quede en opacity:0 si se salta por ancla)
+      ScrollTrigger.create({
+        trigger: "#socio-avatar-wrap",
+        start: "top 90%",
+        once: true,
+        onEnter: function () {
+          gsap.fromTo("#socio-avatar-wrap", { opacity: 0.2, y: 14 }, { opacity: 1, y: 0, duration: 0.7, ease: "power2.out" });
+        },
+      });
+
+      gsap.utils.toArray(".caso-row").forEach(function (row) {
+        const num = row.querySelector(".caso-num");
+        const title = row.querySelector(".caso-title");
+        const body = row.querySelector(".caso-body");
+        const visual = row.querySelector(".caso-visual");
+        const cajaPin = row.closest ? row.closest("#bigbang-pin") : null;
+        const esNoche = row.classList.contains("caso-noche");
+
+        // En el caso 08 (.caso-noche) nunca bajamos opacidad: debe entrar
+        // legible e inmediato apenas se suelta el pin del Big Bang.
+        if (esNoche) return;
+
+        function playRow() {
+          const tl = gsap.timeline();
+          if (num) tl.fromTo(num, { opacity: 0.16, y: -12 }, { opacity: 0.16, y: 0, duration: 0.5, ease: "power2.out" }, 0);
+          if (title) tl.fromTo(title, { opacity: 0.25, x: -18 }, { opacity: 1, x: 0, duration: 0.55, ease: "power3.out" }, 0.06);
+          if (body) tl.fromTo(body, { opacity: 0.25, y: 12 }, { opacity: 1, y: 0, duration: 0.55, ease: "power2.out" }, 0.14);
+          if (visual && !cajaPin) {
+            tl.fromTo(visual, { opacity: 0.3, y: 20, scale: 0.96 }, { opacity: 1, y: 0, scale: 1, duration: 0.65, ease: "power3.out" }, 0.2);
+          }
+        }
+        const cfgRow = { trigger: row, start: "top 85%", onEnter: playRow };
+        if (cajaPin) cfgRow.pinnedContainer = cajaPin;
+        else cfgRow.onEnterBack = playRow;
+        ScrollTrigger.create(cfgRow);
+      });
+
+      gsap.utils.toArray(".paso").forEach(function (paso, i) {
+        ScrollTrigger.create({
+          trigger: paso,
+          start: "top 90%",
+          once: true,
+          onEnter: function () {
+            gsap.fromTo(paso, { opacity: 0.2, y: 20 }, { opacity: 1, y: 0, duration: 0.65, ease: "power3.out", delay: i * 0.06 });
+          },
+        });
+      });
+
+      ScrollTrigger.create({
+        trigger: ".que-hacemos",
+        start: "top 82%",
+        once: true,
+        onEnter: function () {
+          gsap.fromTo(".qh-main p", { opacity: 0.2, y: 18 }, { opacity: 1, y: 0, duration: 0.75, ease: "power2.out" });
+        },
+      });
+
+      gsap.utils.toArray(".section-title").forEach(function (title) {
+        ScrollTrigger.create({
+          trigger: title,
+          start: "top 88%",
+          once: true,
+          onEnter: function () {
+            gsap.fromTo(title, { opacity: 0.2, y: 16 }, { opacity: 1, y: 0, duration: 0.8, ease: "power4.out" });
+          },
+        });
+      });
     }
 
-    gsap.to("#socio-avatar-wrap", {
-      opacity: 1,
-      y: 0,
-      duration: 0.8,
-      ease: "power2.out",
-      scrollTrigger: { trigger: "#socio-avatar-wrap", start: "top 90%" },
-    });
-
-    // cada fila de caso no aparece de un solo golpe: el numero, el titulo,
-    // el texto y el visual entran en cascada, cada uno un poco despues del
-    // anterior — y se repite cada vez que la fila entra en pantalla (subiendo
-    // o bajando), para que se sienta vivo todo el recorrido, no solo la
-    // primera vez que se scrollea
-    gsap.utils.toArray(".caso-row").forEach(function (row) {
-      gsap.set(row, { opacity: 1, y: 0 });
-      const num = row.querySelector(".caso-num");
-      const title = row.querySelector(".caso-title");
-      const body = row.querySelector(".caso-body");
-      const visual = row.querySelector(".caso-visual");
-
-      const cajaPin = row.closest ? row.closest("#bigbang-pin") : null;
-      function playRow() {
-        const tl = gsap.timeline();
-        if (num) tl.fromTo(num, { opacity: 0, y: -18 }, { opacity: 1, y: 0, duration: 0.55, ease: "power2.out" }, 0);
-        if (title) tl.fromTo(title, { opacity: 0, x: -26 }, { opacity: 1, x: 0, duration: 0.6, ease: "power3.out" }, 0.08);
-        if (body) tl.fromTo(body, { opacity: 0, y: 16 }, { opacity: 1, y: 0, duration: 0.6, ease: "power2.out" }, 0.18);
-        // En el caso 07 (.bigbang-pin) el "+" dentro de .caso-visual es el
-        // origen geometrico de la convergencia y la explosion: no lo movemos en
-        // y/scale con un timer paralelo al scrub ni lo ocultamos al volver atras.
-        if (visual && !cajaPin) {
-          tl.fromTo(visual, { opacity: 0, y: 30, scale: 0.94 }, { opacity: 1, y: 0, scale: 1, duration: 0.7, ease: "power3.out" }, 0.24);
-        }
-      }
-      const cfgRow = { trigger: row, start: "top 85%", onEnter: playRow };
-      if (cajaPin) cfgRow.pinnedContainer = cajaPin;
-      else cfgRow.onEnterBack = playRow;
-      ScrollTrigger.create(cfgRow);
-    });
-
-    gsap.utils.toArray(".paso").forEach(function (paso, i) {
-      gsap.to(paso, {
-        opacity: 1,
-        y: 0,
-        duration: 0.7,
-        ease: "power3.out",
-        delay: i * 0.08,
-        scrollTrigger: { trigger: paso, start: "top 90%" },
-      });
-    });
-
-    gsap.fromTo(".qh-main p",
-      { opacity: 0, y: 24 },
-      {
-        opacity: 1,
-        y: 0,
-        duration: 0.8,
-        ease: "power2.out",
-        scrollTrigger: { trigger: ".que-hacemos", start: "top 80%" },
-      }
-    );
-
-    gsap.utils.toArray(".section-title").forEach(function (title) {
-      gsap.fromTo(title,
-        { opacity: 0, y: 20 },
-        {
-          opacity: 1,
-          y: 0,
-          duration: 0.9,
-          ease: "power4.out",
-          scrollTrigger: { trigger: title, start: "top 85%" },
-        }
-      );
-    });
-
-    // estas 3 animaciones se REPITEN cada vez que la pieza entra en pantalla
-    // (subiendo o bajando), en vez de dispararse una sola vez y quedar "gastadas"
-    // antes de que alguien llegue a verlas.
-
+    // Caso 01: 1 -> 5 mercados. Dispara en zona de lectura (top 68%) y repite
+    // el ciclo con pausa de 4.5 s mientras siga visible en viewport.
     const conteo = document.getElementById("conteo-idiomas");
     if (conteo) {
       const tags = Array.prototype.slice.call(document.querySelectorAll("#idiomas-tags .idioma-tag"));
-      function playIdiomas() {
-        gsap.killTweensOf(tags.concat([conteo]));
-        gsap.set(tags, { opacity: 0.6, y: 0, scale: 1 });
-        tags.forEach(function (tag) { tag.classList.remove("absorbido"); });
-        conteo.textContent = "1";
-        const tl = gsap.timeline();
-        tags.forEach(function (tag, i) {
-          tl.to(tag, { opacity: 0, y: -22, scale: 0.3, duration: 0.35, ease: "power1.in" }, i * 0.45)
-            .add(function () { tag.classList.add("absorbido"); }, i * 0.45 + 0.2)
-            .to(conteo, { scale: 1.3, duration: 0.15, ease: "power1.out" }, i * 0.45 + 0.25)
-            .add(function () { conteo.textContent = Number(tag.dataset.en); }, i * 0.45 + 0.3)
-            .to(conteo, { scale: 1, duration: 0.2, ease: "power1.in" }, i * 0.45 + 0.3);
+      if (reduceMotion) {
+        conteo.textContent = "5";
+        tags.forEach(function (tag) { tag.classList.add("absorbido"); });
+      } else {
+        let idiomasLoopTimer = null;
+        let idiomasActive = false;
+
+        function stopIdiomasLoop() {
+          idiomasActive = false;
+          if (idiomasLoopTimer) { clearTimeout(idiomasLoopTimer); idiomasLoopTimer = null; }
+        }
+
+        function playIdiomas() {
+          if (idiomasLoopTimer) { clearTimeout(idiomasLoopTimer); idiomasLoopTimer = null; }
+          gsap.killTweensOf(tags.concat([conteo]));
+          gsap.set(tags, { opacity: 0.6, y: 0, scale: 1 });
+          tags.forEach(function (tag) { tag.classList.remove("absorbido"); });
+          conteo.textContent = "1";
+          const tl = gsap.timeline({
+            onComplete: function () {
+              if (!idiomasActive) return;
+              idiomasLoopTimer = setTimeout(function () {
+                if (idiomasActive) playIdiomas();
+              }, 4500);
+            },
+          });
+          tags.forEach(function (tag, i) {
+            tl.to(tag, { opacity: 0, y: -22, scale: 0.3, duration: 0.35, ease: "power1.in" }, i * 0.45)
+              .add(function () { tag.classList.add("absorbido"); }, i * 0.45 + 0.2)
+              .to(conteo, { scale: 1.3, duration: 0.15, ease: "power1.out" }, i * 0.45 + 0.25)
+              .add(function () { conteo.textContent = Number(tag.dataset.en); }, i * 0.45 + 0.3)
+              .to(conteo, { scale: 1, duration: 0.2, ease: "power1.in" }, i * 0.45 + 0.3);
+          });
+        }
+
+        ScrollTrigger.create({
+          trigger: conteo,
+          start: "top 68%",
+          end: "bottom 15%",
+          onEnter: function () { idiomasActive = true; playIdiomas(); },
+          onEnterBack: function () { idiomasActive = true; playIdiomas(); },
+          onLeave: stopIdiomasLoop,
+          onLeaveBack: stopIdiomasLoop,
         });
       }
-      ScrollTrigger.create({ trigger: conteo, start: "top 85%", onEnter: playIdiomas, onEnterBack: playIdiomas });
     }
 
+    // Caso 03: #poster-stack alterna en bucle pausado ANTES <-> DESPUES mientras
+    // este visible en pantalla, con etiqueta sutil que acompaña el barrido.
     const posterStack = document.getElementById("poster-stack");
     if (posterStack) {
-      function playPosterStack() {
-        const despuesEls = [".pc-1", ".pc-2", ".pc-3"].map(function (sel) {
-          return posterStack.querySelector(sel + " .poster-despues");
-        });
-        gsap.killTweensOf(despuesEls);
-        gsap.set(despuesEls, { clipPath: "inset(0 100% 0 0)" });
-        const tl = gsap.timeline();
-        despuesEls.forEach(function (el, i) {
-          tl.to(el, { clipPath: "inset(0 0% 0 0)", duration: 0.9, ease: "power2.inOut" }, i * 0.55);
-        });
+      const despuesEls = [".pc-1", ".pc-2", ".pc-3"].map(function (sel) {
+        return posterStack.querySelector(sel + " .poster-despues");
+      }).filter(Boolean);
+      const posterBadge = document.getElementById("poster-badge");
+
+      function setPosterBadge(esDespues) {
+        if (!posterBadge) return;
+        posterBadge.textContent = esDespues ? "DESPUÉS" : "ANTES";
+        posterBadge.classList.toggle("es-despues", !!esDespues);
       }
-      ScrollTrigger.create({ trigger: posterStack, start: "top 80%", onEnter: playPosterStack, onEnterBack: playPosterStack });
+
+      if (reduceMotion) {
+        gsap.set(despuesEls, { clipPath: "inset(0 0% 0 0)" });
+        setPosterBadge(true);
+      } else {
+        let posterTimer = null;
+        let posterVisible = false;
+        let posterShowingAfter = false;
+
+        function stopPosterLoop() {
+          posterVisible = false;
+          if (posterTimer) { clearTimeout(posterTimer); posterTimer = null; }
+        }
+
+        function runPosterStep() {
+          if (!posterVisible) return;
+          gsap.killTweensOf(despuesEls);
+          posterShowingAfter = !posterShowingAfter;
+          setPosterBadge(posterShowingAfter);
+          const targetClip = posterShowingAfter ? "inset(0 0% 0 0)" : "inset(0 100% 0 0)";
+          const tl = gsap.timeline({
+            onComplete: function () {
+              if (!posterVisible) return;
+              posterTimer = setTimeout(runPosterStep, posterShowingAfter ? 2500 : 1300);
+            },
+          });
+          despuesEls.forEach(function (el, i) {
+            tl.to(el, { clipPath: targetClip, duration: 0.85, ease: "power2.inOut" }, i * 0.42);
+          });
+        }
+
+        if (window.IntersectionObserver) {
+          const ioPoster = new IntersectionObserver(function (entries) {
+            entries.forEach(function (entry) {
+              if (entry.isIntersecting) {
+                if (!posterVisible) {
+                  posterVisible = true;
+                  posterShowingAfter = false;
+                  gsap.set(despuesEls, { clipPath: "inset(0 100% 0 0)" });
+                  setPosterBadge(false);
+                  posterTimer = setTimeout(runPosterStep, 550);
+                }
+              } else {
+                stopPosterLoop();
+              }
+            });
+          }, { threshold: 0.25 });
+          ioPoster.observe(posterStack);
+        } else {
+          posterVisible = true;
+          runPosterStep();
+        }
+      }
     }
 
     /* =====================================================================
        99+ -> el "+" tiembla -> estalla -> la noche tapa -> Platea.
-       UNA sola secuencia, Y VA PEGADA AL SCROLL, NO AL RELOJ.
-
-       Por que se cambio: antes esto era un ScrollTrigger con onEnter que
-       lanzaba una timeline de duracion fija en SEGUNDOS. Mientras la timeline
-       corria por su cuenta, el documento seguia scrolleando por su cuenta, asi
-       que el caso 08 (fondo noche) entraba en paralelo sin estar sincronizado
-       con la cortina. A velocidad de scroll humana normal el usuario le ganaba
-       a la animacion y veia estados a medio pintar: negro abajo y, arriba, el
-       header fijo dejando ver todavia el fondo claro del caso 07 — la franja
-       fea. No era un bug de duracion: era que dos relojes distintos (el tiempo
-       y el scroll) mandaban sobre la misma imagen.
-
-       Ahora hay UN solo reloj: la posicion del scroll.
-         - La caja #bigbang-pin (caso 07 + banda de nodos) se PINEA. Mientras
-           esta pineada el documento no avanza por su cuenta, asi que el caso 08
-           no se puede adelantar.
-         - Toda la secuencia (contador 1->99, convergencia de la red, temblor,
-           estallido, chispas, iris y cortina a pantalla completa) es UNA
-           timeline con scrub: su progreso es exactamente el progreso del scroll
-           dentro de la zona. En cualquier punto, lo que se ve corresponde a
-           cuanto scrolleaste. No existe el estado "a medias" por carrera.
-         - Hacia atras se reproduce en reversa sola, gratis, por ser scrub.
-         - Se pinean los DOS (caso 07 y banda) porque el estallido sale del "+"
-           del 99+: si solo se pineara la banda, el "+" se iria subiendo y el
-           origen de la explosion quedaria a la deriva.
-         - El pin se suelta cuando la cortina YA cubrio el 100% y la tapa negra
-           (.nt-tapa, dentro de la caja pineada) ya esta encendida debajo: al
-           soltar, lo que hay detras es el mismo --platea-noche del caso 08.
-       Nunca once:true: se puede subir y bajar las veces que se quiera.
+       UNA sola secuencia, pegada al scroll, compacta en movil y sin tramo
+       muerto de pantalla negra antes de que entre el caso 08.
     ===================================================================== */
-    const plateaDemo = document.getElementById("platea-demo");
     const conteoCorreos = document.getElementById("conteo-correos");
     const conteoMasEl = document.getElementById("conteo-mas");
     const pinZona = document.getElementById("bigbang-pin");
@@ -2511,14 +2634,9 @@
       const conteoMas = BIGBANG.mas || conteoMasEl;
 
       const contador = { val: 1 };
-      // k = 0 cortina cerrada; k = 1 cortina pasada la esquina mas lejana.
-      // Se guarda normalizado (no en px) para que un resize no la deje corta:
-      // el radio real se recalcula en cada frame desde el origen vigente.
       const cort = { k: 0 };
       const chispasEls = BIGBANG.chispas.map(function (c) { return c.el; });
 
-      // el origen guardado solo sirve si cae dentro (o al borde) de la pantalla:
-      // si no, viene de una medicion hecha con la zona fuera de vista
       function origenVigente() {
         const o = BIGBANG.origenViewport;
         return o.x > -240 && o.x < window.innerWidth + 240 &&
@@ -2535,8 +2653,6 @@
         BIGBANG.pintar();
         pintarCortina();
       }
-      // estado de arranque explicito: tambien se restaura en onRefreshInit antes
-      // de que invalidateOnRefresh re-grabe los valores "desde" de cada tween
       function resetBangInicial() {
         contador.val = 1;
         BIGBANG.prog.p = 0;
@@ -2552,107 +2668,92 @@
       }
       resetBangInicial();
 
-      /* La timeline mide 1 "unidad" en total: el scrub la mapea al tramo de
-         scroll del pin, asi que estos numeros son porcentajes de la zona.
-         sincronizarBangDom() vive en el onUpdate de la timeline (no solo en los
-         sub-tweens) para que un salto directo de scroll actualice siempre el "99",
-         la red y la cortina aunque GSAP salte por encima de un sub-tween corto. */
       const tlBang = gsap.timeline({
         paused: true,
         defaults: { ease: "none" },
         onUpdate: sincronizarBangDom,
       });
 
-      // 0.00 - 0.36 | el contador sube y la red converge hacia el "+"
-      tlBang.to(contador, { val: 99, duration: 0.32, ease: "power1.out", snap: { val: 1 } }, 0);
-      tlBang.to(BIGBANG.prog, { p: 1, duration: 0.36, ease: "power2.in" }, 0);
+      // 0.00 - 0.42 | el contador sube (1->99) y la red converge hacia el "+"
+      tlBang.to(contador, { val: 99, duration: 0.38, ease: "power1.out", snap: { val: 1 } }, 0);
+      tlBang.to(BIGBANG.prog, { p: 1, duration: 0.42, ease: "power2.in" }, 0);
 
-      // 0.30 | aparece el "+", NEGRO (el rojo todavia no: ver 0.50)
-      tlBang.to(conteoMas, { opacity: 1, scale: 1, duration: 0.05, ease: "back.out(2.4)" }, 0.30);
+      // 0.36 | aparece el "+", NEGRO
+      tlBang.to(conteoMas, { opacity: 1, scale: 1, duration: 0.06, ease: "back.out(2.4)" }, 0.36);
 
-      // 0.36 - 0.50 | TEMBLOR: la carga que no cabe antes de reventar
+      // 0.42 - 0.58 | TEMBLOR: la carga antes de reventar
       tlBang.to(conteoMas, {
-        duration: 0.14,
+        duration: 0.16,
         keyframes: {
           x: [0, -3, 4, -5, 6, -5, 4, -3, 2, 0],
           y: [0, 2, -3, 3, -2, 3, -2, 2, -1, 0],
           ease: "none", easeEach: "none",
         },
-      }, 0.36);
-      tlBang.to(conteoMas, { scale: 1.14, duration: 0.14, ease: "power1.in" }, 0.36);
+      }, 0.42);
+      tlBang.to(conteoMas, { scale: 1.14, duration: 0.16, ease: "power1.in" }, 0.42);
 
-      // 0.50 | ESTALLIDO. AQUI y solo aqui el "+" se tiñe de rojo-sangre, y se
-      // queda rojo lo que resta de secuencia (ya no se "re-arma" en su color).
+      // 0.58 | ESTALLIDO: el "+" se tiñe de rojo-sangre y estalla
       tlBang.to(conteoMas, {
         scale: 1.85, color: "#c73147",
         textShadow: "0 0 22px rgba(199,49,71,0.85)",
         duration: 0.04, ease: "power2.out",
-      }, 0.50);
-      tlBang.to(conteoMas, { scale: 0.2, opacity: 0, duration: 0.06, ease: "power2.in" }, 0.54);
+      }, 0.58);
+      tlBang.to(conteoMas, { scale: 0.2, opacity: 0, duration: 0.06, ease: "power2.in" }, 0.62);
 
       // flash y red que se apaga
-      tlBang.to(BIGBANG.flash, { opacity: 1, scale: 1, duration: 0.03, ease: "power2.out" }, 0.52)
-        .to(BIGBANG.flash, { opacity: 0, scale: 2.6, duration: 0.14, ease: "power2.out" }, 0.55)
-        .to(BIGBANG.svg, { opacity: 0, duration: 0.06, ease: "power1.in" }, 0.53);
+      tlBang.to(BIGBANG.flash, { opacity: 1, scale: 1, duration: 0.03, ease: "power2.out" }, 0.60)
+        .to(BIGBANG.flash, { opacity: 0, scale: 2.6, duration: 0.14, ease: "power2.out" }, 0.63)
+        .to(BIGBANG.svg, { opacity: 0, duration: 0.06, ease: "power1.in" }, 0.61);
 
-      // chispas: un solo tono de rojo-sangre (.nt-chispa usa --red-bright)
+      // chispas rojo-sangre
       BIGBANG.chispas.forEach(function (c, i) {
         const off = i * 0.0012;
         const sc = 0.4 + Math.random() * 0.9;
-        const dur2 = 0.17 + Math.random() * 0.06;
+        const dur2 = 0.16 + Math.random() * 0.05;
         tlBang.to(c.el, {
           x: function () { return c.dx; },
           y: function () { return c.dy; },
           opacity: 1,
           scale: sc,
           duration: 0.045, ease: "power1.out",
-        }, 0.53 + off)
+        }, 0.61 + off)
           .to(c.el, {
             x: function () { return c.dx * 1.55; },
             y: function () { return c.dy * 1.55; },
             opacity: 0,
             duration: dur2, ease: "power2.out",
-          }, 0.575 + off);
+          }, 0.655 + off);
       });
 
-      // 0.54 - 0.80 | el iris local de la banda y la cortina de PANTALLA
-      // COMPLETA se abren juntas desde el punto real del "+"
-      tlBang.to(BIGBANG.noche, { scale: 1, duration: 0.26, ease: "power3.out" }, 0.54);
-      tlBang.to(BIGBANG.cortina, { opacity: 1, duration: 0.012, ease: "power1.out" }, 0.535);
-      tlBang.to(cort, { k: 1, duration: 0.26, ease: "power3.out" }, 0.54);
+      // 0.62 - 0.92 | iris local y cortina a pantalla completa se abren desde "+"
+      tlBang.to(BIGBANG.noche, { scale: 1, duration: 0.30, ease: "power3.out" }, 0.62);
+      tlBang.to(BIGBANG.cortina, { opacity: 1, duration: 0.012, ease: "power1.out" }, 0.615);
+      tlBang.to(cort, { k: 1, duration: 0.30, ease: "power3.out" }, 0.62);
 
-      // 0.78 - 0.84 | negro total. La tapa se enciende DEBAJO de la cortina
-      // (que todavia esta a 1, asi que no hay hueco): a partir de aqui el negro
-      // ya no lo sostiene una capa fija, lo sostiene la propia caja pineada.
-      tlBang.to(tapaNoche, { opacity: 1, duration: 0.06 }, 0.78);
-      // 0.86 - 0.94 | la cortina se retira sin que se note (debajo hay el mismo
-      // --platea-noche). Al soltar el pin no queda ninguna capa fija tapando
-      // Platea, y el ultimo tramo (0.94 - 1.00) es el beat de negro completo.
-      tlBang.to(BIGBANG.cortina, { opacity: 0, duration: 0.08, ease: "power1.inOut" }, 0.86);
-      // relleno hasta 1.00: sin esto la timeline mediria 0.94 y el pin se
-      // soltaria en el mismo frame en que la cortina termina de irse. Este
-      // tramo muerto ES el beat de negro completo antes de entrar a Platea.
-      tlBang.to({ beat: 0 }, { beat: 1, duration: 0.06 }, 0.94);
+      // 0.90 - 0.95 | la tapa negra se enciende debajo de la cortina
+      tlBang.to(tapaNoche, { opacity: 1, duration: 0.05 }, 0.90);
+      // 0.95 - 1.00 | la cortina fija se retira y el pin se suelta DE INMEDIATO
+      // (sin tramo muerto de negro vacio) para que el caso 08 entre enseguida
+      tlBang.to(BIGBANG.cortina, { opacity: 0, duration: 0.05, ease: "power1.inOut" }, 0.95);
 
       const stBigBang = ScrollTrigger.create({
         trigger: pinZona,
-        // arranca cuando el pie de la banda toca el pie del viewport: ahi el
-        // 99+ queda a la vista, en la mitad baja de la pantalla
-        start: "bottom bottom",
-        // la distancia del pin es lo unico que decide el "ritmo" percibido.
-        // ~1.6 pantallas da una secuencia parecida en sensacion a los ~3.5 s
-        // que duraba la version por tiempo, a velocidad de scroll normal.
+        refreshPriority: 1,
+        start: function () {
+          const vh = Math.max(window.innerHeight || 0, 480);
+          const ph = pinZona.offsetHeight || 500;
+          return (ph + 64 <= vh) ? "bottom bottom" : "top 64px";
+        },
         end: function () {
           const vh = Math.max(window.innerHeight || 0, 480);
-          return "+=" + Math.round(Math.max(900, Math.min(1700, vh * 1.6)));
+          if (window.innerWidth <= 640) {
+            return "+=" + Math.round(Math.max(550, Math.min(750, vh * 1.05)));
+          }
+          return "+=" + Math.round(Math.max(850, Math.min(1100, vh * 1.15)));
         },
         pin: true,
         pinSpacing: true,
         anticipatePin: 1,
-        // scrub DURO (true), no numerico: un scrub con suavizado vuelve a meter
-        // tiempo en la ecuacion — ante un salto grande de scroll la timeline se
-        // quedaria atras medio segundo y volveria a verse un estado a medias.
-        // Lenis ya suaviza el scroll, asi que no hace falta suavizarlo dos veces.
         scrub: true,
         animation: tlBang,
         invalidateOnRefresh: true,
@@ -2663,12 +2764,12 @@
           BIGBANG.setOrigen(true);
         },
         onEnterBack: function () { BIGBANG.setOrigen(true); },
+        onLeave: function () {
+          BIGBANG.cortina.style.opacity = "0";
+        },
         onUpdate: function (self) {
           conteoCorreos.textContent = Math.round(contador.val);
-          // Como setOrigen() descuenta el x/y del temblor, podemos medir hasta
-          // justo el arranque del iris (0.58), evitando cualquier desfase si se
-          // entro con un fling rapido mientras .caso-visual terminaba de asentarse.
-          if (self.progress < 0.58 || !origenVigente()) {
+          if (self.progress < 0.64 || !origenVigente()) {
             BIGBANG.setOrigen(true);
           }
           BIGBANG.pintar();
@@ -2681,14 +2782,10 @@
         },
       });
 
-      // si al cargar la pagina la zona ya estaba dentro del tramo pineado, el
-      // scrub la coloca sola; esto solo asegura el origen medido
       if (stBigBang.isActive) BIGBANG.setOrigen(true);
 
       BIGBANG.zona.dataset.fase = "scrub";
     } else if (BIGBANG) {
-      // sin movimiento (o sin los nodos del DOM): estado final directo, el dato
-      // sigue siendo legible — 99+ sobre la banda ya en noche
       gsap.set(BIGBANG.noche, { scale: 1 });
       gsap.set([BIGBANG.svg, BIGBANG.flash], { opacity: 0 });
       if (BIGBANG.mas) gsap.set(BIGBANG.mas, { opacity: 1, scale: 1 });
@@ -2696,29 +2793,30 @@
       BIGBANG.zona.dataset.fase = "noche";
     }
 
-    if (plateaDemo) {
-      function playPlateaReveal() {
-        gsap.fromTo(plateaDemo, { opacity: 0, y: 24 }, { opacity: 1, y: 0, duration: 0.7, ease: "power2.out" });
-      }
-      ScrollTrigger.create({ trigger: plateaDemo, start: "top 85%", onEnter: playPlateaReveal, onEnterBack: playPlateaReveal });
+    // Ordena todos los triggers respetando refreshPriority (stBigBang primero)
+    // para que los triggers debajo del pin (casos 08-10, pasos, contacto)
+    // midan sus start CON el pin-spacer ya insertado.
+    ScrollTrigger.sort();
+
+    // Resiliencia ante saltos por ancla (#casos, #contacto): nada visible queda
+    // nunca atascado en opacity < 1.
+    function asegurarVisibles() {
+      const vh = window.innerHeight || 800;
+      document.querySelectorAll(".caso-row, .paso, .platea-demo, .section-title, #socio-avatar-wrap, .qh-main p").forEach(function (el) {
+        const r = el.getBoundingClientRect();
+        if (r.top < vh * 1.1) {
+          el.style.opacity = "1";
+          if (el.style.transform && el.style.transform !== "none") el.style.transform = "none";
+        }
+      });
     }
+    window.addEventListener("hashchange", function () {
+      setTimeout(asegurarVisibles, 120);
+    });
 
     /* =====================================================================
-       MEDICION — un solo punto de recalculo, y recuperacion que NO depende de
-       ningun evento del navegador.
-
-       El bug que esto arregla: si la pagina se renderiza mientras no es
-       visible, window.innerHeight vale 0. Entonces (a) --vh se escribia 0px y
-       colapsaba .hero, y (b) ScrollTrigger medía el documento colapsado. El pin
-       del Big Bang salía con start/end NEGATIVOS (medido: start -6113,
-       end -5213), y como cualquier scroll real es >= 0, el progreso quedaba
-       clavado en 1 desde el primer frame: los nodos nunca convergian al "+", el
-       contador nunca subia, y .nt-tapa/.nt-cortina (que tambien cuelgan de --vh)
-       no tapaban nada — de ahi la franja clara por detras del header.
-       Todo el recalculo colgaba del evento "resize", que no esta garantizado
-       cuando una pestaña pasa de oculta a visible ni cuando una webview movil
-       colapsa su barra de direcciones. Resultado: una pagina que arrancaba
-       oculta se quedaba rota para siempre.
+       MEDICION — recalculo seguro que NO dispara refresh durante el scroll
+       tactil por cambios pequeños de la barra de URL en iOS/Android.
     ===================================================================== */
     let ultimoW = window.innerWidth, ultimoH = window.innerHeight, refreshPedido = 0;
 
@@ -2726,32 +2824,24 @@
       return window.innerWidth > 0 && window.innerHeight > 0;
     }
 
-    // "el tamaño con el que se midio por ultima vez" contra el actual.
-    // Ojo: NO sirve mirar si algun trigger tiene start negativo para detectar
-    // una medicion vieja, porque un start negativo es legitimo para los
-    // elementos de arriba del todo (start:"top 85%" sobre un elemento en el
-    // tope del documento ya da un valor negativo) — ese chequeo refrescaba en
-    // bucle. Esta comparacion, en cambio, converge: en cuanto refrescarMedidas()
-    // corre, ultimoW/ultimoH quedan al dia y deja de dispararse.
     function tamanoCambio() {
-      return viewportValido() &&
-        (window.innerWidth !== ultimoW || window.innerHeight !== ultimoH);
+      if (!viewportValido()) return false;
+      const w = window.innerWidth, h = window.innerHeight;
+      if (ultimoW === 0 || ultimoH === 0) return true;
+      if (Math.abs(w - ultimoW) > 1) return true;
+      // En dispositivos tactiles ignoramos cambios pequeños de alto (barra URL)
+      if (isCoarsePointer) return Math.abs(h - ultimoH) > 180;
+      return h !== ultimoH;
     }
 
     function refrescarMedidas() {
-      // medir con el viewport degenerado es justo lo que producia los offsets
-      // negativos: mejor no medir y esperar a tener tamaño real
       if (!viewportValido()) return;
-      if (window.__setVh) window.__setVh();
+      if (window.__setVh) window.__setVh(Math.abs(window.innerWidth - ultimoW) > 1 || ultimoW === 0);
       ultimoW = window.innerWidth;
       ultimoH = window.innerHeight;
       ScrollTrigger.refresh();
-      // Con scrub el progreso se aplica en el evento "scroll" (Lenis llama
-      // ScrollTrigger.update ahi). Al cargar —o al volver de bfcache— con el
-      // scroll ya restaurado dentro de la zona pineada ese evento no ocurre: el
-      // trigger calcula progress pero la timeline no se pinta, y se veia el
-      // caso 07 congelado en su estado inicial a mitad de la transicion.
       ScrollTrigger.update();
+      asegurarVisibles();
     }
 
     function pedirRefresh() {
@@ -2762,9 +2852,6 @@
       }, 120);
     }
 
-    // las secciones cargan imagenes/gifs de peso variable y dos familias de
-    // fuente web: el alto real del documento solo se conoce despues. Todo
-    // desemboca en el MISMO refresh con debounce, en vez de varios sueltos.
     window.addEventListener("load", pedirRefresh);
     if (document.fonts && document.fonts.ready) {
       document.fonts.ready.then(pedirRefresh).catch(function () {});
@@ -2789,7 +2876,6 @@
       if (pendingMedia <= 0) pedirRefresh();
     }
 
-    // bfcache y cambios de visibilidad: al volver, el alto puede ser otro
     window.addEventListener("pageshow", pedirRefresh);
     document.addEventListener("visibilitychange", function () {
       if (!document.hidden) {
@@ -2797,33 +2883,16 @@
         pedirRefresh();
       }
     });
-    // movil: la barra de direcciones cambia el alto util sin emitir "resize"
-    if (window.visualViewport) {
-      window.visualViewport.addEventListener("resize", pedirRefresh);
-    }
 
-    /* Centinela de dimensiones. Es la pieza que de verdad cierra el agujero:
-       compara el tamaño real contra el ultimo medido en cada frame (dos
-       comparaciones, coste despreciable) y remide cuando cambio, aunque el
-       navegador no haya emitido NINGUN evento. Ojo: si ya hay un refreshPedido
-       en curso no se vuelve a llamar pedirRefresh(), porque al correr cada
-       16ms reiniciaria el setTimeout de 120ms sin dejarlo disparar nunca. */
     (function centinelaViewport() {
       requestAnimationFrame(centinelaViewport);
       if (!refreshPedido && tamanoCambio()) pedirRefresh();
     })();
 
-    /* Respaldo de baja frecuencia para el caso en que el layout ya se resolvio
-       pero la pestaña sigue oculta: ahi rAF no corre, asi que el centinela de
-       arriba no puede despertar. Los timers si corren en pestañas ocultas (el
-       navegador los throttlea solo), asi que esto cierra el hueco. Usa la misma
-       comparacion que el centinela. */
     setInterval(function () {
       if (tamanoCambio()) refrescarMedidas();
     }, 1000);
 
-    // si la pagina arranco con el viewport degenerado, los triggers de arriba ya
-    // nacieron con medidas falsas: se remiden en cuanto haya tamaño real
     if (!viewportValido() || tamanoCambio()) pedirRefresh();
   } else {
     document.querySelectorAll(
