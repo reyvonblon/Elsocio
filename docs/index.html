@@ -639,63 +639,65 @@
     50%, 58%{ background-position:0% 100%; }
     94%, 100%{ background-position:0% 0%; }
   }
-  .platea-stage{ position:relative; aspect-ratio:4/3; background:#000; }
-  .platea-shot{ position:absolute; inset:0; width:100%; height:100%; object-fit:cover; object-position:top; display:block; transition:filter .4s ease, opacity .4s ease; }
-  .platea-stage.en-clase .platea-shot{ filter:blur(3px) brightness(.5); }
-  .platea-join{
-    position:absolute; left:50%; bottom:12px; transform:translateX(-50%);
-    display:flex; gap:6px; width:calc(100% - 24px); max-width:290px;
+  /* Widget de Platea: recreacion fiel (texto, colores y estructura reales,
+     verificados en vivo contra salonplatea.duckdns.org/sala/clase-del-alma)
+     de las 3 pantallas reales de su flujo — entrada vacia, entrada con el
+     nombre escrito, y la sala de espera real ya adentro de la clase. */
+  .platea-stage{
+    position:relative; height:300px; background:#141311; overflow:hidden;
+    font-family:-apple-system,BlinkMacSystemFont,'Plus Jakarta Sans',sans-serif;
   }
-  .platea-fake-input{
-    flex:1; min-width:0; border:1px solid rgba(8,8,8,0.18); border-radius:20px; padding:8px 12px;
-    font-size:12px; font-family:inherit; background:rgba(255,255,255,0.95); color:var(--ink);
-    display:flex; align-items:center; overflow:hidden; white-space:nowrap;
+  .platea-frame{
+    position:absolute; inset:0; padding:14px; opacity:0; transition:opacity .6s ease;
+    display:flex; flex-direction:column; align-items:center; text-align:center;
   }
-  .platea-caret{
-    width:1px; height:13px; background:var(--ink); margin-left:1px; flex:0 0 auto;
-    animation:plateaCaretBlink 0.9s step-end infinite;
+  .platea-frame.activo{ opacity:1; }
+  .pf-avatar{
+    width:46px; height:46px; border-radius:50%; background:#232019; margin-top:4px;
+    display:flex; align-items:center; justify-content:center;
+    font-family:Georgia,serif; font-size:17px; color:#6b665c;
   }
-  @keyframes plateaCaretBlink{ 0%,100%{ opacity:1; } 50%{ opacity:0; } }
-  .platea-fake-btn{
-    background:var(--ink); color:var(--bone); border-radius:20px; padding:8px 14px;
-    font-size:11px; font-weight:600; white-space:nowrap; transition:transform .15s ease, background .15s ease;
+  .pf-avatar-lleno{ color:#C9C4B8; }
+  .pf-kicker{ font-size:7px; letter-spacing:.14em; color:#B4643C; margin-top:10px; }
+  .pf-titulo{ font-family:Georgia,serif; font-size:20px; color:#F3F1EC; margin-top:4px; }
+  .pf-sub{ font-size:9.5px; color:#9C9890; margin-top:3px; }
+  .pf-label{ font-size:7px; letter-spacing:.1em; color:#9C9890; margin-top:14px; align-self:flex-start; }
+  .pf-input{
+    font-family:Georgia,serif; font-size:16px; width:100%; text-align:left; margin-top:4px;
+    padding-bottom:6px; border-bottom:1px solid rgba(243,241,236,0.25);
   }
-  .platea-fake-btn.presionado{ transform:scale(0.92); background:var(--red); }
-  .platea-live{
-    position:absolute; inset:0; display:flex; flex-direction:column;
-    color:#F3F1EC; padding:10px; opacity:0; transition:opacity .4s ease; background:#141311;
+  .pf-input-vacio{ color:#5c584f; }
+  .pf-input-lleno{ color:#F3F1EC; }
+  .pf-btn{
+    margin-top:auto; width:100%; padding:10px; border-radius:20px; font-size:10.5px; font-weight:600;
   }
-  .platea-stage.en-clase .platea-join{ opacity:0; transition:opacity .3s ease; }
-  .platea-stage.en-clase .platea-live{ opacity:1; }
-  .platea-live-dot{ width:7px; height:7px; border-radius:50%; background:#B4643C; display:inline-block; margin-right:5px; animation:liveBlink 1.2s ease-in-out infinite; }
-  .platea-call-top{
-    font-family:Georgia, 'Times New Roman', serif; font-size:9.5px; letter-spacing:.02em; color:#9C9890;
-    display:flex; align-items:center; margin-bottom:8px;
+  .pf-btn-apagado{ background:transparent; border:1px solid rgba(243,241,236,0.2); color:#6b665c; }
+  .pf-btn-activo{ background:#F3F1EC; color:#141311; }
+  .pf-top-bar{ display:flex; width:100%; justify-content:flex-end; }
+  .pf-chip{ font-size:7.5px; background:#232019; color:#9C9890; padding:4px 9px; border-radius:10px; }
+  .pf-stage-box{
+    flex:1; width:100%; background:#1d1b18; border-radius:10px; margin-top:10px;
+    display:flex; flex-direction:column; align-items:center; justify-content:center; gap:8px;
   }
-  .platea-call-grid{ flex:1; display:grid; grid-template-columns:1fr 1fr; gap:8px; }
-  .platea-tile{
-    position:relative; background:#1d1b18; border:1px solid rgba(243,241,236,0.08); border-radius:8px;
-    display:flex; flex-direction:column; align-items:center; justify-content:center; gap:5px;
+  .pf-stage-avatar{
+    width:44px; height:44px; border-radius:50%; background:#232019; color:#9C9890;
+    display:flex; align-items:center; justify-content:center; font-family:Georgia,serif; font-size:16px;
   }
-  .pt-avatar{
-    width:30px; height:30px; border-radius:50%; background:#B4643C; color:#F3F1EC;
-    display:flex; align-items:center; justify-content:center; font-weight:700; font-size:13px;
-    font-family:Georgia, serif;
+  .pf-stage-text{ font-size:9px; color:#9C9890; max-width:170px; }
+  .pf-asistente{
+    display:flex; align-items:center; gap:6px; background:#1d1b18; border-radius:8px;
+    padding:5px 9px; margin-top:8px; font-size:8.5px; color:#F3F1EC;
   }
-  .pt-name{ font-size:9px; color:#F3F1EC; }
-  .pt-hablando{ outline:2px solid #B4643C; outline-offset:-2px; }
-  .pt-speak-ring{
-    position:absolute; inset:-2px; border-radius:8px; border:2px solid #B4643C; opacity:0;
-    animation:ptSpeak 1.4s ease-in-out infinite;
+  .pf-asistente-avatar{
+    width:16px; height:16px; border-radius:50%; background:#B4643C; color:#F3F1EC;
+    display:flex; align-items:center; justify-content:center; font-size:8px; font-family:Georgia,serif;
   }
-  @keyframes ptSpeak{ 0%,100%{ opacity:0; } 50%{ opacity:.8; } }
-  .platea-call-bar{ display:flex; gap:6px; justify-content:center; margin-top:8px; }
-  .pc-btn{
-    font-size:8px; background:#1d1b18; color:#9C9890; padding:5px 9px; border-radius:14px;
-    border:1px solid rgba(243,241,236,0.1);
-    font-family:'JetBrains Mono', monospace; white-space:nowrap;
+  .pf-dock{ display:flex; gap:6px; margin-top:10px; }
+  .pf-dock-item{
+    font-size:7px; padding:5px 8px; border-radius:12px; background:#1d1b18; color:#9C9890;
   }
-  .pc-btn.pc-salir{ background:#B4643C; color:#F3F1EC; border-color:transparent; }
+  .pf-dock-off{ color:#C96B6B; }
+  .pf-dock-salir{ background:#B4643C; color:#F3F1EC; }
   .caso-reels .reel-demo{
     width:140px; aspect-ratio:9/16; object-fit:cover; border-radius:8px;
     border:1px solid rgba(8,8,8,0.12); display:block;
@@ -844,7 +846,6 @@
     .ficha-titulo{ font-size:8.5px; padding:3px 7px; }
     .ficha-tabla{ font-size:7.8px; }
     .ficha-nota{ font-size:7.3px; }
-    .platea-join{ max-width:240px; }
   }
 
   @media (min-width:1280px){
@@ -1157,34 +1158,52 @@
               <div class="platea-browser">
                 <div class="platea-browser-bar">
                   <span class="pb-dot"></span><span class="pb-dot"></span><span class="pb-dot"></span>
-                  <span class="pb-url">salonplatea.duckdns.org/sala/matematicas-7a</span>
+                  <span class="pb-url">salonplatea.duckdns.org/sala/clase-del-alma</span>
                 </div>
-                <div class="platea-stage">
-                  <img class="platea-shot" id="platea-shot" src="assets/casos/platea-landing.jpg" alt="Página de inicio real de Platea" />
-                  <div class="platea-join" id="platea-join" aria-hidden="true">
-                    <span class="platea-fake-input"><span id="platea-typed"></span><span class="platea-caret"></span></span>
-                    <span class="platea-fake-btn" id="platea-fake-btn">Entrar →</span>
+                <div class="platea-stage" id="platea-stage">
+
+                  <!-- fotograma 1: pantalla real de entrada, vacia -->
+                  <div class="platea-frame" id="pf-1">
+                    <div class="pf-avatar"><span>–</span></div>
+                    <div class="pf-kicker">HOY EN CARTELERA</div>
+                    <div class="pf-titulo">clase del alma</div>
+                    <div class="pf-sub">Con Raymond vonblon</div>
+                    <div class="pf-label">ESCRIBA SU NOMBRE</div>
+                    <div class="pf-input pf-input-vacio">Por ejemplo: Carmen</div>
+                    <div class="pf-btn pf-btn-apagado">Entrar a la clase →</div>
                   </div>
-                  <div class="platea-live" id="platea-live" aria-hidden="true">
-                    <div class="platea-call-top">
-                      <span class="platea-live-dot"></span> EN VIVO · Matemáticas 7A
+
+                  <!-- fotograma 2: mismo formulario, con el nombre ya escrito -->
+                  <div class="platea-frame" id="pf-2">
+                    <div class="pf-avatar pf-avatar-lleno"><span>A</span></div>
+                    <div class="pf-kicker">HOY EN CARTELERA</div>
+                    <div class="pf-titulo">clase del alma</div>
+                    <div class="pf-sub">Con Raymond vonblon</div>
+                    <div class="pf-label">ESCRIBA SU NOMBRE</div>
+                    <div class="pf-input pf-input-lleno">Ana</div>
+                    <div class="pf-btn pf-btn-activo">Entrar a la clase →</div>
+                  </div>
+
+                  <!-- fotograma 3: adentro de la clase real, sala de espera -->
+                  <div class="platea-frame" id="pf-3">
+                    <div class="pf-top-bar">
+                      <span class="pf-chip">Sala en silencio</span>
                     </div>
-                    <div class="platea-call-grid">
-                      <div class="platea-tile">
-                        <span class="pt-avatar">P</span>
-                        <span class="pt-name">Profe Laura</span>
-                      </div>
-                      <div class="platea-tile pt-hablando">
-                        <span class="pt-avatar" id="platea-avatar">A</span>
-                        <span class="pt-name" id="platea-live-nombre">Ana</span>
-                        <span class="pt-speak-ring"></span>
-                      </div>
+                    <div class="pf-stage-box">
+                      <div class="pf-stage-avatar">P</div>
+                      <div class="pf-stage-text">Esperando a que el profesor entre a la sala</div>
                     </div>
-                    <div class="platea-call-bar">
-                      <span class="pc-btn">🎤 Micrófono</span>
-                      <span class="pc-btn pc-salir">Salir</span>
+                    <div class="pf-asistente">
+                      <div class="pf-asistente-avatar">A</div>
+                      <span>Ana (usted)</span>
+                    </div>
+                    <div class="pf-dock">
+                      <span class="pf-dock-item pf-dock-off">Micrófono</span>
+                      <span class="pf-dock-item pf-dock-off">Cámara</span>
+                      <span class="pf-dock-item pf-dock-salir">Salir</span>
                     </div>
                   </div>
+
                 </div>
               </div>
             </div>
@@ -1721,64 +1740,45 @@
   })();
 
   /* =========================================================
-     4c) MINI DEMO DE PLATEA (caso 08) — simulacion automatica de
-     alguien escribiendo su nombre y entrando a la clase, en loop.
-     No es un input real: nada de teclado nativo ni circulos de
-     autocompletar del sistema, solo texto que se escribe solo
-     para que se vea como una grabacion de uso real.
+     4c) MINI DEMO DE PLATEA (caso 08) — recorrido real en 3 fotogramas
+     (entrada vacia -> nombre escrito -> sala de espera ya adentro),
+     recreados a partir del flujo real verificado en vivo, en loop,
+     solo mientras el widget esta en pantalla.
   ========================================================= */
   (function initPlateaDemo() {
-    const stage = document.querySelector(".platea-stage");
-    const typed = document.getElementById("platea-typed");
-    const liveNombre = document.getElementById("platea-live-nombre");
-    const fakeBtn = document.getElementById("platea-fake-btn");
-    if (!stage || !typed || !liveNombre || !fakeBtn) return;
+    const stage = document.getElementById("platea-stage");
+    if (!stage) return;
+    const frames = Array.prototype.slice.call(stage.querySelectorAll(".platea-frame"));
+    const duraciones = [2200, 1800, 3200];
+    let idx = 0;
+    let timer = null;
 
-    const nombres = ["Ana", "Camilo", "Valentina"];
-    let nombreIdx = 0;
-    let timers = [];
-    let running = false;
-
-    function clearTimers() {
-      timers.forEach(clearTimeout);
-      timers = [];
+    function mostrar(i) {
+      frames.forEach(function (f, fi) { f.classList.toggle("activo", fi === i); });
     }
 
     function ciclo() {
-      clearTimers();
-      const nombre = nombres[nombreIdx % nombres.length];
-      nombreIdx++;
-      typed.textContent = "";
-      stage.classList.remove("en-clase");
-
-      nombre.split("").forEach(function (ch, i) {
-        timers.push(setTimeout(function () { typed.textContent += ch; }, 260 + i * 110));
-      });
-      const afterTyping = 260 + nombre.length * 110 + 350;
-      timers.push(setTimeout(function () { fakeBtn.classList.add("presionado"); }, afterTyping));
-      timers.push(setTimeout(function () {
-        fakeBtn.classList.remove("presionado");
-        liveNombre.textContent = nombre;
-        stage.classList.add("en-clase");
-      }, afterTyping + 180));
-      timers.push(setTimeout(ciclo, afterTyping + 180 + 2600));
+      mostrar(idx);
+      timer = setTimeout(function () {
+        idx = (idx + 1) % frames.length;
+        ciclo();
+      }, duraciones[idx]);
     }
 
     if (window.IntersectionObserver) {
       const io = new IntersectionObserver(function (entries) {
         entries.forEach(function (entry) {
-          if (entry.isIntersecting && !running) {
-            running = true;
+          if (entry.isIntersecting && !timer) {
             ciclo();
-          } else if (!entry.isIntersecting && running) {
-            running = false;
-            clearTimers();
+          } else if (!entry.isIntersecting && timer) {
+            clearTimeout(timer);
+            timer = null;
           }
         });
       }, { threshold: 0.3 });
       io.observe(stage);
     } else {
-      ciclo();
+      mostrar(0);
     }
   })();
 
