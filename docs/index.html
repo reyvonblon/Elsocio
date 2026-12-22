@@ -907,10 +907,69 @@
   .bigbang-pin{
     position:relative;
     display:flex; flex-direction:column;
+    --bb-ox:50%;
+    --bb-oy:55%;
   }
+  .bigbang-pin .caso-row{
+    position:relative; z-index:2;
+    transition:border-color .55s ease;
+  }
+  .bigbang-pin .caso-num,
+  .bigbang-pin .caso-title,
+  .bigbang-pin .caso-body,
+  .bigbang-pin .caso-conteo .num,
+  .bigbang-pin .caso-conteo .lbl{
+    transition:color .55s ease;
+  }
+  /* Fondo explosivo a sangre que cubre TODO #bigbang-pin (arriba sobre el 07 Y abajo) */
+  .nt-explosion-bg{
+    position:absolute;
+    top:0; bottom:0;
+    left:50%; margin-left:-50vw; width:100vw;
+    overflow:hidden;
+    z-index:0;
+    pointer-events:none;
+  }
+  /* Onda circular negra con frente de onda rojo-sangre: nace en el "+" y pinta
+     TODO #bigbang-pin (arriba y abajo) sin dejar ninguna raya blanca */
+  .nt-noche{
+    position:absolute;
+    left:var(--bb-ox, 50%); top:var(--bb-oy, 55%);
+    width:260vmax; height:260vmax;
+    margin-left:-130vmax; margin-top:-130vmax;
+    border-radius:50%;
+    background:var(--platea-noche);
+    box-shadow:0 0 80px 32px rgba(156,28,46,0.75), inset 0 0 90px rgba(199,49,71,0.35);
+    transform:scale(0);
+    will-change:transform;
+  }
+  /* Sangrado rojo visceral que queda latiendo alrededor de la explosion */
+  .nt-sangre{
+    position:absolute;
+    inset:0;
+    background:radial-gradient(
+      circle at var(--bb-ox, 50%) var(--bb-oy, 55%),
+      rgba(199,49,71,0.52) 0%,
+      rgba(156,28,46,0.28) 26%,
+      rgba(92,13,25,0.14) 52%,
+      transparent 78%
+    );
+    opacity:0;
+    will-change:opacity;
+  }
+  /* Cuando la explosion pinta de negro el caso 07, su texto pasa a claro */
+  .bigbang-pin.explotado .caso-row{ border-top-color:rgba(243,241,236,0.08); }
+  .bigbang-pin.explotado .caso-num{ color:var(--platea-nieve); opacity:.26; }
+  .bigbang-pin.explotado .caso-title{ color:var(--platea-nieve); }
+  .bigbang-pin.explotado .caso-body{ color:var(--platea-bruma); }
+  .bigbang-pin.explotado .caso-conteo .num{ color:var(--platea-nieve); }
+  .bigbang-pin.explotado .caso-conteo .lbl{ color:var(--platea-bruma); }
+  .bigbang-pin.explotado .mail-dot{ background:rgba(243,241,236,0.16); }
+
   .nodo-transicion{
     position:relative;
-    height:220px;
+    z-index:2;
+    height:200px;
     border:0;
     --nt-ox:0px;
     --nt-oy:-26%;
@@ -924,40 +983,27 @@
     pointer-events:none;
   }
   .nt-net{ position:absolute; inset:0; }
-  .nt-net svg{ position:absolute; inset:0; width:100%; height:100%; opacity:.75; overflow:visible; }
-  .nt-net .node-link{ stroke:rgba(8,8,8,0.28); stroke-width:0.9; }
-  .nt-net .node-dot{ fill:rgba(8,8,8,0.5); }
-  .nt-noche-clip{ position:absolute; inset:0; overflow:hidden; }
-  /* Onda circular oscura 100% GPU (transform puro, sin clip-path ni pin):
-     nace desde el "+" y pinta suavemente toda la banda hacia el universo oscuro */
-  .nt-noche{
-    position:absolute;
-    left:calc(50% + var(--nt-ox, 0px)); top:calc(50% + var(--nt-oy, 0px));
-    width:220vw; height:220vw;
-    margin-left:-110vw; margin-top:-110vw;
-    border-radius:50%;
-    background:var(--platea-noche);
-    box-shadow:0 0 42px 12px rgba(156,28,46,0.32);
-    transform:scale(0);
-    will-change:transform;
-  }
+  .nt-net svg{ position:absolute; inset:0; width:100%; height:100%; opacity:.8; overflow:visible; }
+  .nt-net .node-link{ stroke:rgba(8,8,8,0.32); stroke-width:0.95; }
+  .nt-net .node-dot{ fill:rgba(8,8,8,0.56); }
   .nt-chispas{ position:absolute; inset:0; }
   .nt-chispa{
     position:absolute;
     left:calc(50% + var(--nt-ox, 0px)); top:calc(50% + var(--nt-oy, 0px));
-    width:4px; height:4px; margin:-2px 0 0 -2px;
+    width:5px; height:5px; margin:-2.5px 0 0 -2.5px;
     border-radius:50%;
     background:var(--red-bright);
+    box-shadow:0 0 8px rgba(199,49,71,0.85);
     opacity:0;
     will-change:transform, opacity;
   }
   .nt-flash{
     position:absolute;
     left:calc(50% + var(--nt-ox, 0px)); top:calc(50% + var(--nt-oy, 0px));
-    width:12px; height:12px; margin:-6px 0 0 -6px;
+    width:18px; height:18px; margin:-9px 0 0 -9px;
     border-radius:50%;
-    background:var(--platea-nieve);
-    box-shadow:0 0 24px 10px rgba(199,49,71,0.5);
+    background:#ff4d67;
+    box-shadow:0 0 44px 18px rgba(199,49,71,0.85);
     opacity:0;
     transform:scale(0);
   }
@@ -1000,10 +1046,9 @@
   @media (max-width:640px){
     .caso-row{ grid-template-columns:1fr; gap:16px; padding:54px 0; }
     .bigbang-pin .caso-row{ padding:44px 0 20px; gap:12px; }
-    .nodo-transicion{ height:130px; }
+    .nodo-transicion{ height:140px; }
     .caso-noche{ padding-top:48px; }
     .nt-hacia-ink{ height:70px; }
-    .nt-noche{ width:260vw; height:260vw; margin-left:-130vw; margin-top:-130vw; }
     .cta-section{ padding:110px 0 130px; }
     .que-hacemos{ padding:80px 0; }
     .casos-section{ padding:90px 0 0; }
@@ -1311,6 +1356,10 @@
       <!-- caja pineada: el caso 07 y la banda viajan juntos durante toda la
            transicion, para que el "+" (origen del estallido) no se mueva -->
       <div class="bigbang-pin" id="bigbang-pin">
+      <div class="nt-explosion-bg" aria-hidden="true">
+        <div class="nt-noche" id="nt-noche"></div>
+        <div class="nt-sangre" id="nt-sangre"></div>
+      </div>
       <div class="caso-row">
         <div class="caso-num">07</div>
         <div>
@@ -1330,11 +1379,9 @@
         </div>
       </div>
 
-      <!-- transicion: los nodos convergen, estallan, y la explosion lleva el
-           fondo de hueso a la noche de Platea -->
+      <!-- transicion: los nodos convergen al "+", tiembla y explota pintando todo -->
       <div class="nodo-transicion" id="nodo-transicion" aria-hidden="true">
         <div class="nt-bleed">
-          <div class="nt-noche-clip"><div class="nt-noche" id="nt-noche"></div></div>
           <div class="nt-net" id="nt-net"></div>
           <div class="nt-chispas" id="nt-chispas"></div>
           <div class="nt-flash" id="nt-flash"></div>
@@ -1991,11 +2038,11 @@
       syncSize(window.innerWidth || 0, zr.height);
       let ox = 0;
       let oy = H * 0.24; // respaldo si el "+" todavia no tiene layout
+      const pinHost = document.getElementById("bigbang-pin");
+      const sangre = document.getElementById("nt-sangre");
       if (masEl) {
         const mr = masEl.getBoundingClientRect();
         if (mr.width) {
-          // Descontamos el desplazamiento instantaneo del temblor (x/y de GSAP)
-          // para que el centro medido sea siempre la cruceta real del "+".
           const tx = window.gsap ? (Number(gsap.getProperty(masEl, "x")) || 0) : 0;
           const ty = window.gsap ? (Number(gsap.getProperty(masEl, "y")) || 0) : 0;
           const cx = (mr.left + mr.width / 2) - tx;
@@ -2003,18 +2050,17 @@
           const lim = vw * 0.46;
           ox = cx - vw / 2;
           ox = Math.max(-lim, Math.min(lim, ox));
-          // y real del "+" respecto al top de la banda: cae arriba de ella
-          // (oy negativo) porque el "+" vive en el caso 07, y gracias a
-          // overflow-y:visible los nodos cruzan la brecha y llegan hasta el "+"
           oy = cy - zr.top;
           origenViewport.x = cx;
           origenViewport.y = cy;
+          if (pinHost) {
+            const pr = pinHost.getBoundingClientRect();
+            pinHost.style.setProperty("--bb-ox", cx.toFixed(1) + "px");
+            pinHost.style.setProperty("--bb-oy", (cy - pr.top).toFixed(1) + "px");
+          }
         }
       }
       zona.style.setProperty("--nt-ox", ox.toFixed(1) + "px");
-      // OJO: --nt-oy lo consumen .nt-noche/.nt-chispas/.nt-flash como
-      // "top:calc(50% + var(--nt-oy))", medido desde el CENTRO de la banda.
-      // El SVG usa O.y medido desde el borde superior de la banda.
       const baseH = zr.height > 0 ? zr.height : H;
       zona.style.setProperty("--nt-oy", (oy - baseH / 2).toFixed(1) + "px");
       O.x = vw / 2 + ox;
@@ -2024,8 +2070,8 @@
     setOrigen();
 
     return {
-      zona: zona, svg: svg, noche: noche, flash: flash, mas: masEl,
-      chispas: chispas, prog: prog, pintar: pintar, setOrigen: setOrigen,
+      zona: zona, svg: svg, noche: noche, sangre: document.getElementById("nt-sangre"),
+      flash: flash, mas: masEl, chispas: chispas, prog: prog, pintar: pintar, setOrigen: setOrigen,
     };
   })();
 
@@ -2599,9 +2645,11 @@
       function resetBangInicial() {
         contador.val = 1;
         BIGBANG.prog.p = 0;
+        pinZona.classList.remove("explotado");
         gsap.set(conteoMas, { opacity: 0, scale: 0.65, x: 0, y: 0, color: "#080808", textShadow: "none" });
-        gsap.set(BIGBANG.svg, { opacity: 0.75 });
+        gsap.set(BIGBANG.svg, { opacity: 0.85 });
         gsap.set(BIGBANG.noche, { scale: 0 });
+        if (BIGBANG.sangre) gsap.set(BIGBANG.sangre, { opacity: 0 });
         gsap.set(BIGBANG.flash, { opacity: 0, scale: 0 });
         gsap.set(chispasEls, { x: 0, y: 0, opacity: 0, scale: 1 });
         pintarBang();
@@ -2616,90 +2664,101 @@
         bangDisparado = true;
         if (tlBang) tlBang.kill();
         resetBangInicial();
-        // Una sola medicion de layout al disparar (cero layout thrashing por frame)
         BIGBANG.setOrigen(true);
         pintarBang();
 
         tlBang = gsap.timeline({ defaults: { ease: "power2.out" } });
 
-        // 0.00s - 0.62s | 1 -> 99 fluido + nodos convergen al "+"
+        // 0.00s - 0.90s | 1 -> 99 y TODOS los nodos entran visiblemente al "+"
         tlBang.to(contador, {
           val: 99,
-          duration: 0.58,
+          duration: 0.68,
           ease: "power2.out",
           snap: { val: 1 },
           onUpdate: function () { conteoCorreos.textContent = Math.round(contador.val); },
         }, 0);
         tlBang.to(BIGBANG.prog, {
           p: 1,
-          duration: 0.64,
-          ease: "power2.inOut",
+          duration: 0.90,
+          ease: "power2.in",
           onUpdate: BIGBANG.pintar,
         }, 0);
 
-        // 0.46s | aparece el "+" en negro
-        tlBang.to(conteoMas, { opacity: 1, scale: 1, duration: 0.16, ease: "back.out(2)" }, 0.46);
+        // 0.45s | aparece el "+" en negro listo para recibir los nodos
+        tlBang.to(conteoMas, { opacity: 1, scale: 1, duration: 0.18, ease: "back.out(2.2)" }, 0.45);
 
-        // 0.64s - 0.84s | vibracion contenida y limpia (sin exagerar)
+        // 0.90s - 1.38s | el "+" tiembla cargado antes de reventar y se enciende en rojo-sangre
         tlBang.to(conteoMas, {
-          duration: 0.2,
+          duration: 0.48,
           keyframes: {
-            x: [0, -2, 2.5, -2.5, 2, -1.5, 0],
-            y: [0, 1.5, -2, 1.5, -1, 0],
+            x: [0, -3, 4, -5, 6, -6, 5, -4, 3, -2, 0],
+            y: [0, 2, -3, 3, -2, 3, -3, 2, -2, 1, 0],
             ease: "none",
           },
-        }, 0.64);
-        tlBang.to(conteoMas, { scale: 1.12, duration: 0.2, ease: "power1.inOut" }, 0.64);
-
-        // 0.84s | estallido limpio en rojo-sangre; el "+" se queda legible en rojo
+        }, 0.90);
         tlBang.to(conteoMas, {
-          scale: 1.38,
+          scale: 1.24,
+          color: "#9c1c2e",
+          textShadow: "0 0 14px rgba(156,28,46,0.55)",
+          duration: 0.48,
+          ease: "power1.in",
+        }, 0.90);
+
+        // 1.38s | EXPLOSION: el "+" estalla en rojo-sangre, la onda negra con borde
+        // rojo llena TODO (arriba sobre el 07 y abajo hacia el 08) y queda sangrando en rojo
+        tlBang.to(conteoMas, {
+          scale: 1.85,
           color: "#c73147",
-          textShadow: "0 0 18px rgba(199,49,71,0.7)",
-          duration: 0.12,
+          textShadow: "0 0 34px rgba(199,49,71,0.95)",
+          duration: 0.14,
           ease: "power2.out",
-        }, 0.84);
+        }, 1.38);
         tlBang.to(conteoMas, {
-          scale: 1,
-          textShadow: "0 0 8px rgba(199,49,71,0.3)",
-          duration: 0.35,
+          scale: 1.06,
+          color: "#c73147",
+          textShadow: "0 0 22px rgba(199,49,71,0.8)",
+          duration: 0.45,
           ease: "power2.out",
-        }, 0.96);
+        }, 1.52);
 
-        // destello contenido y red que se desvanece
-        tlBang.to(BIGBANG.flash, { opacity: 0.9, scale: 1, duration: 0.08, ease: "power2.out" }, 0.85)
-          .to(BIGBANG.flash, { opacity: 0, scale: 2.1, duration: 0.28, ease: "power2.out" }, 0.93)
-          .to(BIGBANG.svg, { opacity: 0, duration: 0.18, ease: "power1.out" }, 0.86);
+        // destello rojo-sangre y red absorbida que desaparece
+        tlBang.to(BIGBANG.flash, { opacity: 1, scale: 1.4, duration: 0.08, ease: "power2.out" }, 1.38)
+          .to(BIGBANG.flash, { opacity: 0, scale: 3.2, duration: 0.36, ease: "power2.out" }, 1.46)
+          .to(BIGBANG.svg, { opacity: 0, duration: 0.14, ease: "power1.out" }, 1.38);
 
-        // chispas sutiles 100% GPU
+        // chispas rojo-sangre
         BIGBANG.chispas.forEach(function (c, i) {
           const off = i * 0.008;
-          const sc = 0.45 + Math.random() * 0.7;
+          const sc = 0.5 + Math.random() * 0.9;
           tlBang.to(c.el, {
-            x: c.dx * 0.75,
-            y: c.dy * 0.75,
-            opacity: 0.95,
+            x: c.dx * 0.85,
+            y: c.dy * 0.85,
+            opacity: 1,
             scale: sc,
-            duration: 0.16,
+            duration: 0.18,
             ease: "power2.out",
-          }, 0.86 + off)
+          }, 1.39 + off)
             .to(c.el, {
-              x: c.dx * 1.15,
-              y: c.dy * 1.15,
+              x: c.dx * 1.4,
+              y: c.dy * 1.4,
               opacity: 0,
-              duration: 0.36,
+              duration: 0.42,
               ease: "power2.out",
-            }, 1.02 + off);
+            }, 1.57 + off);
         });
 
-        // 0.88s - 1.65s | onda oscura 100% GPU (transform: scale) que pinta toda
-        // la banda en #141311 uniendose sin costura con los casos oscuros 08, 09 y 10
-        tlBang.to(BIGBANG.noche, { scale: 1, duration: 0.78, ease: "power2.out" }, 0.88);
+        // 1.40s - 2.15s | la onda negra + rojo-sangre pinta TODO #bigbang-pin (arriba y abajo)
+        tlBang.add(function () { pinZona.classList.add("explotado"); }, 1.44);
+        tlBang.to(BIGBANG.noche, { scale: 1, duration: 0.78, ease: "power2.out" }, 1.40);
+        if (BIGBANG.sangre) {
+          tlBang.to(BIGBANG.sangre, { opacity: 1, duration: 0.28, ease: "power2.out" }, 1.44)
+            .to(BIGBANG.sangre, { opacity: 0.72, duration: 0.6, ease: "sine.out" }, 1.72);
+        }
       }
 
       ScrollTrigger.create({
-        trigger: pinZona,
-        start: "top 68%",
+        trigger: conteoCorreos,
+        start: "center 72%",
         onEnter: playBigBang,
         onLeaveBack: function () {
           bangDisparado = false;
@@ -2710,7 +2769,9 @@
 
       BIGBANG.zona.dataset.fase = "fluido";
     } else if (BIGBANG) {
+      pinZona.classList.add("explotado");
       gsap.set(BIGBANG.noche, { scale: 1 });
+      if (BIGBANG.sangre) gsap.set(BIGBANG.sangre, { opacity: 0.65 });
       gsap.set([BIGBANG.svg, BIGBANG.flash], { opacity: 0 });
       if (BIGBANG.mas) gsap.set(BIGBANG.mas, { opacity: 1, scale: 1, color: "#c73147" });
       if (conteoCorreos) conteoCorreos.textContent = "99";
