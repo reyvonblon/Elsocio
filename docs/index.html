@@ -364,11 +364,11 @@
     display:block;
   }
 
-  /* ---------- CASOS (fondo claro, estilo trionn key-facts) ---------- */
+  /* ---------- CASOS (fondo claro 01-07, luego la explosion pinta todo oscuro 08-10) ---------- */
   .casos-section{
     background:var(--bone);
     color:var(--ink);
-    padding:160px 0 150px;
+    padding:160px 0 0;
   }
   .casos-section .section-kicker{ color:var(--grey-dim); }
   .casos-section .section-title{ color:var(--ink); }
@@ -383,7 +383,19 @@
     padding:76px 0;
     border-top:1px solid rgba(8,8,8,0.1);
   }
-  .casos-list .caso-row:last-child{ border-bottom:1px solid rgba(8,8,8,0.1); }
+  .casos-list .caso-row:last-child{ border-bottom:none; }
+  /* Animaciones CSS de los casos arrancan cuando el usuario scrollea hasta ellas */
+  .caso-row:not(.en-vista) .archivo,
+  .caso-row:not(.en-vista) .carpeta-destino,
+  .caso-row:not(.en-vista) .orbit-spin,
+  .caso-row:not(.en-vista) .clip-inner,
+  .caso-row:not(.en-vista) .clip-live,
+  .caso-row:not(.en-vista) .mail-dot,
+  .caso-row:not(.en-vista) .radar-ring,
+  .caso-row:not(.en-vista) .catalogo-stage,
+  .caso-row:not(.en-vista) .poster-card{
+    animation-play-state:paused;
+  }
   .caso-num{
     font-family:Georgia,'Times New Roman',serif;
     font-style:normal;
@@ -896,43 +908,13 @@
     position:relative;
     display:flex; flex-direction:column;
   }
-  /* la tapa: el negro que queda DEBAJO de la cortina. Cuando la cortina
-     (fixed, pantalla completa) ya cubrio todo, esta capa se enciende dentro
-     de la caja pineada; asi, cuando el pin se suelta, lo que hay detras ya es
-     el mismo --platea-noche del caso 08 y no vuelve a asomar nada claro. */
-  .nt-tapa{
-    position:absolute;
-    /* se estira hacia arriba para cubrir cualquier franja clara sobre la caja
-       pineada sin depender de mutar --vh en mitad del scroll */
-    top:-120vh;
-    top:-120lvh;
-    bottom:0;
-    left:50%; margin-left:-50vw; width:100vw;
-    background:var(--platea-noche);
-    opacity:0;
-    z-index:5;
-    pointer-events:none;
-    will-change:opacity;
-  }
-  @media (prefers-reduced-motion: reduce){
-    .nt-tapa{ display:none; }
-  }
   .nodo-transicion{
     position:relative;
-    height:330px;
+    height:220px;
     border:0;
-    /* origen del estallido, en px respecto al centro de la banda. Lo fija el JS
-       con la posicion real del "+" del 99+ (ver setOrigen) para que la
-       explosion salga de ahi y no de un centro generico. */
     --nt-ox:0px;
-    /* en vertical el origen va arriba de la banda: el negro se abre HACIA ABAJO,
-       como pidio Raymond, en vez de crecer desde el medio */
     --nt-oy:-26%;
   }
-  /* capa a sangre: ancho de viewport, no del .wrap.
-     Recorta en X para que nada ensanche el documento, pero deja Y libre para
-     que la red de nodos cruce visiblemente hasta el "+" del 99+ y el flash +
-     las chispas estallen justo desde ahi (sin cortarse en el borde de la banda). */
   .nt-bleed{
     position:absolute;
     top:0; bottom:0;
@@ -942,25 +924,20 @@
     pointer-events:none;
   }
   .nt-net{ position:absolute; inset:0; }
-  .nt-net svg{ position:absolute; inset:0; width:100%; height:100%; opacity:.8; overflow:visible; }
-  /* en banda clara los nodos van oscuros (al reves que en las secciones negras) */
-  .nt-net .node-link{ stroke:rgba(8,8,8,0.30); stroke-width:0.9; }
-  .nt-net .node-dot{ fill:rgba(8,8,8,0.52); }
-  /* recorte exclusivo del iris local de la banda (necesario para reduced-motion
-     y fallback sin JS, donde .nt-noche queda en scale(1) rellenando solo la banda) */
+  .nt-net svg{ position:absolute; inset:0; width:100%; height:100%; opacity:.75; overflow:visible; }
+  .nt-net .node-link{ stroke:rgba(8,8,8,0.28); stroke-width:0.9; }
+  .nt-net .node-dot{ fill:rgba(8,8,8,0.5); }
   .nt-noche-clip{ position:absolute; inset:0; overflow:hidden; }
-  /* el circulo de noche: crece desde el centro como un iris. Es un transform
-     puro (nada de width/height animado) para que no cueste layout. */
+  /* Onda circular oscura 100% GPU (transform puro, sin clip-path ni pin):
+     nace desde el "+" y pinta suavemente toda la banda hacia el universo oscuro */
   .nt-noche{
     position:absolute;
     left:calc(50% + var(--nt-ox, 0px)); top:calc(50% + var(--nt-oy, 0px));
-    width:180vw; height:180vw;
-    margin-left:-90vw; margin-top:-90vw;
+    width:220vw; height:220vw;
+    margin-left:-110vw; margin-top:-110vw;
     border-radius:50%;
     background:var(--platea-noche);
-    /* el frente de onda chispea en rojo-sangre (no festivo/anaranjado):
-       el momento es visceral, no decorativo */
-    box-shadow:0 0 70px 26px rgba(156,28,46,0.42);
+    box-shadow:0 0 42px 12px rgba(156,28,46,0.32);
     transform:scale(0);
     will-change:transform;
   }
@@ -970,7 +947,6 @@
     left:calc(50% + var(--nt-ox, 0px)); top:calc(50% + var(--nt-oy, 0px));
     width:4px; height:4px; margin:-2px 0 0 -2px;
     border-radius:50%;
-    /* un solo tono de rojo-sangre, nunca multicolor */
     background:var(--red-bright);
     opacity:0;
     will-change:transform, opacity;
@@ -978,45 +954,17 @@
   .nt-flash{
     position:absolute;
     left:calc(50% + var(--nt-ox, 0px)); top:calc(50% + var(--nt-oy, 0px));
-    width:14px; height:14px; margin:-7px 0 0 -7px;
+    width:12px; height:12px; margin:-6px 0 0 -6px;
     border-radius:50%;
     background:var(--platea-nieve);
-    box-shadow:0 0 34px 14px rgba(199,49,71,0.55);
+    box-shadow:0 0 24px 10px rgba(199,49,71,0.5);
     opacity:0;
     transform:scale(0);
   }
 
-  /* la cortina: capa fija a PANTALLA COMPLETA (no al tamano de la banda).
-     Es la que de verdad tapa el 100% del viewport cuando el "+" revienta —
-     el iris local (.nt-noche) vive dentro de la banda chica y queda
-     recortado por su overflow:hidden, asi que por si solo nunca cubre toda
-     la pantalla. Arranca en clip-path:circle(0) desde el punto real del "+"
-     (fijado por JS con getBoundingClientRect, en coordenadas de viewport) y
-     crece hasta pasar la esquina mas lejana. pointer-events:none siempre:
-     nunca bloquea scroll ni clicks, ni cuando esta a opacidad 1. */
-  .nt-cortina{
-    position:fixed;
-    inset:0;
-    width:100vw;
-    height:100vh;
-    height:100dvh;
-    z-index:90;
-    pointer-events:none;
-    opacity:0;
-  }
-  .nt-cortina-fill{
-    position:absolute; inset:0; width:100%; height:100%;
-    background:var(--platea-noche);
-    clip-path:circle(0px at 50% 50%);
-    will-change:clip-path, opacity;
-  }
-  @media (prefers-reduced-motion: reduce){
-    .nt-cortina{ display:none; }
-  }
-
-  /* la fila del caso 08 ya vive en la noche: la banda de arriba termina en el
-     mismo color, asi que no hay salto */
+  /* Despues de la explosion del caso 07 TODO queda oscuro (08, 09, 10 y el resto) */
   .caso-noche{ position:relative; z-index:0; border-top:none; }
+  .caso-noche + .caso-noche{ border-top:1px solid rgba(243,241,236,0.1); }
   .caso-noche-bg{
     position:absolute;
     top:0; bottom:0;
@@ -1029,38 +977,36 @@
   .caso-noche .caso-num::after{ background:var(--platea-terracota); opacity:.9; }
   .caso-noche .caso-title{ color:var(--platea-nieve); }
   .caso-noche .caso-body{ color:var(--platea-bruma); }
-  .caso-noche .platea-browser{
+  .caso-noche .caso-conteo .num{ color:var(--platea-nieve); }
+  .caso-noche .caso-conteo .lbl{ color:var(--platea-bruma); }
+  .caso-noche .radar-ring{ border-color:var(--red-bright); }
+  .caso-noche .platea-browser,
+  .caso-noche .catalogo-browser{
     box-shadow:0 24px 60px -16px rgba(0,0,0,0.85), 0 0 0 1px rgba(243,241,236,0.22);
     border-color:rgba(243,241,236,0.26);
   }
 
-  /* salida: de la noche de vuelta al hueso, sin corte seco */
-  .nt-salida{ position:relative; height:130px; border:0; }
-  .nt-salida::before{
+  /* Transicion final sutil del universo oscuro (#141311) al negro puro (#080808) de Proceso */
+  .nt-hacia-ink{ position:relative; height:110px; border:0; }
+  .nt-hacia-ink::before{
     content:"";
     position:absolute;
     top:0; bottom:0;
     left:50%; margin-left:-50vw; width:100vw;
-    background:linear-gradient(to bottom, var(--platea-noche) 0%, var(--platea-noche) 12%, var(--bone) 100%);
+    background:linear-gradient(to bottom, var(--platea-noche) 0%, var(--ink) 100%);
     pointer-events:none;
   }
 
   @media (max-width:640px){
     .caso-row{ grid-template-columns:1fr; gap:16px; padding:54px 0; }
-    /* compacta #bigbang-pin en movil para que caso 07 + 99+ + banda quepan
-       enteros en un viewport util (~560-620px) sin quedar arriba del borde */
-    .bigbang-pin .caso-row{ padding:34px 0 16px; gap:10px; }
-    .bigbang-pin .caso-num{ font-size:40px; }
-    .bigbang-pin .caso-title{ font-size:1.45rem; margin-bottom:10px; }
-    .bigbang-pin .caso-body{ font-size:0.98rem; line-height:1.55; margin-bottom:18px; }
-    .bigbang-pin .mail-row{ margin-bottom:10px; }
-    .nodo-transicion{ height:140px; }
-    .caso-noche{ padding-top:46px; }
-    .nt-salida{ height:90px; }
-    .nt-noche{ width:200vw; height:200vw; margin-left:-100vw; margin-top:-100vw; }
+    .bigbang-pin .caso-row{ padding:44px 0 20px; gap:12px; }
+    .nodo-transicion{ height:130px; }
+    .caso-noche{ padding-top:48px; }
+    .nt-hacia-ink{ height:70px; }
+    .nt-noche{ width:260vw; height:260vw; margin-left:-130vw; margin-top:-130vw; }
     .cta-section{ padding:110px 0 130px; }
     .que-hacemos{ padding:80px 0; }
-    .casos-section{ padding:90px 0 80px; }
+    .casos-section{ padding:90px 0 0; }
     .proceso-section{ padding:90px 0; }
     footer{ padding-bottom:80px; }
     .clip-orbit{ width:190px; height:190px; }
@@ -1394,13 +1340,7 @@
           <div class="nt-flash" id="nt-flash"></div>
         </div>
       </div>
-      <div class="nt-tapa" id="nt-tapa" aria-hidden="true"></div>
       </div><!-- /bigbang-pin -->
-      <!-- cortina a pantalla completa: la capa que de verdad tapa el 100%
-           del viewport en el instante del estallido (ver .nt-cortina) -->
-      <div class="nt-cortina" id="nt-cortina" aria-hidden="true">
-        <div class="nt-cortina-fill" id="nt-cortina-fill"></div>
-      </div>
 
       <div class="caso-row caso-noche">
         <div class="caso-noche-bg" aria-hidden="true"></div>
@@ -1483,10 +1423,8 @@
         </div>
       </div>
 
-      <!-- salida de la noche de vuelta al hueso, sin corte seco -->
-      <div class="nt-salida" aria-hidden="true"></div>
-
-      <div class="caso-row">
+      <div class="caso-row caso-noche">
+        <div class="caso-noche-bg" aria-hidden="true"></div>
         <div class="caso-num">09</div>
         <div>
           <h3 class="caso-title">un negocio que necesitaba responder todo el día sin estar pegado al teléfono</h3>
@@ -1504,7 +1442,8 @@
         </div>
       </div>
 
-      <div class="caso-row">
+      <div class="caso-row caso-noche">
+        <div class="caso-noche-bg" aria-hidden="true"></div>
         <div class="caso-num">10</div>
         <div>
           <h3 class="caso-title">un catálogo de canciones propias, con precio y licencia listos para vender</h3>
@@ -1522,6 +1461,9 @@
           </div>
         </div>
       </div>
+
+      <!-- transicion suave de --platea-noche al negro puro de Como funciona -->
+      <div class="nt-hacia-ink" aria-hidden="true"></div>
 
     </div>
   </div>
@@ -1880,9 +1822,7 @@
     const noche = document.getElementById("nt-noche");
     const chispasWrap = document.getElementById("nt-chispas");
     const flash = document.getElementById("nt-flash");
-    const cortina = document.getElementById("nt-cortina");
-    const cortinaFill = document.getElementById("nt-cortina-fill");
-    if (!zona || !netHost || !noche || !chispasWrap || !flash || !cortina || !cortinaFill) return null;
+    if (!zona || !netHost || !noche || !chispasWrap || !flash) return null;
 
     const svgNS = "http://www.w3.org/2000/svg";
     const rect = zona.getBoundingClientRect();
@@ -2086,8 +2026,6 @@
     return {
       zona: zona, svg: svg, noche: noche, flash: flash, mas: masEl,
       chispas: chispas, prog: prog, pintar: pintar, setOrigen: setOrigen,
-      cortina: cortina, cortinaFill: cortinaFill,
-      origenViewport: origenViewport, radioQueCubre: radioQueCubre,
     };
   })();
 
@@ -2625,177 +2563,160 @@
        UNA sola secuencia, pegada al scroll, compacta en movil y sin tramo
        muerto de pantalla negra antes de que entre el caso 08.
     ===================================================================== */
+    // Todas las animaciones CSS de los casos (carpeta, orbita, correo, radar,
+    // catalogo, posters) arrancan justo cuando la persona scrollea hasta ellas.
+    const casoRows = document.querySelectorAll(".caso-row");
+    if (window.IntersectionObserver) {
+      const ioCasos = new IntersectionObserver(function (entries) {
+        entries.forEach(function (entry) {
+          entry.target.classList.toggle("en-vista", entry.isIntersecting);
+        });
+      }, { threshold: 0.18 });
+      casoRows.forEach(function (row) { ioCasos.observe(row); });
+    } else {
+      casoRows.forEach(function (row) { row.classList.add("en-vista"); });
+    }
+
+    /* =====================================================================
+       99+ -> nodos convergen -> estallido fluido y contenido -> la onda
+       oscura pinta toda la banda y deja todo oscuro de ahi en adelante
+       (casos 08, 09, 10 y el resto). Sin pin ni clip-path bloqueando el scroll.
+    ===================================================================== */
     const conteoCorreos = document.getElementById("conteo-correos");
     const conteoMasEl = document.getElementById("conteo-mas");
     const pinZona = document.getElementById("bigbang-pin");
-    const tapaNoche = document.getElementById("nt-tapa");
 
-    if (BIGBANG && pinZona && tapaNoche && conteoCorreos && conteoMasEl && !reduceMotion) {
+    if (BIGBANG && pinZona && conteoCorreos && conteoMasEl && !reduceMotion) {
       const conteoMas = BIGBANG.mas || conteoMasEl;
-
       const contador = { val: 1 };
-      const cort = { k: 0 };
       const chispasEls = BIGBANG.chispas.map(function (c) { return c.el; });
 
-      function origenVigente() {
-        const o = BIGBANG.origenViewport;
-        return o.x > -240 && o.x < window.innerWidth + 240 &&
-               o.y > -240 && o.y < window.innerHeight + 240;
-      }
-      function pintarCortina() {
-        const ox = BIGBANG.origenViewport.x, oy = BIGBANG.origenViewport.y;
-        const radio = (BIGBANG.radioQueCubre(ox, oy) + 40) * cort.k;
-        BIGBANG.cortinaFill.style.clipPath =
-          "circle(" + radio.toFixed(1) + "px at " + ox.toFixed(1) + "px " + oy.toFixed(1) + "px)";
-      }
-      function sincronizarBangDom() {
+      function pintarBang() {
         conteoCorreos.textContent = Math.round(contador.val);
         BIGBANG.pintar();
-        pintarCortina();
       }
+
       function resetBangInicial() {
         contador.val = 1;
         BIGBANG.prog.p = 0;
-        cort.k = 0;
-        gsap.set(conteoMas, { opacity: 0, scale: 0.6, x: 0, y: 0, color: "#080808", textShadow: "none" });
-        gsap.set(BIGBANG.svg, { opacity: 0.8 });
+        gsap.set(conteoMas, { opacity: 0, scale: 0.65, x: 0, y: 0, color: "#080808", textShadow: "none" });
+        gsap.set(BIGBANG.svg, { opacity: 0.75 });
         gsap.set(BIGBANG.noche, { scale: 0 });
         gsap.set(BIGBANG.flash, { opacity: 0, scale: 0 });
         gsap.set(chispasEls, { x: 0, y: 0, opacity: 0, scale: 1 });
-        gsap.set(BIGBANG.cortina, { opacity: 0 });
-        gsap.set(tapaNoche, { opacity: 0 });
-        sincronizarBangDom();
+        pintarBang();
       }
       resetBangInicial();
 
-      const tlBang = gsap.timeline({
-        paused: true,
-        defaults: { ease: "none" },
-        onUpdate: sincronizarBangDom,
-      });
+      let tlBang = null;
+      let bangDisparado = false;
 
-      // 0.00 - 0.42 | el contador sube (1->99) y la red converge hacia el "+"
-      tlBang.to(contador, { val: 99, duration: 0.38, ease: "power1.out", snap: { val: 1 } }, 0);
-      tlBang.to(BIGBANG.prog, { p: 1, duration: 0.42, ease: "power2.in" }, 0);
+      function playBigBang() {
+        if (bangDisparado) return;
+        bangDisparado = true;
+        if (tlBang) tlBang.kill();
+        resetBangInicial();
+        // Una sola medicion de layout al disparar (cero layout thrashing por frame)
+        BIGBANG.setOrigen(true);
+        pintarBang();
 
-      // 0.36 | aparece el "+", NEGRO
-      tlBang.to(conteoMas, { opacity: 1, scale: 1, duration: 0.06, ease: "back.out(2.4)" }, 0.36);
+        tlBang = gsap.timeline({ defaults: { ease: "power2.out" } });
 
-      // 0.42 - 0.58 | TEMBLOR: la carga antes de reventar
-      tlBang.to(conteoMas, {
-        duration: 0.16,
-        keyframes: {
-          x: [0, -3, 4, -5, 6, -5, 4, -3, 2, 0],
-          y: [0, 2, -3, 3, -2, 3, -2, 2, -1, 0],
-          ease: "none", easeEach: "none",
-        },
-      }, 0.42);
-      tlBang.to(conteoMas, { scale: 1.14, duration: 0.16, ease: "power1.in" }, 0.42);
+        // 0.00s - 0.62s | 1 -> 99 fluido + nodos convergen al "+"
+        tlBang.to(contador, {
+          val: 99,
+          duration: 0.58,
+          ease: "power2.out",
+          snap: { val: 1 },
+          onUpdate: function () { conteoCorreos.textContent = Math.round(contador.val); },
+        }, 0);
+        tlBang.to(BIGBANG.prog, {
+          p: 1,
+          duration: 0.64,
+          ease: "power2.inOut",
+          onUpdate: BIGBANG.pintar,
+        }, 0);
 
-      // 0.58 | ESTALLIDO: el "+" se tiñe de rojo-sangre y estalla
-      tlBang.to(conteoMas, {
-        scale: 1.85, color: "#c73147",
-        textShadow: "0 0 22px rgba(199,49,71,0.85)",
-        duration: 0.04, ease: "power2.out",
-      }, 0.58);
-      tlBang.to(conteoMas, { scale: 0.2, opacity: 0, duration: 0.06, ease: "power2.in" }, 0.62);
+        // 0.46s | aparece el "+" en negro
+        tlBang.to(conteoMas, { opacity: 1, scale: 1, duration: 0.16, ease: "back.out(2)" }, 0.46);
 
-      // flash y red que se apaga
-      tlBang.to(BIGBANG.flash, { opacity: 1, scale: 1, duration: 0.03, ease: "power2.out" }, 0.60)
-        .to(BIGBANG.flash, { opacity: 0, scale: 2.6, duration: 0.14, ease: "power2.out" }, 0.63)
-        .to(BIGBANG.svg, { opacity: 0, duration: 0.06, ease: "power1.in" }, 0.61);
+        // 0.64s - 0.84s | vibracion contenida y limpia (sin exagerar)
+        tlBang.to(conteoMas, {
+          duration: 0.2,
+          keyframes: {
+            x: [0, -2, 2.5, -2.5, 2, -1.5, 0],
+            y: [0, 1.5, -2, 1.5, -1, 0],
+            ease: "none",
+          },
+        }, 0.64);
+        tlBang.to(conteoMas, { scale: 1.12, duration: 0.2, ease: "power1.inOut" }, 0.64);
 
-      // chispas rojo-sangre
-      BIGBANG.chispas.forEach(function (c, i) {
-        const off = i * 0.0012;
-        const sc = 0.4 + Math.random() * 0.9;
-        const dur2 = 0.16 + Math.random() * 0.05;
-        tlBang.to(c.el, {
-          x: function () { return c.dx; },
-          y: function () { return c.dy; },
-          opacity: 1,
-          scale: sc,
-          duration: 0.045, ease: "power1.out",
-        }, 0.61 + off)
-          .to(c.el, {
-            x: function () { return c.dx * 1.55; },
-            y: function () { return c.dy * 1.55; },
-            opacity: 0,
-            duration: dur2, ease: "power2.out",
-          }, 0.655 + off);
-      });
+        // 0.84s | estallido limpio en rojo-sangre; el "+" se queda legible en rojo
+        tlBang.to(conteoMas, {
+          scale: 1.38,
+          color: "#c73147",
+          textShadow: "0 0 18px rgba(199,49,71,0.7)",
+          duration: 0.12,
+          ease: "power2.out",
+        }, 0.84);
+        tlBang.to(conteoMas, {
+          scale: 1,
+          textShadow: "0 0 8px rgba(199,49,71,0.3)",
+          duration: 0.35,
+          ease: "power2.out",
+        }, 0.96);
 
-      // 0.62 - 0.92 | iris local y cortina a pantalla completa se abren desde "+"
-      tlBang.to(BIGBANG.noche, { scale: 1, duration: 0.30, ease: "power3.out" }, 0.62);
-      tlBang.to(BIGBANG.cortina, { opacity: 1, duration: 0.012, ease: "power1.out" }, 0.615);
-      tlBang.to(cort, { k: 1, duration: 0.30, ease: "power3.out" }, 0.62);
+        // destello contenido y red que se desvanece
+        tlBang.to(BIGBANG.flash, { opacity: 0.9, scale: 1, duration: 0.08, ease: "power2.out" }, 0.85)
+          .to(BIGBANG.flash, { opacity: 0, scale: 2.1, duration: 0.28, ease: "power2.out" }, 0.93)
+          .to(BIGBANG.svg, { opacity: 0, duration: 0.18, ease: "power1.out" }, 0.86);
 
-      // 0.90 - 0.95 | la tapa negra se enciende debajo de la cortina
-      tlBang.to(tapaNoche, { opacity: 1, duration: 0.05 }, 0.90);
-      // 0.95 - 1.00 | la cortina fija se retira y el pin se suelta DE INMEDIATO
-      // (sin tramo muerto de negro vacio) para que el caso 08 entre enseguida
-      tlBang.to(BIGBANG.cortina, { opacity: 0, duration: 0.05, ease: "power1.inOut" }, 0.95);
+        // chispas sutiles 100% GPU
+        BIGBANG.chispas.forEach(function (c, i) {
+          const off = i * 0.008;
+          const sc = 0.45 + Math.random() * 0.7;
+          tlBang.to(c.el, {
+            x: c.dx * 0.75,
+            y: c.dy * 0.75,
+            opacity: 0.95,
+            scale: sc,
+            duration: 0.16,
+            ease: "power2.out",
+          }, 0.86 + off)
+            .to(c.el, {
+              x: c.dx * 1.15,
+              y: c.dy * 1.15,
+              opacity: 0,
+              duration: 0.36,
+              ease: "power2.out",
+            }, 1.02 + off);
+        });
 
-      const stBigBang = ScrollTrigger.create({
+        // 0.88s - 1.65s | onda oscura 100% GPU (transform: scale) que pinta toda
+        // la banda en #141311 uniendose sin costura con los casos oscuros 08, 09 y 10
+        tlBang.to(BIGBANG.noche, { scale: 1, duration: 0.78, ease: "power2.out" }, 0.88);
+      }
+
+      ScrollTrigger.create({
         trigger: pinZona,
-        refreshPriority: 1,
-        start: function () {
-          const vh = Math.max(window.innerHeight || 0, 480);
-          const ph = pinZona.offsetHeight || 500;
-          return (ph + 64 <= vh) ? "bottom bottom" : "top 64px";
-        },
-        end: function () {
-          const vh = Math.max(window.innerHeight || 0, 480);
-          if (window.innerWidth <= 640) {
-            return "+=" + Math.round(Math.max(550, Math.min(750, vh * 1.05)));
-          }
-          return "+=" + Math.round(Math.max(850, Math.min(1100, vh * 1.15)));
-        },
-        pin: true,
-        pinSpacing: true,
-        anticipatePin: 1,
-        scrub: true,
-        animation: tlBang,
-        invalidateOnRefresh: true,
-        onRefreshInit: resetBangInicial,
-        onEnter: function () {
-          const vis07 = pinZona.querySelector(".caso-visual");
-          if (vis07) { gsap.killTweensOf(vis07); gsap.set(vis07, { opacity: 1, y: 0, scale: 1 }); }
-          BIGBANG.setOrigen(true);
-        },
-        onEnterBack: function () { BIGBANG.setOrigen(true); },
-        onLeave: function () {
-          BIGBANG.cortina.style.opacity = "0";
-        },
-        onUpdate: function (self) {
-          conteoCorreos.textContent = Math.round(contador.val);
-          if (self.progress < 0.64 || !origenVigente()) {
-            BIGBANG.setOrigen(true);
-          }
-          BIGBANG.pintar();
-          pintarCortina();
-        },
-        onRefresh: function (self) {
-          sincronizarBangDom();
-          BIGBANG.setOrigen(self.isActive);
-          pintarCortina();
+        start: "top 68%",
+        onEnter: playBigBang,
+        onLeaveBack: function () {
+          bangDisparado = false;
+          if (tlBang) tlBang.kill();
+          resetBangInicial();
         },
       });
 
-      if (stBigBang.isActive) BIGBANG.setOrigen(true);
-
-      BIGBANG.zona.dataset.fase = "scrub";
+      BIGBANG.zona.dataset.fase = "fluido";
     } else if (BIGBANG) {
       gsap.set(BIGBANG.noche, { scale: 1 });
       gsap.set([BIGBANG.svg, BIGBANG.flash], { opacity: 0 });
-      if (BIGBANG.mas) gsap.set(BIGBANG.mas, { opacity: 1, scale: 1 });
+      if (BIGBANG.mas) gsap.set(BIGBANG.mas, { opacity: 1, scale: 1, color: "#c73147" });
       if (conteoCorreos) conteoCorreos.textContent = "99";
       BIGBANG.zona.dataset.fase = "noche";
     }
 
-    // Ordena todos los triggers respetando refreshPriority (stBigBang primero)
-    // para que los triggers debajo del pin (casos 08-10, pasos, contacto)
-    // midan sus start CON el pin-spacer ya insertado.
     ScrollTrigger.sort();
 
     // Resiliencia ante saltos por ancla (#casos, #contacto): nada visible queda
