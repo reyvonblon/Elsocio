@@ -261,7 +261,7 @@
   /* ---------- QUÉ HACEMOS (trionn: label vertical + titular) ---------- */
   .que-hacemos{
     position:relative;
-    padding:160px 0;
+    padding:160px 24px;
   }
   .qh-grid{
     position:relative; z-index:1;
@@ -770,7 +770,7 @@
   }
 
   /* ---------- PROCESO (vuelve a negro) ---------- */
-  .proceso-section{ position:relative; padding:160px 0; }
+  .proceso-section{ position:relative; padding:160px 24px; }
   .proceso-section > *{ position:relative; z-index:1; }
   .pasos{ margin-top:56px; display:flex; flex-direction:column; }
   .paso{
@@ -1050,10 +1050,13 @@
     .nodo-transicion{ height:140px; }
     .caso-noche{ padding-top:48px; }
     .nt-hacia-ink{ height:70px; }
+    .section-title{ font-size:clamp(1.75rem, 7.6vw, 2.35rem); line-height:1.08; }
+    .paso{ gap:18px; padding:28px 0; }
+    .paso p{ font-size:1.02rem; line-height:1.55; }
     .cta-section{ padding:110px 0 130px; }
-    .que-hacemos{ padding:80px 0; }
+    .que-hacemos{ padding:80px 24px; }
     .casos-section{ padding:90px 0 0; }
-    .proceso-section{ padding:90px 0; }
+    .proceso-section{ padding:90px 24px; }
     footer{ padding-bottom:80px; }
     .clip-orbit{ width:190px; height:190px; }
     .clip-card{ transform:rotate(var(--angle)) translateY(-64px); }
@@ -2670,63 +2673,63 @@
         BIGBANG.setOrigen(true);
         pintarBang();
 
-        tlBang = gsap.timeline({ defaults: { ease: "power2.out" } });
+        tlBang = gsap.timeline({ defaults: { ease: "power3.out", force3D: true } });
 
-        // 0.00s - 1.45s | 1 -> 99 fluido y TODOS los nodos fluyen suavemente dentro del "+"
+        // 0.00s - 1.55s | 1 -> 99 fluido y TODOS los nodos fluyen suavemente dentro del "+"
         tlBang.to(contador, {
           val: 99,
-          duration: 1.1,
+          duration: 1.15,
           ease: "power2.out",
           snap: { val: 1 },
           onUpdate: function () { conteoCorreos.textContent = Math.round(contador.val); },
         }, 0);
         tlBang.to(BIGBANG.prog, {
           p: 1,
-          duration: 1.45,
-          ease: "power1.inOut",
+          duration: 1.55,
+          ease: "sine.inOut",
           onUpdate: BIGBANG.pintar,
         }, 0);
 
-        // 0.60s | aparece el "+" en negro listo para absorber los nodos
-        tlBang.to(conteoMas, { opacity: 1, scale: 1, duration: 0.26, ease: "back.out(1.7)" }, 0.60);
+        // 0.62s | aparece el "+" en negro listo para absorber los nodos
+        tlBang.to(conteoMas, { opacity: 1, scale: 1, duration: 0.30, ease: "back.out(1.6)" }, 0.62);
 
-        // 1.45s - 2.10s | el "+" tiembla progresivamente cargado y se tiñe de rojo-sangre
+        // 1.55s - 2.20s | temblor fluido y progresivo mientras se tiñe de rojo-sangre
         tlBang.to(conteoMas, {
           duration: 0.65,
           keyframes: {
-            x: [0, -2, 3, -4, 4.5, -5.5, 5.5, -4.5, 4, -3, 2, 0],
-            y: [0, 1.5, -2.5, 2.5, -2, 3, -3, 2, -2, 1.5, -1, 0],
+            x: [0, -2, 2.5, -3.5, 4, -4.5, 4.5, -3.5, 3, -2, 1.5, 0],
+            y: [0, 1.5, -2, 2.5, -2, 2.5, -2.5, 2, -1.5, 1, -0.5, 0],
             ease: "sine.inOut",
           },
-        }, 1.45);
+        }, 1.55);
         tlBang.to(conteoMas, {
           scale: 1.24,
           color: "#9c1c2e",
           duration: 0.65,
           ease: "sine.inOut",
-        }, 1.45);
+        }, 1.55);
 
-        // 2.10s | EXPLOSION FLUIDA: estalla el "+" en rojo, la onda negra limpia
-        // llena TODA la pantalla (arriba y abajo) y el fondo queda negro normal (#141311)
+        // 2.18s | EXPLOSION SEDA: estalla el "+" en rojo y la onda negra fluida
+        // se abre sin ningun corte desde el mismo instante del estallido
         tlBang.to(conteoMas, {
-          scale: 1.75,
+          scale: 1.72,
           color: "#c73147",
           textShadow: "0 0 24px rgba(199,49,71,0.85)",
-          duration: 0.20,
+          duration: 0.24,
           ease: "power2.out",
-        }, 2.10);
+        }, 2.18);
         tlBang.to(conteoMas, {
           scale: 1,
           color: "#c73147",
           textShadow: "none",
-          duration: 0.65,
+          duration: 0.78,
           ease: "power3.out",
-        }, 2.30);
+        }, 2.42);
 
-        // destello breve y red absorbida que desaparece
-        tlBang.to(BIGBANG.flash, { opacity: 0.95, scale: 1.4, duration: 0.14, ease: "power2.out" }, 2.10)
-          .to(BIGBANG.flash, { opacity: 0, scale: 3.2, duration: 0.55, ease: "power3.out" }, 2.24)
-          .to(BIGBANG.svg, { opacity: 0, duration: 0.24, ease: "power1.out" }, 2.10);
+        // destello suave y red absorbida que desaparece
+        tlBang.to(BIGBANG.flash, { opacity: 0.9, scale: 1.4, duration: 0.16, ease: "power2.out" }, 2.18)
+          .to(BIGBANG.flash, { opacity: 0, scale: 3.4, duration: 0.68, ease: "power3.out" }, 2.34)
+          .to(BIGBANG.svg, { opacity: 0, duration: 0.28, ease: "power2.out" }, 2.18);
 
         // chispas rojo-sangre fluidas que se apagan del todo
         BIGBANG.chispas.forEach(function (c, i) {
@@ -2737,28 +2740,27 @@
             y: c.dy * 0.85,
             opacity: 1,
             scale: sc,
-            duration: 0.28,
+            duration: 0.32,
             ease: "power2.out",
-          }, 2.12 + off)
+          }, 2.20 + off)
             .to(c.el, {
-              x: c.dx * 1.4,
-              y: c.dy * 1.4,
+              x: c.dx * 1.45,
+              y: c.dy * 1.45,
               opacity: 0,
-              duration: 0.65,
+              duration: 0.78,
               ease: "power3.out",
-            }, 2.40 + off);
+            }, 2.52 + off);
         });
 
-        // 2.12s - 3.40s | onda negra limpia 100% GPU + toda la pantalla (#casos) en negro normal
+        // 2.18s - 3.73s | onda negra 100% GPU ultra fluida + toda la pantalla en negro normal
         tlBang.add(function () {
           pinZona.classList.add("explotado");
           if (casosSection) casosSection.classList.add("noche-activa");
-        }, 2.18);
-        tlBang.to(BIGBANG.noche, { scale: 1, duration: 1.28, ease: "power2.out" }, 2.12);
-        // Pulso rojo breve SOLO en el instante del estallido y vuelve a 0 (fondo negro normal)
+        }, 2.24);
+        tlBang.to(BIGBANG.noche, { scale: 1, duration: 1.55, ease: "power3.out" }, 2.18);
         if (BIGBANG.sangre) {
-          tlBang.to(BIGBANG.sangre, { opacity: 0.55, duration: 0.22, ease: "power2.out" }, 2.14)
-            .to(BIGBANG.sangre, { opacity: 0, duration: 0.75, ease: "power2.out" }, 2.36);
+          tlBang.to(BIGBANG.sangre, { opacity: 0.52, duration: 0.24, ease: "power2.out" }, 2.20)
+            .to(BIGBANG.sangre, { opacity: 0, duration: 0.85, ease: "power3.out" }, 2.44);
         }
       }
 
