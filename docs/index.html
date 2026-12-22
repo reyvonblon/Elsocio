@@ -683,6 +683,24 @@
     transition:background .25s ease, transform .25s ease;
   }
   .reel-dots span.activo::after{ background:var(--red); transform:scale(1.35); }
+  .reel-sound-btn{
+    display:inline-flex; align-items:center; justify-content:center; gap:6px;
+    margin:6px auto 0; padding:6px 12px; border-radius:999px;
+    font-family:'JetBrains Mono', monospace; font-size:10px; font-weight:600;
+    letter-spacing:.08em; text-transform:uppercase;
+    background:rgba(8,8,8,0.08); color:var(--ink);
+    border:1px solid rgba(8,8,8,0.16);
+    cursor:pointer; -webkit-tap-highlight-color:transparent;
+    transition:background .2s ease, border-color .2s ease, color .2s ease;
+  }
+  .reel-sound-btn:hover{ background:rgba(8,8,8,0.14); }
+  .reel-sound-btn.sonando{
+    background:var(--red); color:var(--bone); border-color:var(--red-bright);
+  }
+  .casos-section.noche-activa .reel-sound-btn:not(.sonando){
+    background:rgba(243,241,236,0.08); color:var(--platea-nieve); border-color:rgba(243,241,236,0.2);
+  }
+  .reel-gallery-foot{ display:flex; flex-direction:column; align-items:center; }
   .caso-screenshot{ border-radius:10px; overflow:hidden; border:1px solid rgba(8,8,8,0.12); box-shadow:0 20px 50px -20px rgba(8,8,8,0.35); }
   .caso-screenshot img{ display:block; width:100%; }
 
@@ -1344,7 +1362,17 @@
                 <figure class="reel-item"><video muted loop playsinline preload="metadata" poster="assets/casos/reel-poster-5.jpg" aria-label="Reel real, serie reel v2"><source src="assets/casos/reel-vid-5.mp4" type="video/mp4" /></video><figcaption>Serie Reel v2</figcaption></figure>
                 <figure class="reel-item"><video muted loop playsinline preload="metadata" poster="assets/casos/reel-poster-6.jpg" aria-label="Reel real, serie reel v2"><source src="assets/casos/reel-vid-6.mp4" type="video/mp4" /></video><figcaption>Serie Reel v2</figcaption></figure>
               </div>
-              <div class="reel-dots" id="reel-dots"></div>
+              <div class="reel-gallery-foot">
+                <div class="reel-dots" id="reel-dots"></div>
+                <button type="button" class="reel-sound-btn" id="reel-sound-btn" aria-pressed="false">
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+                    <line x1="23" y1="9" x2="17" y2="15"></line>
+                    <line x1="17" y1="9" x2="23" y2="15"></line>
+                  </svg>
+                  <span>Escuchar voz</span>
+                </button>
+              </div>
             </div>
           </div>
         </div>
@@ -2105,10 +2133,61 @@
     const gallery = document.getElementById("reel-gallery");
     const track = document.getElementById("reel-track");
     const dotsWrap = document.getElementById("reel-dots");
+    const soundBtn = document.getElementById("reel-sound-btn");
     if (!gallery || !track || !dotsWrap) return;
 
     const items = Array.prototype.slice.call(track.querySelectorAll(".reel-item"));
     const vids = items.map(function (it) { return it.querySelector("video"); });
+
+    let idx = 0;
+    let autoTimer = null;
+    let isVisible = false;
+    let soundOn = false;
+    const n = items.length;
+
+    const ICON_MUTED = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><line x1="23" y1="9" x2="17" y2="15"></line><line x1="17" y1="9" x2="23" y2="15"></line></svg><span>Escuchar voz</span>';
+    const ICON_SOUND = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path><path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path></svg><span>Silenciar</span>';
+
+    function updateSoundBtn() {
+      if (!soundBtn) return;
+      soundBtn.classList.toggle("sonando", soundOn);
+      soundBtn.setAttribute("aria-pressed", soundOn ? "true" : "false");
+      soundBtn.innerHTML = soundOn ? ICON_SOUND : ICON_MUTED;
+    }
+
+    function applyAudioState(restartClip) {
+      vids.forEach(function (v, vi) {
+        if (!v) return;
+        const activeAndVisible = vi === idx && isVisible;
+        if (activeAndVisible) {
+          v.muted = !soundOn;
+          if (restartClip) {
+            try { v.currentTime = 0; } catch (_) {}
+          }
+          v.play().catch(function () {
+            // Si el navegador bloquea con audio, asegura reproduccion muda sin romper nada
+            v.muted = true;
+            v.play().catch(function () {});
+          });
+        } else {
+          v.muted = true;
+          v.pause();
+        }
+      });
+    }
+
+    function toggleSound() {
+      soundOn = !soundOn;
+      updateSoundBtn();
+      isVisible = true;
+      applyAudioState(false);
+      restartAuto();
+    }
+
+    if (soundBtn) {
+      soundBtn.addEventListener("click", toggleSound);
+    }
+
     items.forEach(function (item, i) {
       const dot = document.createElement("span");
       dot.setAttribute("role", "button");
@@ -2121,15 +2200,12 @@
         if (i !== idx) {
           goTo(i, true);
           restartAuto();
+        } else {
+          toggleSound();
         }
       });
     });
     const dots = Array.prototype.slice.call(dotsWrap.children);
-
-    let idx = 0;
-    let autoTimer = null;
-    let isVisible = false;
-    const n = items.length;
 
     // coverflow centrado: la activa al frente y centrada, la anterior y la
     // siguiente se asoman a los lados (mas chicas y clicables)
@@ -2150,23 +2226,21 @@
         item.style.opacity = style.o;
         item.style.zIndex = style.z;
         item.style.pointerEvents = Math.abs(d) <= 1 ? "auto" : "none";
-        item.style.cursor = d === 0 ? "default" : (Math.abs(d) === 1 ? "pointer" : "default");
+        item.style.cursor = Math.abs(d) <= 1 ? "pointer" : "default";
       });
       dots.forEach(function (d, di) { d.classList.toggle("activo", di === idx); });
-      vids.forEach(function (v, vi) {
-        if (!v) return;
-        if (vi === idx && (shouldPlay || isVisible)) {
-          try { v.currentTime = 0; } catch (_) {}
-          v.play().catch(function () {});
-        } else {
-          v.pause();
-        }
-      });
+      if (shouldPlay || isVisible) {
+        applyAudioState(true);
+      } else {
+        vids.forEach(function (v) { if (v) { v.muted = true; v.pause(); } });
+      }
     }
 
     function restartAuto() {
       if (autoTimer) clearInterval(autoTimer);
-      autoTimer = setInterval(function () { goTo(idx + 1, true); }, 3200);
+      // Cuando la persona esta escuchando la voz le damos los 8s completos del preview
+      const delay = soundOn ? 8000 : 3400;
+      autoTimer = setInterval(function () { goTo(idx + 1, true); }, delay);
     }
 
     // swipe horizontal en movil sin interferir con el scroll vertical
@@ -2186,6 +2260,15 @@
       }
     }, { passive: true });
 
+    // Si el usuario cambia de pestana o bloquea el celular, pausa y silencia al instante
+    document.addEventListener("visibilitychange", function () {
+      if (document.hidden) {
+        vids.forEach(function (v) { if (v) { v.muted = true; v.pause(); } });
+      } else if (isVisible) {
+        applyAudioState(false);
+      }
+    });
+
     // coloca el coverflow desde el inicio para que nunca aparezcan apilados
     goTo(0, false);
 
@@ -2196,13 +2279,15 @@
           if (entry.isIntersecting) {
             goTo(idx, true);
             restartAuto();
-          } else if (autoTimer) {
-            clearInterval(autoTimer);
-            autoTimer = null;
-            vids.forEach(function (v) { if (v) v.pause(); });
+          } else {
+            if (autoTimer) {
+              clearInterval(autoTimer);
+              autoTimer = null;
+            }
+            vids.forEach(function (v) { if (v) { v.muted = true; v.pause(); } });
           }
         });
-      }, { threshold: 0.2 });
+      }, { threshold: 0.25 });
       io.observe(gallery);
     } else {
       isVisible = true;
