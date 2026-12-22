@@ -1,0 +1,55 @@
+{
+  "local_docs_dir": "docs",
+  "endcard": {
+    "kicker": "EL SOCIO · NUEVA WEB",
+    "line1": "Tu problema,",
+    "line2": "resuelto.",
+    "cta": "LINK EN EL PERFIL",
+    "sub": "Entra, mírala tú mismo y escríbenos."
+  },
+  "scenes": [
+    {
+      "id": "01_hero",
+      "texto": "Ya está en línea nuestra nueva web. Y no viene a prometerte humo.",
+      "highlight_words": ["nueva", "web.", "humo."]
+    },
+    {
+      "id": "02_fotos",
+      "selector": "#poster-stack",
+      "viewport_offset": 0.28,
+      "texto": "Entras y ves trabajos reales: fotos de producto que pasaron de caseras a estudio.",
+      "highlight_words": ["reales:", "caseras", "estudio."]
+    },
+    {
+      "id": "03_reels",
+      "selector": "#reel-gallery",
+      "viewport_offset": 0.26,
+      "texto": "Ves nuestros reels automatizados, con guion, animación y voz propia.",
+      "highlight_words": ["reels", "automatizados,", "propia."]
+    },
+    {
+      "id": "04_bigbang",
+      "selector": "#conteo-correos",
+      "viewport_offset": 0.44,
+      "smooth_reveal": true,
+      "climax": true,
+      "climax_offset_s": 1.85,
+      "texto": "Y mira lo que pasa cuando automatizamos tus correos: noventa y nueve conversaciones reales, sin tocar un botón.",
+      "highlight_words": ["noventa", "nueve", "botón."]
+    },
+    {
+      "id": "05_platea",
+      "pre_scroll_js": "() => { const b = document.querySelector('#conteo-correos'); if (b) { const rb = b.getBoundingClientRect(); window.scrollTo(0, Math.max(0, window.scrollY + rb.top - window.innerHeight * 0.44)); } }",
+      "selector": "#platea-demo",
+      "viewport_offset": 0.24,
+      "texto": "Puedes probar demos en vivo y ver exactamente cómo resolvemos cada problema.",
+      "highlight_words": ["demos", "vivo", "problema."]
+    },
+    {
+      "id": "06_cta",
+      "is_endcard": true,
+      "texto": "El link está en el perfil. Entra, mírala tú mismo, y escríbenos.",
+      "highlight_words": ["perfil.", "mismo,", "escríbenos."]
+    }
+  ]
+}
