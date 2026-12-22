@@ -1719,35 +1719,56 @@
     }
   });
 
-  /* Lui como guia: responde con orientacion segun palabras clave.
-     Solo ofrece el boton de WhatsApp — nunca lo abre solo. */
-  function luiAddMsg(text, from, extraNode) {
+  /* Lui como guia completo de la pagina: lleva al usuario a cualquier seccion,
+     caso, foto, video, precios o formulario — y solo ofrece WhatsApp sin abrirlo solo. */
+  function luiAddMsg(text, from, extraNodes) {
     const div = document.createElement("div");
     div.className = "lui-msg from-" + from;
-    div.textContent = text;
-    if (extraNode) div.appendChild(extraNode);
+    const p = document.createElement("div");
+    p.textContent = text;
+    div.appendChild(p);
+    const list = Array.isArray(extraNodes) ? extraNodes : (extraNodes ? [extraNodes] : []);
+    if (list.length) {
+      const actions = document.createElement("div");
+      actions.style.cssText = "display:flex;flex-wrap:wrap;gap:6px 12px;margin-top:6px;";
+      list.forEach(function (node) { if (node) actions.appendChild(node); });
+      div.appendChild(actions);
+    }
     luiMessages.appendChild(div);
     luiMessages.scrollTop = luiMessages.scrollHeight;
   }
 
-  function luiGotoButton(label, selector) {
+  function luiActionButton(label, onClick) {
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "lui-goto";
+    btn.style.marginTop = "2px";
     btn.textContent = label;
     btn.addEventListener("click", function () {
-      const el = document.querySelector(selector);
-      if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
+      onClick();
       luiPanel.classList.remove("open");
       luiBubble.setAttribute("aria-expanded", "false");
     });
     return btn;
   }
 
+  function luiGotoButton(label, selector, blockPos, afterScroll) {
+    return luiActionButton(label, function () {
+      if (selector === "__top__") {
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      } else {
+        const el = document.querySelector(selector);
+        if (el) el.scrollIntoView({ behavior: "smooth", block: blockPos || "center" });
+      }
+      if (typeof afterScroll === "function") setTimeout(afterScroll, 450);
+    });
+  }
+
   function luiWhatsappButton(text) {
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "lui-goto";
+    btn.style.marginTop = "2px";
     btn.textContent = "Hablar con El Socio por WhatsApp →";
     btn.addEventListener("click", function () {
       const whatsappText = "Hola El Socio, le escribí esto a Lui en la web:\n\n" + text;
@@ -1757,18 +1778,114 @@
     return btn;
   }
 
+  function luiNextReelAction() {
+    const dots = document.querySelectorAll("#reel-dots span");
+    if (!dots.length) return;
+    let curr = 0;
+    dots.forEach(function (d, i) { if (d.classList.contains("activo")) curr = i; });
+    dots[(curr + 1) % dots.length].click();
+  }
+
+  function luiToggleReelAudioAction() {
+    const btn = document.getElementById("reel-sound-btn");
+    if (btn && !btn.classList.contains("sonando")) btn.click();
+  }
+
   function luiResponder(text) {
-    const t = text.toLowerCase();
-    if (/precio|cuesta|cuánto|cuanto|vale|cobran|pago/.test(t)) {
-      luiAddMsg("El precio depende del problema: se arma una propuesta clara, se paga una parte al iniciar y el resto al entregar. Sin sorpresas.", "lui", luiGotoButton("Ver cómo funciona →", "#como-funciona"));
+    const t = text.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+
+    if (/^(hola|buenas|hey|que tal|buen dia|buenos dias|buenas tardes|buenas noches)\b/.test(t)) {
+      luiAddMsg("¡Hola! Soy Lui. Dime qué buscas y te llevo directo: fotos, videos, un caso específico, precios o cómo funciona.", "lui", [
+        luiGotoButton("Ver fotos →", "#poster-stack", "center"),
+        luiGotoButton("Ver videos →", "#reel-gallery", "center"),
+        luiGotoButton("Cómo funciona →", "#como-funciona", "start"),
+      ]);
+    } else if (/otro video|siguiente video|cambiar video|mas video|ver otro/.test(t)) {
+      luiAddMsg("¡Listo! Te llevo a la galería de reels y paso al siguiente video para que lo veas.", "lui", [
+        luiGotoButton("Ver siguiente video →", "#reel-gallery", "center", luiNextReelAction),
+        luiGotoButton("Escuchar con voz →", "#reel-gallery", "center", luiToggleReelAudioAction),
+      ]);
+    } else if (/audio|voz|sonido|escuchar|mute|silencio/.test(t)) {
+      luiAddMsg("Los reels del caso 05 tienen nuestra voz real. Toca aquí y te llevo directo con el audio activado.", "lui", [
+        luiGotoButton("Ir a los reels con audio →", "#reel-gallery", "center", luiToggleReelAudioAction),
+      ]);
+    } else if (/video|reel|animad|3d|2d/.test(t)) {
+      luiAddMsg("En el caso 05 tienes 6 reels reales (render 3D, motor 2D y serie v2). Puedes deslizarlos o tocar 'Escuchar voz'.", "lui", [
+        luiGotoButton("Ir a los videos →", "#reel-gallery", "center"),
+        luiGotoButton("Pasar al siguiente →", "#reel-gallery", "center", luiNextReelAction),
+      ]);
+    } else if (/foto|imagen|antes|despues|bar|comida|restaurante|menu|poster/.test(t)) {
+      luiAddMsg("Las fotos de antes y después (bar y sitios de comida) están en el caso 03.", "lui", [
+        luiGotoButton("Ir a las fotos →", "#poster-stack", "center"),
+      ]);
+    } else if (/ficha|ropa|prenda|camiseta|vblon|taller|costura|rayos/.test(t)) {
+      luiAddMsg("La ficha técnica de ropa (VBLON) está en el caso 04. Incluso puedes tocarla para alternar entre Rayos X y la prenda final.", "lui", [
+        luiGotoButton("Ver ficha técnica →", "#caso-ficha", "center"),
+      ]);
+    } else if (/libro|amazon|idioma|traduc|autora/.test(t)) {
+      luiAddMsg("El caso del libro en Amazon traducido a 5 mercados es el caso 01.", "lui", [
+        luiGotoButton("Ver caso 01 →", "#conteo-idiomas", "center"),
+      ]);
+    } else if (/archivo|carpeta|ordenar|app|software|programa/.test(t)) {
+      luiAddMsg("La app que ordena archivos sola está en el caso 02.", "lui", [
+        luiGotoButton("Ver caso 02 →", ".caso-carpeta", "center"),
+      ]);
+    } else if (/clip|stream|twitch|youtube|viral|podcast/.test(t)) {
+      luiAddMsg("El sistema que vigila varios streamers y corta clips virales solos es el caso 06.", "lui", [
+        luiGotoButton("Ver caso 06 →", ".clip-orbit", "center"),
+      ]);
+    } else if (/correo|email|mail|cita|calendario|agendar/.test(t)) {
+      luiAddMsg("El sistema de correos automáticos que lee respuestas y agenda citas está en el caso 07.", "lui", [
+        luiGotoButton("Ver caso 07 →", "#bigbang-pin", "center"),
+      ]);
+    } else if (/clase|platea|profesor|alumno|estudiante|curso|plataforma|pagina|web/.test(t)) {
+      luiAddMsg("La plataforma de clases a medida (Platea) con su demo en vivo está en el caso 08.", "lui", [
+        luiGotoButton("Ver demo de Platea →", "#platea-demo", "center"),
+      ]);
+    } else if (/bot|agente|24|turno|mensajes|automatiz|\bia\b|inteligencia/.test(t)) {
+      luiAddMsg("El núcleo propio 24/7 que vigila y prepara respuestas está en el caso 09.", "lui", [
+        luiGotoButton("Ver caso 09 →", ".radar-wrap", "center"),
+      ]);
+    } else if (/catalogo|cancion|musica|beat|licencia|tienda|vender/.test(t)) {
+      luiAddMsg("El catálogo interactivo de canciones con precios y licencias está en el caso 10.", "lui", [
+        luiGotoButton("Ver catálogo →", ".catalogo-demo", "center"),
+      ]);
+    } else if (/precio|cuesta|cuanto|vale|cobran|pago|cotiz|presupuesto|tarifa|barato|caro/.test(t)) {
+      luiAddMsg("El precio depende del problema: armamos una propuesta clara desde el inicio, pagas una parte al arrancar y el resto solo cuando recibes la solución lista.", "lui", [
+        luiGotoButton("Ver cómo funciona →", "#como-funciona", "start"),
+        luiGotoButton("Pedir cotización →", "#contacto", "start"),
+      ]);
+    } else if (/que hacen|servicio|logo|tramite|documento|investig|resuelven|ofrecen/.test(t)) {
+      luiAddMsg("Resolvemos desde una foto o un documento hasta diseño, software, automatizaciones o investigación — sin vueltas ni jerga.", "lui", [
+        luiGotoButton("Ver qué hacemos →", "#que-hacemos", "start"),
+        luiGotoButton("Ver casos →", "#casos", "start"),
+      ]);
     } else if (/caso|ejemplo|trabajo|han hecho|portafolio|hiciste/.test(t)) {
-      luiAddMsg("Mira los casos reales que ya resolvimos, con el antes y el después de cada uno.", "lui", luiGotoButton("Ver casos →", "#casos"));
-    } else if (/funciona|proceso|pasos|cómo es|como es/.test(t)) {
-      luiAddMsg("Es simple: nos cuentas el problema, armamos la propuesta, pagas por partes, y recibes la solución lista.", "lui", luiGotoButton("Ver el proceso →", "#como-funciona"));
-    } else if (/hablar|persona|humano|llamar|whatsapp|contacto/.test(t)) {
-      luiAddMsg("Claro, te paso directo con El Socio.", "lui", luiWhatsappButton(text));
+      luiAddMsg("Tenemos 10 casos reales con fotos, videos, demos y resultados. ¿Cuál quieres ver?", "lui", [
+        luiGotoButton("Ir a casos →", "#casos", "start"),
+        luiGotoButton("Ver fotos →", "#poster-stack", "center"),
+        luiGotoButton("Ver videos →", "#reel-gallery", "center"),
+      ]);
+    } else if (/funciona|proceso|paso|garantia|tiempo|demora|tarda|entrega/.test(t)) {
+      luiAddMsg("Es en 4 pasos simples: cuentas el problema, propuesta clara, pago por partes (si no se entrega no se cobra el resto) y recibes la solución lista.", "lui", [
+        luiGotoButton("Ver el proceso →", "#como-funciona", "start"),
+      ]);
+    } else if (/arriba|inicio|principio|subir/.test(t)) {
+      luiAddMsg("Te llevo de vuelta al inicio de la página.", "lui", [
+        luiGotoButton("Subir al inicio ↑", "__top__"),
+      ]);
+    } else if (/hablar|persona|humano|llamar|whatsapp|contacto|escribir|formulario|telefono|numero/.test(t)) {
+      luiAddMsg("Puedes escribirnos directo en el formulario de abajo o abrir WhatsApp con El Socio.", "lui", [
+        luiGotoButton("Ir al formulario →", "#contacto", "start"),
+        luiWhatsappButton(text),
+      ]);
     } else {
-      luiAddMsg("Puedo orientarte sobre precios, casos o cómo funciona — o si prefieres, le paso tu problema directo a El Socio.", "lui", luiWhatsappButton(text));
+      luiAddMsg("Te puedo llevar a cualquier parte de la web (fotos, videos, alguno de los 10 casos, precios o contacto) — o pasarle tu mensaje directo a El Socio.", "lui", [
+        luiGotoButton("Ver casos →", "#casos", "start"),
+        luiGotoButton("Ver videos →", "#reel-gallery", "center"),
+        luiGotoButton("Precios y proceso →", "#como-funciona", "start"),
+        luiWhatsappButton(text),
+      ]);
     }
   }
 
