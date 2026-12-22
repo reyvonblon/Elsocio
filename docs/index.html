@@ -956,7 +956,7 @@
     margin-left:-130vmax; margin-top:-130vmax;
     border-radius:50%;
     background:var(--platea-noche);
-    box-shadow:0 0 80px 32px rgba(156,28,46,0.75), inset 0 0 90px rgba(199,49,71,0.35);
+    box-shadow:0 0 60px 24px rgba(156,28,46,0.65);
     transform:scale(0);
     will-change:transform;
   }
@@ -2688,93 +2688,93 @@
 
         tlBang = gsap.timeline({ defaults: { ease: "power2.out" } });
 
-        // 0.00s - 1.55s | 1 -> 99 fluido y TODOS los nodos fluyen suavemente dentro del "+"
+        // 0.00s - 1.45s | 1 -> 99 fluido y TODOS los nodos fluyen suavemente dentro del "+"
         tlBang.to(contador, {
           val: 99,
-          duration: 1.15,
+          duration: 1.1,
           ease: "power2.out",
           snap: { val: 1 },
           onUpdate: function () { conteoCorreos.textContent = Math.round(contador.val); },
         }, 0);
         tlBang.to(BIGBANG.prog, {
           p: 1,
-          duration: 1.55,
+          duration: 1.45,
           ease: "power1.inOut",
           onUpdate: BIGBANG.pintar,
         }, 0);
 
-        // 0.65s | aparece el "+" en negro listo para absorber los nodos
-        tlBang.to(conteoMas, { opacity: 1, scale: 1, duration: 0.28, ease: "back.out(1.7)" }, 0.65);
+        // 0.60s | aparece el "+" en negro listo para absorber los nodos
+        tlBang.to(conteoMas, { opacity: 1, scale: 1, duration: 0.26, ease: "back.out(1.7)" }, 0.60);
 
-        // 1.55s - 2.25s | el "+" tiembla progresivamente cargado y se tiñe de rojo-sangre
+        // 1.45s - 2.10s | el "+" tiembla progresivamente cargado y se tiñe de rojo-sangre
         tlBang.to(conteoMas, {
-          duration: 0.70,
+          duration: 0.65,
           keyframes: {
             x: [0, -2, 3, -4, 4.5, -5.5, 5.5, -4.5, 4, -3, 2, 0],
             y: [0, 1.5, -2.5, 2.5, -2, 3, -3, 2, -2, 1.5, -1, 0],
             ease: "sine.inOut",
           },
-        }, 1.55);
+        }, 1.45);
         tlBang.to(conteoMas, {
-          scale: 1.26,
+          scale: 1.24,
           color: "#9c1c2e",
-          textShadow: "0 0 18px rgba(156,28,46,0.65)",
-          duration: 0.70,
+          duration: 0.65,
           ease: "sine.inOut",
-        }, 1.55);
+        }, 1.45);
 
-        // 2.25s | EXPLOSION FLUIDA: estalla el "+" en rojo-sangre, la onda negra con
-        // frente rojo se expande suave y pinta TODA la pantalla (incluyendo arriba de 99+)
+        // 2.10s | EXPLOSION FLUIDA: estalla el "+" en rojo, la onda negra limpia
+        // llena TODA la pantalla (arriba y abajo) y el fondo queda negro normal (#141311)
         tlBang.to(conteoMas, {
-          scale: 1.85,
+          scale: 1.75,
           color: "#c73147",
-          textShadow: "0 0 38px rgba(199,49,71,0.95)",
-          duration: 0.22,
+          textShadow: "0 0 24px rgba(199,49,71,0.85)",
+          duration: 0.20,
           ease: "power2.out",
-        }, 2.25);
+        }, 2.10);
         tlBang.to(conteoMas, {
-          scale: 1.06,
+          scale: 1,
           color: "#c73147",
-          textShadow: "0 0 24px rgba(199,49,71,0.82)",
-          duration: 0.75,
+          textShadow: "none",
+          duration: 0.65,
           ease: "power3.out",
-        }, 2.47);
+        }, 2.30);
 
-        // destello suave y red absorbida que desaparece
-        tlBang.to(BIGBANG.flash, { opacity: 1, scale: 1.5, duration: 0.16, ease: "power2.out" }, 2.25)
-          .to(BIGBANG.flash, { opacity: 0, scale: 3.6, duration: 0.65, ease: "power3.out" }, 2.41)
-          .to(BIGBANG.svg, { opacity: 0, duration: 0.28, ease: "power1.out" }, 2.25);
+        // destello breve y red absorbida que desaparece
+        tlBang.to(BIGBANG.flash, { opacity: 0.95, scale: 1.4, duration: 0.14, ease: "power2.out" }, 2.10)
+          .to(BIGBANG.flash, { opacity: 0, scale: 3.2, duration: 0.55, ease: "power3.out" }, 2.24)
+          .to(BIGBANG.svg, { opacity: 0, duration: 0.24, ease: "power1.out" }, 2.10);
 
-        // chispas rojo-sangre fluidas
+        // chispas rojo-sangre fluidas que se apagan del todo
         BIGBANG.chispas.forEach(function (c, i) {
           const off = i * 0.012;
-          const sc = 0.5 + Math.random() * 0.9;
+          const sc = 0.5 + Math.random() * 0.85;
           tlBang.to(c.el, {
             x: c.dx * 0.85,
             y: c.dy * 0.85,
             opacity: 1,
             scale: sc,
-            duration: 0.30,
+            duration: 0.28,
             ease: "power2.out",
-          }, 2.27 + off)
+          }, 2.12 + off)
             .to(c.el, {
-              x: c.dx * 1.45,
-              y: c.dy * 1.45,
+              x: c.dx * 1.4,
+              y: c.dy * 1.4,
               opacity: 0,
-              duration: 0.72,
+              duration: 0.65,
               ease: "power3.out",
-            }, 2.57 + off);
+            }, 2.40 + off);
         });
 
-        // 2.28s - 3.68s | onda oscura 100% GPU lenta y fluida + fondo completo de #casos en negro
+        // 2.12s - 3.40s | onda negra limpia 100% GPU + toda la pantalla (#casos) en negro normal
         tlBang.add(function () {
           pinZona.classList.add("explotado");
           if (casosSection) casosSection.classList.add("noche-activa");
-        }, 2.34);
-        tlBang.to(BIGBANG.noche, { scale: 1, duration: 1.40, ease: "power2.out" }, 2.28);
+        }, 2.18);
+        tlBang.to(BIGBANG.noche, { scale: 1, duration: 1.28, ease: "power2.out" }, 2.12);
+        // Pulso rojo breve SOLO en el instante del estallido y vuelve a 0 (fondo negro normal)
         if (BIGBANG.sangre) {
-          tlBang.to(BIGBANG.sangre, { opacity: 1, duration: 0.52, ease: "power2.out" }, 2.34)
-            .to(BIGBANG.sangre, { opacity: 0.72, duration: 0.95, ease: "sine.out" }, 2.86);
+          tlBang.to(BIGBANG.sangre, { opacity: 0.55, duration: 0.22, ease: "power2.out" }, 2.14)
+            .to(BIGBANG.sangre, { opacity: 0, duration: 0.75, ease: "power2.out" }, 2.36);
         }
       }
 
@@ -2782,6 +2782,12 @@
         trigger: conteoCorreos,
         start: "center 72%",
         onEnter: playBigBang,
+      });
+
+      // Solo resetea al claro si el usuario subio completamente por encima del caso 07
+      ScrollTrigger.create({
+        trigger: pinZona,
+        start: "top 95%",
         onLeaveBack: function () {
           bangDisparado = false;
           if (tlBang) tlBang.kill();
