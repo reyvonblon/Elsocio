@@ -5,8 +5,8 @@ PROHIBIDO usar bots, scrapers o clientes privados (riesgo de baneo permanente).
 Este módulo usa exclusivamente los endpoints oficiales de Meta (`graph.instagram.com`
 o `graph.facebook.com`) con `urllib.request` de Python stdlib (0 USD, 0 SDKs):
 
-  1. Si la pieza es imagen `.png`, la convierte a `.jpg` con `/usr/bin/sips` nativo
-     de macOS (Meta rechaza PNG con subcódigo 2207005; solo acepta JPEG).
+  1. Si la pieza es imagen `.png`, la convierte a `.jpg` con Pillow (puro Python, corre
+     igual en Mac y en Termux/Android; Meta rechaza PNG con subcódigo 2207005, solo acepta JPEG).
   2. Obtiene una URL HTTPS pública temporal de auto-borrado en 1h (o usa
      `IG_MEDIA_BASE_URL` si se configuró dominio propio).
   3. Crea el contenedor oficial (`IMAGE`, `REELS`, `STORIES` o `CAROUSEL` con sus láminas hijas), espera a `status_code=FINISHED`
@@ -312,7 +312,7 @@ def preparar_archivo_para_meta(ruta: Path) -> Path:
     """Asegura que el archivo cumpla los formatos oficiales de Meta Graph API.
 
     - Video Reel: `.mp4` H.264.
-    - Imagen Post: Meta rechaza `.png` (error 2207005); convierte a `.jpg` con `sips`.
+    - Imagen Post: Meta rechaza `.png` (error 2207005); convierte a `.jpg` con Pillow.
     """
     if not ruta.exists():
         raise ErrorIG(f"No existe el archivo renderizado: {ruta.name}")
@@ -325,13 +325,14 @@ def preparar_archivo_para_meta(ruta: Path) -> Path:
         return ruta
     if sufijo == ".png":
         destino_jpg = ruta.with_suffix(".jpg")
-        proc = subprocess.run(
-            ["/usr/bin/sips", "-s", "format", "jpeg", "-s", "formatOptions", "92",
-             str(ruta), "--out", str(destino_jpg)],
-            capture_output=True, text=True, timeout=30,
-        )
-        if proc.returncode != 0 or not destino_jpg.exists():
-            raise ErrorIG(f"No se pudo convertir PNG a JPEG con sips: {(proc.stderr or '')[:200]}")
+        try:
+            from PIL import Image
+            with Image.open(ruta) as img:
+                img.convert("RGB").save(destino_jpg, "JPEG", quality=92)
+        except Exception as exc:
+            raise ErrorIG(f"No se pudo convertir PNG a JPEG con Pillow: {exc}")
+        if not destino_jpg.exists():
+            raise ErrorIG("La conversión con Pillow no generó el archivo JPEG esperado.")
         if destino_jpg.stat().st_size > MAX_JPEG_BYTES:
             raise ErrorIG("El JPEG convertido supera los 8 MB permitidos por Meta.")
         return destino_jpg
@@ -348,7 +349,8 @@ def _ejecutar_git(args: list[str], *, timeout: int = 30,
                   env: dict[str, str] | None = None) -> str:
     resultado = subprocess.run(
         ["git", *args], cwd=str(PROJECT_ROOT), check=True, timeout=timeout,
-        capture_output=True, text=True, env=env,
+        capture_output=True, text=True,
+        env={**(env if env is not None else os.environ), "GIT_TERMINAL_PROMPT": "0"},
     )
     return resultado.stdout
 
@@ -432,6 +434,9 @@ def subir_a_github_pages(ruta: Path) -> str:
         except subprocess.CalledProcessError as exc:
             ultimo_error = ((exc.stderr or "") + (exc.stdout or ""))[:300]
             if intento == 1:
+                if "could not read Username" in ultimo_error or "Authentication failed" in ultimo_error:
+                    ultimo_error = ("SIN CREDENCIALES de GitHub para push (el llavero de macOS no "
+                                    "tiene token de github.com): requiere acción humana. " + ultimo_error)
                 raise ErrorIG(f"git falló publicando en GitHub Pages: {ultimo_error}") from None
         except subprocess.TimeoutExpired:
             raise ErrorIG("git tardó demasiado publicando en GitHub Pages.") from None
@@ -951,6 +956,19 @@ def publicar_pieza_ig(
             "credenciales_listas": bool(token),
             "graph_endpoint": f"{base_graph}/{user_id or '<AUTO_IG_USER_ID>'}/media",
             "caption_preview": "" if tipo_pieza == "historia" else caption_final[:160],
+        }
+
+    # Autocuración: pieza `generado` cuyo render ya no está en disco (p. ej. creada en la S5 y
+    # nunca sincronizada). Se devuelve a `aprobado` para que el ciclo la vuelva a renderizar,
+    # en vez de fallar en cada pasada con "No existe el archivo renderizado".
+    if tipo_pieza != "carrusel" and not ruta_local.exists():
+        database.update_content(
+            content_id, estado="aprobado",
+            error_ig=f"Render ausente ({ruta_local.name}); devuelta a 'aprobado' para regenerar.",
+        )
+        return {
+            "publicado": False, "regenerar": True,
+            "error": f"No existe el archivo renderizado: {ruta_local.name} (pieza devuelta a 'aprobado').",
         }
 
     if not token:

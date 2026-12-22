@@ -835,7 +835,11 @@ class TestInstagramGraphOficial(BaseAutonoma):
     def _pieza_generada(self, tipo: str = "video") -> tuple[int, Path]:
         ext = ".mp4" if tipo == "video" else ".png"
         archivo = self.tmp_dir / f"pieza{ext}"
-        archivo.write_bytes(b"contenido-multimedia-falso")
+        if ext == ".png":
+            from PIL import Image
+            Image.new("RGB", (4, 4), color=(10, 20, 30)).save(archivo, "PNG")
+        else:
+            archivo.write_bytes(b"contenido-multimedia-falso")
         cid = content_manager.encolar(
             tipo=tipo,
             gancho="Construir sin ver el espacio antes sale caro.",
@@ -880,12 +884,7 @@ class TestInstagramGraphOficial(BaseAutonoma):
     def test_post_png_se_convierte_a_jpeg_antes_de_meta(self) -> None:
         cid, png = self._pieza_generada("post")
 
-        def simular_sips(cmd, **kwargs):
-            Path(cmd[-1]).write_bytes(b"\xff\xd8\xff\xe0jpeg")
-            return mock.Mock(returncode=0, stdout="", stderr="")
-
-        with mock.patch.object(ig_publisher.subprocess, "run", side_effect=simular_sips) as m_sips, \
-             mock.patch.object(ig_publisher, "obtener_url_publica_https",
+        with mock.patch.object(ig_publisher, "obtener_url_publica_https",
                                return_value="https://files.ejemplo.com/pieza.jpg") as m_up, \
              mock.patch.object(ig_publisher, "_graph_post",
                                side_effect=[{"id": "cont_img"}, {"id": "ig_img_1"}]), \
@@ -894,8 +893,9 @@ class TestInstagramGraphOficial(BaseAutonoma):
             res = ig_publisher.publicar_pieza_ig(cid, cfg=dict(self.CFG_IG))
 
         self.assertTrue(res["publicado"], res)
-        self.assertEqual(m_sips.call_count, 1)
         self.assertEqual(m_up.call_args.args[0].suffix, ".jpg")
+        jpg_convertido = png.with_suffix(".jpg")
+        self.assertTrue(jpg_convertido.exists(), "debe generar el .jpg real con Pillow")
         self.assertTrue(png.exists(), "no debe borrar el PNG local del panel")
 
     def test_rollback_limpio_si_meta_falla_y_oculta_el_token(self) -> None:
@@ -1645,10 +1645,11 @@ class TestMixDiarioStoriesYReservaVentas(BaseAutonoma):
         self.assertFalse(ok, "un precio dentro de una lámina no puede salir")
 
     def test_carrusel_se_publica_como_carousel_oficial_con_laminas_hijas(self) -> None:
+        from PIL import Image
         carpeta = self.tmp_dir / "carruseles"
         carpeta.mkdir()
         for i in range(1, 5):
-            (carpeta / f"content_0042_{i:02d}.png").write_bytes(b"png-falso")
+            Image.new("RGB", (4, 4), color=(i * 10, 0, 0)).save(carpeta / f"content_0042_{i:02d}.png", "PNG")
         cid = content_manager.encolar(
             tipo="carrusel",
             gancho="Tu taller no se equivoca: le estás mandando audios.",
@@ -1657,14 +1658,9 @@ class TestMixDiarioStoriesYReservaVentas(BaseAutonoma):
         )["id"]
         database.update_content(cid, estado="generado", archivo=str(carpeta / "content_0042_01.png"))
 
-        def simular_sips(cmd, **kwargs):
-            Path(cmd[-1]).write_bytes(b"\xff\xd8\xff\xe0jpeg")
-            return mock.Mock(returncode=0, stdout="", stderr="")
-
         cfg_ig = {"IG_USER_ID": "17841400000000000", "IG_ACCESS_TOKEN": "IGAAtok", "IG_AUTO_PUBLISH": "1"}
         respuestas = [{"id": f"hijo_{i}"} for i in range(4)] + [{"id": "padre"}, {"id": "ig_carrusel_1"}]
-        with mock.patch.object(ig_publisher.subprocess, "run", side_effect=simular_sips), \
-             mock.patch.object(ig_publisher, "obtener_url_publica_https",
+        with mock.patch.object(ig_publisher, "obtener_url_publica_https",
                                return_value="https://files.ejemplo.com/lamina.jpg") as m_url, \
              mock.patch.object(ig_publisher, "_graph_post", side_effect=respuestas) as m_post, \
              mock.patch.object(ig_publisher, "_graph_get", return_value={"status_code": "FINISHED"}):
@@ -1681,8 +1677,9 @@ class TestMixDiarioStoriesYReservaVentas(BaseAutonoma):
         self.assertEqual(m_post.call_args_list[5].args[1], {"creation_id": "padre"})
 
     def test_historia_oficial_meta_usa_media_type_stories_y_respeta_pausa_y_topes(self) -> None:
+        from PIL import Image
         png = self.tmp_dir / "historia.png"
-        png.write_bytes(b"png-falso")
+        Image.new("RGB", (4, 4), color=(5, 5, 5)).save(png, "PNG")
         cid = content_manager.encolar(
             tipo="historia",
             gancho="Lo que no automatizas te quita el fin de semana.",
@@ -1691,17 +1688,12 @@ class TestMixDiarioStoriesYReservaVentas(BaseAutonoma):
         )["id"]
         database.update_content(cid, estado="generado", archivo=str(png))
 
-        def simular_sips(cmd, **kwargs):
-            Path(cmd[-1]).write_bytes(b"\xff\xd8\xff\xe0jpeg")
-            return mock.Mock(returncode=0, stdout="", stderr="")
-
         cfg_ig = {
             "IG_USER_ID": "17841400000000000",
             "IG_ACCESS_TOKEN": "IGAAtokenStoriesOficial",
             "IG_AUTO_PUBLISH": "1",
         }
-        with mock.patch.object(ig_publisher.subprocess, "run", side_effect=simular_sips), \
-             mock.patch.object(ig_publisher, "obtener_url_publica_https",
+        with mock.patch.object(ig_publisher, "obtener_url_publica_https",
                                return_value="https://files.ejemplo.com/historia.jpg"), \
              mock.patch.object(ig_publisher, "_graph_post",
                                side_effect=[{"id": "cont_story_1"}, {"id": "ig_story_999"}]) as m_post, \
